@@ -1,0 +1,185 @@
+{% extends "contacto/base.html" %}
+{# Cumplimiento: meta de recaudo contra recaudo, por operación y por día, con las reglas
+   del Looker "Reporte Gerencial" que revisa el comité (página Estado meta diaria).
+   Datos: /api/cumplimiento?mes= (cumplimiento.py). "A la fecha" = hasta ayer, como el
+   Looker; hoy va aparte. El filtro de operación recalcula los KPIs y el día a día. #}
+{% block title %}Performance · Cumplimiento{% endblock %}
+{% block page_title %}Cumplimiento{% endblock %}
+{% block page_subtitle %}Meta de recaudo contra recaudo, por operación y por día, como lo revisa el comité{% endblock %}
+
+{% block contacto_css %}
+<style>
+.ct .pct-cell { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.ct .pct-cell .barra { width: 90px; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; position: relative; }
+.ct .pct-cell .barra span { display: block; height: 100%; border-radius: 4px; }
+.ct .pct-cell .barra span.good { background: var(--good); } .ct .pct-cell .barra span.warn { background: var(--warning); }
+.ct .pct-cell .barra span.crit { background: var(--critical); }
+.ct tr.hoy td { background: var(--primary-50); }
+.ct tr.hoy td:first-child::after { content: ' · en curso'; color: var(--ink-3); font-size: 11px; }
+.ct td.neg { color: var(--critical); } .ct td.pos { color: var(--good); }
+.ct details.notas { font-size: 12.5px; color: var(--ink-2); }
+.ct .aviso-mes { margin: 0 0 12px; padding: 8px 12px; border-radius: var(--r-md); background: var(--surface-2); color: var(--ink-2); font-size: 13px; }
+.ct details.notas summary { cursor: pointer; font-weight: var(--fw-medium); }
+.ct #alertas-pie[hidden] { display: none; }
+.ct tr.grupo[data-b="FUERA"] td, .ct tr.grupo[data-b="FUERA"] ~ tr.oper td { color: var(--ink-3); }
+/* Barra de cumplimiento debajo de la cifra principal (en lugar del anillo). */
+.ct .kpi .avance { display: flex; align-items: center; gap: 8px; }
+.ct .kpi .avance .barra { flex: 1; height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.ct .kpi .avance .barra span { display: block; height: 100%; border-radius: 5px; }
+.ct .kpi .avance .barra span.good { background: var(--good); } .ct .kpi .avance .barra span.warn { background: var(--warning); }
+.ct .kpi .avance .barra span.crit { background: var(--critical); }
+.ct .kpi .avance b { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+/* Celular: la columna de Operación en máximo 2 renglones (el nombre completo al tocarla) y celdas
+   más compactas, para ver más cifras sin deslizar la tabla. */
+@media (max-width: 768px) {
+  .ct .tbl-wrap table { font-size: 12px; }
+  .ct .tbl-wrap :is(th, td) { padding: 6px 5px; }
+  .ct .tbl-wrap table > * > tr > :first-child { white-space: normal; width: 108px; min-width: 108px; max-width: 108px; padding-right: 4px; }
+  .ct .tbl-wrap .nom { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+    overflow-wrap: normal; line-height: 1.25; }
+  /* La flecha va en el margen: si no, «Mantenimiento» la dejaba sola en el primer renglón. */
+  .ct .tbl-wrap tr.grupo .nom { position: relative; padding-left: 11px; }
+  .ct .tbl-wrap tr.grupo .nom i { position: absolute; left: 0; top: 3px; width: 10px !important; margin: 0; font-size: 10px; }
+  .ct .tbl-wrap tr.oper td:first-child { padding-left: 14px; }
+  .ct .pct-cell { gap: 5px; }
+  .ct .pct-cell .barra { width: 34px; height: 6px; }
+}
+.ct .kpi .avance b.good { color: var(--good); } .ct .kpi .avance b.warn { color: var(--warning); } .ct .kpi .avance b.crit { color: var(--critical); }
+.ct details.notas ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+</style>
+{% endblock %}
+
+{% block filtros %}
+<div class="filter"><label for="f-mes">Mes</label><select id="f-mes"></select></div>
+<div class="filter"><label for="f-bloque">Operación</label><select id="f-bloque"></select></div>
+{% endblock %}
+
+{% block contacto_js %}
+<script>
+(() => {
+const { C, nf, moneyM, money, pct, esc, nombreMes, fecha, DIA_SEM, deltaPts, anillo, opciones, cargar, error, actualizado } = CT;
+const $ = id => document.getElementById(id);
+let datos = null, grafica = null;
+const abiertos = new Set();
+
+// Semáforo del % de cumplimiento contra la meta a la fecha (100 % = va al día).
+const nivel = p => p == null ? '' : p >= 1 ? 'good' : p >= 0.9 ? 'warn' : 'crit';
+const pctCelda = p => p == null ? '<td>–</td>' :
+  `<td data-v="${p}"><div class="pct-cell"><span class="pill ${nivel(p)}">${pct(p)}</span>
+    <span class="barra"><span class="${nivel(p)}" style="width:${Math.min(100, Math.max(0, p * 100)).toFixed(0)}%"></span></span></div></td>`;
+const dinero = v => `<td data-v="${v ?? ''}">${moneyM(v)}</td>`;
+// Con signo delante del peso: −$1.200,7 M / +$17,3 M.
+const conSigno = v => v == null || !isFinite(v) ? '–' : (v < 0 ? '−' : v > 0 ? '+' : '') + moneyM(Math.abs(v));
+const difCelda = v => `<td data-v="${v ?? ''}" class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${conSigno(v)}</td>`;
+
+async function iniciar(refrescar = false) {
+  $('app').innerHTML = '<p class="estado">Cargando datos de BigQuery…</p>';
+  try {
+    datos = await cargar('/api/cumplimiento', { mes: $('f-mes').value }, refrescar);
+  } catch (e) { return error(e); }
+  opciones($('f-mes'), datos.meses.map(m => [m, nombreMes(m)]), datos.mes, '');
+  const b = $('f-bloque').value;
+  opciones($('f-bloque'), datos.bloques_lista, datos.bloques_lista.some(x => x[0] === b) ? b : '', 'Todas');
+  actualizado(datos.actualizado);
+  pintar();
+}
+
+function pintar() {
+  const bid = $('f-bloque').value;
+  const sel = bid ? datos.bloques.find(b => b.id === bid) : null;
+  const k = sel || datos.total;
+  const nombre = sel ? sel.nombre : 'toda la compañía';
+  const corte = fecha(datos.corte);
+  const kpis = `<section class="kpis">
+    <div class="panel kpi hero">
+      <span class="lbl"><i class="fas fa-bullseye ic"></i>Cumplimiento hasta el ${corte}</span>
+      <div class="val">${moneyM(k.recaudo)}</div>
+      <div class="avance"><span class="barra"><span class="${nivel(k.pct)}" style="width:${Math.min(100, Math.max(0, (k.pct || 0) * 100)).toFixed(1)}%"></span></span>
+        <b class="${nivel(k.pct)}">${pct(k.pct, 1)}</b></div>
+      <div class="foot">de ${moneyM(k.meta_acum)} de meta${datos.antier ? ' · ' + deltaPts(k.pct != null && k.pct_antier != null ? k.pct - k.pct_antier : null) + ' vs antier' : ''}</div>
+    </div>
+    <div class="panel kpi"><span class="lbl"><i class="fas fa-flag-checkered ic"></i>Meta del mes</span>
+      <div class="val">${moneyM(k.meta_mes)}</div>
+      <div class="foot">van ${pct(k.pct_mes)} del mes${datos.con_hoy ? ' (con hoy)' : ''}</div></div>
+    <div class="panel kpi"><span class="lbl"><i class="fas fa-scale-unbalanced ic"></i>Cumplimiento ($) hasta el ${corte}</span>
+      <div class="val" style="color:${k.cumplimiento < 0 ? 'var(--critical)' : 'var(--good)'}">${conSigno(k.cumplimiento)}</div>
+      <div class="foot">recaudo − meta a la fecha</div></div>
+    ${datos.con_hoy ? `<div class="panel kpi"><span class="lbl"><i class="fas fa-clock ic"></i>Hoy (en curso)</span>
+      <div class="val">${moneyM(k.rec_hoy)}</div>
+      <div class="foot">meta de hoy ${moneyM(k.meta_hoy)} · ayer ${moneyM(k.rec_ayer)} de ${moneyM(k.meta_ayer)}</div></div>
+    <div class="panel kpi cierre"><span class="lbl"><i class="fas fa-hourglass-half ic"></i>Falta para la meta del mes</span>
+      <div class="val">${moneyM(k.falta)}</div>
+      <div class="foot">${!sel && datos.total.necesario_dia ? `${moneyM(datos.total.necesario_dia)} por día en ${nf(datos.total.dias_restantes)} días hábiles (con hoy)` : 'con lo recaudado hoy incluido'}</div></div>` : ''}
+  </section>`;
+
+  const filasBloques = datos.bloques.map(b => {
+    const abierto = abiertos.has(b.id);
+    const ops = abierto ? b.operadores.map(o => `<tr class="oper"><td title="${esc(o.operador)}"><span class="nom">${esc(o.operador)}</span></td>${dinero(o.meta_mes)}${dinero(o.meta_acum)}${dinero(o.recaudo)}${difCelda(o.cumplimiento)}${pctCelda(o.pct)}${pctCelda(o.pct_antier)}${dinero(o.rec_ayer)}${datos.con_hoy ? dinero(o.rec_hoy) : ''}</tr>`).join('') : '';
+    return `<tr class="grupo" data-b="${b.id}"><td title="${esc(b.nombre)}"><span class="nom"><i class="fas fa-chevron-${abierto ? 'down' : 'right'}"></i> ${esc(b.nombre)}</span></td>
+      ${dinero(b.meta_mes)}${dinero(b.meta_acum)}${dinero(b.recaudo)}${difCelda(b.cumplimiento)}${pctCelda(b.pct)}${pctCelda(b.pct_antier)}${dinero(b.rec_ayer)}${datos.con_hoy ? dinero(b.rec_hoy) : ''}</tr>${ops}`;
+  }).join('');
+  const t = datos.total;
+  const tablaBloques = `<div class="tbl-wrap"><table id="t-bloques"><thead><tr><th>Operación</th><th>Meta del mes</th><th>Meta hasta el ${corte}</th>
+      <th>Recaudo hasta el ${corte}</th><th>Cumplimiento ($)</th><th>% cumplimiento</th><th>% hasta antier</th><th>Recaudo de ayer</th>${datos.con_hoy ? '<th>Recaudo de hoy</th>' : ''}</tr></thead>
+    <tbody>${filasBloques}<tr class="total"><td>Total</td>${dinero(t.meta_mes)}${dinero(t.meta_acum)}${dinero(t.recaudo)}${difCelda(t.cumplimiento)}${pctCelda(t.pct)}${pctCelda(t.pct_antier)}${dinero(t.rec_ayer)}${datos.con_hoy ? dinero(t.rec_hoy) : ''}</tr></tbody></table></div>`;
+
+  // Día a día del filtro elegido, con su acumulado.
+  let mAc = 0, rAc = 0;
+  const dias = datos.dias.map(d => {
+    const [meta, rec] = bid ? (d.b[bid] || [0, 0]) : [d.meta, d.rec];
+    if (!d.hoy) { mAc += meta; rAc += rec; }
+    return { ...d, meta, rec, pct: meta ? rec / meta : null, mAc: d.hoy ? null : mAc, rAc: d.hoy ? null : rAc };
+  }).filter(d => d.meta || d.rec);
+  const filasDias = [...dias].reverse().map(d => `<tr class="${d.hoy ? 'hoy' : ''}"><td data-v="${d.fecha}">${DIA_SEM(d.fecha)} ${fecha(d.fecha)}</td>
+    ${dinero(d.meta)}${dinero(d.rec)}${pctCelda(d.pct)}${d.hoy ? '<td></td><td></td><td></td>' : dinero(d.mAc) + dinero(d.rAc) + pctCelda(d.mAc ? d.rAc / d.mAc : null)}</tr>`).join('');
+
+  const trx = datos.trx.length && (!bid || bid === 'RBK') ? `<div class="panel">
+    <div class="panel-head"><h3><i class="fas fa-receipt"></i> Transacciones RBK</h3><p class="sub">TRX y meta de TRX hasta el ${corte}; ticket = promedio de (recaudo ÷ TRX) de cada día, como el Looker</p></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Operador</th><th>Meta TRX</th><th>TRX</th><th>% cumplimiento</th><th>% hasta antier</th><th>Ticket</th><th>Meta ticket</th>${datos.con_hoy ? '<th>TRX de hoy</th>' : ''}</tr></thead>
+    <tbody>${datos.trx.map(x => `<tr><td title="${esc(x.operador)}"><span class="nom">${esc(x.operador)}</span></td><td>${nf(x.meta)}</td><td>${nf(x.trx)}</td>${pctCelda(x.pct)}${pctCelda(x.pct_antier)}<td>${money(x.ticket && Math.round(x.ticket))}</td><td>${money(x.meta_ticket)}</td>${datos.con_hoy ? `<td>${nf(x.trx_hoy)}</td>` : ''}</tr>`).join('')}</tbody></table></div></div>` : '';
+
+  const abierto = datos.mes === datos.mes_comite && datos.mes !== datos.hoy.slice(0, 7)
+    ? `<p class="aviso-mes"><i class="fas fa-circle-info"></i> ${esc(nombreMes(datos.mes))} sigue abierto en el comité: el mes nuevo todavía no tiene metas cargadas, así que el Looker y esta página siguen en ${esc(nombreMes(datos.mes))}.</p>` : '';
+  $('app').innerHTML = `<div class="page">${abierto}${kpis}
+    <div class="panel"><div class="panel-head"><h3><i class="fas fa-sitemap"></i> Cumplimiento por operación</h3>
+      <p class="sub">Clic en una operación para ver sus operadores</p></div>${tablaBloques}</div>
+    <div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-day"></i> Día a día · ${esc(nombre)}</h3>
+      <p class="sub">Barras: recaudo del día · línea: meta del día</p></div>
+      <div class="chart"><canvas id="g-dias"></canvas></div>
+      <div class="tbl-wrap alto"><table><thead><tr><th>Día</th><th>Meta del día</th><th>Recaudo del día</th><th>% del día</th>
+        <th>Meta acumulada</th><th>Recaudo acumulado</th><th>% acumulado</th></tr></thead><tbody>${filasDias}</tbody></table></div></div>
+    ${trx}
+    <details class="notas"><summary>Cómo se calcula</summary><ul>
+      <li>Mismas fuentes y fórmulas del Looker "Reporte Gerencial" (Estado meta diaria). La meta del día sale de las fotos de <code>resumen_embudo_historico</code>; el recaudo del mes en curso, de <code>resumen_embudo_historico_Total</code>, que se recalcula a las 05:00 y cada hora de 09:00 a 22:00 (sábado hasta las 16:00). Los meses cerrados usan el recaudo de las fotos. Mientras el mes nuevo no tiene metas en <code>Meta_embudo_historica</code>, el comité sigue en el anterior y esta página también (lo lee de <code>_Total</code>, como el Looker).</li>
+      <li>"Hasta el ${corte}" = del 1 del mes hasta ayer, como el Looker. % cumplimiento = recaudo ÷ meta del mismo periodo; % hasta antier es lo mismo un día antes (el "% C - Ayer" del Looker).</li>
+      <li>Meta del mes = <code>Meta_embudo_historica</code> (incluye los días que faltan). Falta para la meta = meta del mes − recaudo del mes con hoy.</li>
+      <li>Semáforo: verde desde 100 % (va al día), amarillo desde 90 %, rojo por debajo.</li>
+      <li>Operaciones como en el Looker: Recaudo externo, Mantenimiento, Digital y Jurídica y JUD por <code>Categoria_Operador</code>; QNT Recaudo, RBK y Otros por operador (Otros = el filtro "OTROS OPERADORES" del Looker: QNT_OPERADOR_ESPECIAL, OPERACIONES_INTERNO, VENTAS_TERCEROSJUD, QNT_INSOLVENCIA, Canal_Directo_Personas, QNT_BB5 y Canal_WhatsApp_Personas). Lo que no está en ningún bloque del Looker (p. ej. PAZ_SALVO o MORACERO_CD) va en "Fuera de los bloques del comité": suma en el total, como en el Looker.</li>
+    </ul></details></div>`;
+
+  $('t-bloques').addEventListener('click', e => {
+    const tr = e.target.closest('tr.grupo');
+    if (!tr) return;
+    abiertos.has(tr.dataset.b) ? abiertos.delete(tr.dataset.b) : abiertos.add(tr.dataset.b);
+    pintar();
+  });
+
+  if (grafica) grafica.destroy();
+  grafica = new Chart($('g-dias'), {
+    data: { labels: dias.map(d => fecha(d.fecha)), datasets: [
+      { type: 'bar', label: 'Recaudo', data: dias.map(d => d.rec), backgroundColor: dias.map(d => d.hoy ? C.claro : C.s1), borderRadius: 3, order: 2 },
+      { type: 'line', label: 'Meta', data: dias.map(d => d.meta || null), spanGaps: true, borderColor: C.s2, backgroundColor: C.s2, borderWidth: 2, pointRadius: 2, tension: 0, order: 1 },
+    ] },
+    options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${moneyM(c.parsed.y)}` } } },
+      scales: { y: { beginAtZero: true, ticks: { callback: v => moneyM(v) } }, x: { grid: { display: false } } } },
+  });
+}
+
+$('f-mes').addEventListener('change', () => iniciar());
+$('f-bloque').addEventListener('change', () => datos && pintar());
+$('btn-refrescar').addEventListener('click', () => iniciar(true));
+iniciar();
+})();
+</script>
+{% endblock %}

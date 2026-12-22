@@ -1,0 +1,487 @@
+{
+  "secret_key": "",
+  "usuario_admin_clave": "",
+  "tema_temporada": "auto",
+  "senuelos": [],
+  "general_parameters": {
+    "campaign_check_interval_seconds": 60,
+    "console_message_interval_seconds": 60,
+    "log_retention_hours": 1,
+    "updated_at": "2026-05-20T13:40:56.371826"
+  },
+  "Raptor": {
+    "x-api-key": "",
+    "url": "https://qivc46tntj.execute-api.us-east-1.amazonaws.com/prod/reports/sends"
+  },
+  "bigquery": {
+    "project_id": "capable-arbor-209819",
+    "dataset_id": "Temporal",
+    "table_name": "Temporal_Robot_Campañas",
+    "enabled": true
+  },
+  "email": {
+    "api_key": "",
+    "api_Campañas": "",
+    "api_anterior": "",
+    "from_email": "noreply@qnt.com.co",
+    "from_alias": "QNT",
+    "nombre_cuenta": "QNT",
+    "cuentas_gastos": [{"nombre": "Valoro", "api_key": ""}],
+    "max_workers": 5
+  },
+  "canales_estaq": {
+    "activo": false,
+    "umbral": 430
+  },
+  "reciclaje_auto": {
+    "activo": false
+  },
+  "bitacora_sheets": {
+    "activo": false,
+    "sheet_id": "",
+    "pestana": "Bitácora"
+  },
+  "ivr_gastos": {
+    "hoja": "",
+    "pestana": ""
+  },
+  "gmail": {
+    "usuario": "",
+    "clave_app": "",
+    "destinatarios": [],
+    "activo": false,
+    "dias": [0, 1, 2, 3, 4, 5],
+    "horas": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+    "hora_cierre": 7
+  },
+  "resumen_hora": {
+    "activo": false,
+    "para": [],
+    "correo": true,
+    "aviso_pc": true,
+    "dias": [0, 1, 2, 3, 4, 5],
+    "horas": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+    "horas_sabado": [8, 9, 10, 11, 12, 13, 14, 15],
+    "usuario": "",
+    "clave_app": ""
+  },
+  "reporte_acuerdos": {
+    "activo": false,
+    "para": [],
+    "cc": [],
+    "dias": [0, 1, 2, 3, 4, 5, 6],
+    "hora": 7,
+    "hora_limite": 19,
+    "minuto": 15,
+    "usuario": "",
+    "clave_app": ""
+  },
+  "descargas_wolkvox": {
+    "activo": true
+  },
+  "copia": {
+    "nombre": ""
+  },
+  "email_respuestas": {
+    "activo": false,
+    "usuario": "",
+    "clave_app": "",
+    "correo_destino": "notificacionesjudiciales@qnt.com.co",
+    "desde_mes": "2026-08"
+  },
+  "bitacora": {
+    "activo": false,
+    "para": [],
+    "hora_inicio": 7,
+    "hora_actualizada": 18,
+    "hoja": "",
+    "correo_prueba": "",
+    "avisos": {
+      "activo": false,
+      "para": [],
+      "usuarios": ["Alison.Gomez", "Brayan.rodriguez", "Juliana.Tique"],
+      "enviar_a_lideres": false,
+      "lideres": {"DIGITAL": [], "SATELITES": [], "MANTENIMIENTO": [], "RBK": [], "JURIDICO": [], "RECAUDO": [], "OTROS": []},
+      "cco": {}
+    }
+  },
+  "agente_marcador": {
+    "activo": false,
+    "modo": "simular",
+    "hora_plan": "07:00",
+    "hora_tarde": "12:30",
+    "hora_comite": "07:45",
+    "horas_vigia": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+    "minuto_vigia": 10,
+    "max_ajustes_hora": 6,
+    "max_rellenos_dia": 1,
+    "meta_contacto": 18000,
+    "modelo_contacto": false,
+    "correo_equipo": [],
+    "correo_comite": [],
+    "operaciones": {
+      "DIGITAL": {"activa": false, "skill": "", "hora_inicio": "07:30", "hora_fin": "19:00", "lineas_inicio": 1, "lineas_min": 1, "lineas_max": 6}
+    }
+  },
+  "infobip": {
+    "api_key": "",
+    "base_url": "https://2knxjz.api.infobip.com",
+    "sender_id": "599982",
+    "batch_size": 500,
+    "max_workers": 3,
+    "numeros_control": []
+  },
+  "mensajeria": {
+    "numeros_control": [],
+    "correos_control": [],
+    "cargadores": []
+  },
+  "wolkvox-token": "",
+  "servidor": "https://wv0051.wolkvox.com",
+  "servers": [
+    {
+      "name": "qnt_digital",
+      "url": "https://wv0010.wolkvox.com/",
+      "token": "",
+      "created_at": "2026-05-25T16:11:15.522168"
+    },
+    {
+      "name": "qnt_digital_2_dashboard",
+      "url": "https://wv0010.wolkvox.com/",
+      "token": "",
+      "created_at": "2026-05-25T16:11:15.522168"
+    },
+    {
+      "name": "operacion-interna",
+      "url": "https://wv0016.wolkvox.com/",
+      "token": "",
+      "created_at": "2026-05-25T16:11:55.799643"
+    },
+    {
+      "name": "Prueba",
+      "url": "prueba",
+      "token": "",
+      "created_at": "2026-05-16T00:41:28.796489",
+      "updated_at": "2026-05-24T12:31:59.074165"
+    },
+    {
+      "name": "qnt_juridico_blaster",
+      "url": "https://wv0051.wolkvox.com",
+      "token": "",
+      "created_at": "2026-05-23T18:47:20.603430",
+      "updated_at": "2026-05-24T12:35:16.802246"
+    },
+    {
+      "name": "qnt_cobro_blaster",
+      "url": "https://wv0038.wolkvox.com/",
+      "token": "",
+      "created_at": "2026-05-25T15:33:00.973295"
+    },
+    {
+      "name": "Qnt_RBK_blaster",
+      "url": "https://wv0022.wolkvox.com/",
+      "token": "",
+      "created_at": "2026-05-25T16:09:27.715872"
+    },
+    {
+      "name": "Qnt_recaudo_blaster",
+      "url": "https://wv0017.wolkvox.com/",
+      "token": "",
+      "created_at": "2026-05-25T16:10:38.076298"
+    }
+  ],
+  "options": {
+    "operaciones": [
+      "Digital",
+      "RBK",
+      "Juridico",
+      "Cobro",
+      "Recaudo"
+    ],
+    "tipos": [
+      "Manual",
+      "Toma"
+    ],
+    "usuarios": [
+      "Alejandra",
+      "Cesar",
+      "Carolina",
+      "Alan",
+      "Julian",
+      "Sebastian",
+      "Sara",
+      "Sergio"
+    ]
+  },
+  "apis": [
+    {
+      "name": "API DEMO",
+      "url": "https://httpbin.org/post",
+      "descripcion": "API de referencia POST. Plantilla en api_handlers/DEMO.py",
+      "token": "",
+      "frecuencia_ejecucion": 60,
+      "archivo": "DEMO",
+      "metodo": "post",
+      "created_at": "2026-05-18T17:40:04.488757"
+    },
+    {
+      "name": "Cargue de clientes",
+      "url": "{{servidor}}/api/v2/campaign.php?api=add_record&type_campaign=predictive&campaign_id={{campaign_id}}&campaign_status=1",
+      "descripcion": "Con esta api se realiza el cargue de los clientes a la campaña",
+      "frecuencia_ejecucion": 60,
+      "archivo": "Wolkvox_Carga_Clientes",
+      "metodo": "post",
+      "created_at": "2026-05-23T18:49:23.200790",
+      "updated_at": "2026-05-24T14:28:45.646277"
+    },
+    {
+      "name": "Consultar campañas",
+      "url": "{{servidor}}/api/v2/real_time.php?api=campaigns",
+      "descripcion": "Consulta el estado de la campaña",
+      "frecuencia_ejecucion": 60,
+      "archivo": "ConsultarCampanas",
+      "metodo": "get",
+      "created_at": "2026-05-24T01:26:33.288348",
+      "updated_at": "2026-05-24T12:35:45.588841"
+    },
+    {
+      "name": "Parar campaña",
+      "url": "{{servidor}}/api/v2/campaign.php?api=stop&campaign_id={{campaign_id}}",
+      "descripcion": "Detiene una campaña en Wolkvox",
+      "frecuencia_ejecucion": 60,
+      "archivo": "PararCampana",
+      "metodo": "put",
+      "created_at": "2026-05-24T14:00:00.000000"
+    },
+    {
+      "name": "Borrar clientes campaña",
+      "url": "{{servidor}}/api/v2/campaign.php?api=clear_campaign&type_campaign=1&campaign_id={{campaign_id}}",
+      "descripcion": "Borra los clientes de una campaña en Wolkvox",
+      "frecuencia_ejecucion": 60,
+      "archivo": "BorrarClientesCampana",
+      "metodo": "delete",
+      "created_at": "2026-05-24T15:00:00.000000",
+      "updated_at": "2026-05-24T14:25:19.298189"
+    },
+    {
+      "name": "Iniciar campaña",
+      "url": "{{servidor}}/api/v2/campaign.php?api=start&campaign_id={{campaign_id}}",
+      "descripcion": "Inicia una campaña en Wolkvox",
+      "frecuencia_ejecucion": 60,
+      "archivo": "IniciarCampana",
+      "metodo": "put",
+      "created_at": "2026-05-24T14:00:00.000000"
+    }
+  ],
+  "flujos_proceso": [
+    {
+      "id": "32841",
+      "nombre": "Conversacional",
+      "servidor": "qnt_juridico_blaster",
+      "created_at": "2026-05-24T14:55:24.827138"
+    },
+    {
+      "id": "28702",
+      "nombre": "Conversacional",
+      "servidor": "qnt_cobro_blaster",
+      "created_at": "2026-05-25T15:35:34.695314"
+    },
+    {
+      "id": "24298",
+      "nombre": "Conversacional",
+      "servidor": "Qnt_RBK_blaster",
+      "created_at": "2026-05-25T16:10:02.982990"
+    },
+    {
+      "id": "26678",
+      "nombre": "Conversacional",
+      "servidor": "Qnt_recaudo_blaster",
+      "created_at": "2026-05-25T16:16:20.436423"
+    },
+    {
+      "id": "7761",
+      "nombre": "Conversacional",
+      "servidor": "qnt_digital",
+      "created_at": "2026-05-25T16:21:23.201745"
+    },
+    {
+      "id": "20213",
+      "nombre": "Conversacional",
+      "servidor": "operacion-interna",
+      "created_at": "2026-05-25T16:48:28.928161"
+    }
+  ],
+  "server_apis": {
+    "qnt_digital": {
+      "API DEMO": false,
+      "Cargue de clientes": true,
+      "Consultar campañas": true,
+      "Parar campaña": true,
+      "Borrar clientes campaña": true,
+      "Iniciar campaña": true
+    },
+    "qnt_digital_2_dashboard": {
+      "API DEMO": false,
+      "Cargue de clientes": false,
+      "Consultar campañas": false,
+      "Parar campaña": false,
+      "Borrar clientes campaña": false,
+      "Iniciar campaña": false
+    },
+    "operacion-interna": {
+      "API DEMO": false,
+      "Cargue de clientes": true,
+      "Consultar campañas": true,
+      "Parar campaña": true,
+      "Borrar clientes campaña": true,
+      "Iniciar campaña": true
+    },
+    "Prueba": {
+      "API DEMO": true,
+      "Cargue de clientes": false,
+      "Consultar campañas": false,
+      "Parar campaña": false,
+      "Borrar clientes campaña": false,
+      "Iniciar campaña": false
+    },
+    "qnt_juridico_blaster": {
+      "API DEMO": false,
+      "Cargue de clientes": true,
+      "Consultar campañas": true,
+      "Parar campaña": true,
+      "Borrar clientes campaña": true,
+      "Iniciar campaña": true
+    },
+    "qnt_cobro_blaster": {
+      "API DEMO": false,
+      "Cargue de clientes": true,
+      "Consultar campañas": true,
+      "Parar campaña": true,
+      "Borrar clientes campaña": true,
+      "Iniciar campaña": true
+    },
+    "Qnt_RBK_blaster": {
+      "API DEMO": false,
+      "Cargue de clientes": true,
+      "Consultar campañas": true,
+      "Parar campaña": true,
+      "Borrar clientes campaña": true,
+      "Iniciar campaña": true
+    },
+    "Qnt_recaudo_blaster": {
+      "API DEMO": false,
+      "Cargue de clientes": true,
+      "Consultar campañas": true,
+      "Parar campaña": true,
+      "Borrar clientes campaña": true,
+      "Iniciar campaña": true
+    }
+  },
+  "estaq": {
+    "base_url": "https://estaqueue.udpsa.com",
+    "usuario": "",
+    "clave": "",
+    "codigo_2fa": "",
+    "api": {
+      "base_url": "https://estaqueue.udpsa.com",
+      "cliente": "",
+      "token": ""
+    }
+  },
+  "transcripcion": {
+    "activo": false,
+    "skills": [
+      {
+        "skill": "9028",
+        "nombre": "Mantenimiento",
+        "modelo": "medium",
+        "min_hablado_s": 30
+      },
+      {
+        "skill": "9029",
+        "nombre": "JUD",
+        "modelo": "small",
+        "min_hablado_s": 30
+      },
+      {
+        "skill": "9020",
+        "nombre": "RBK",
+        "modelo": "small",
+        "min_hablado_s": 30
+      },
+      {
+        "skill": "9008",
+        "nombre": "Satélites General",
+        "modelo": "small",
+        "min_hablado_s": 30
+      }
+    ],
+    "modelo": "medium",
+    "min_hablado_s": 30,
+    "beam_size": 5,
+    "temperaturas": [
+      0.0,
+      0.2,
+      0.4,
+      0.6,
+      0.8,
+      1.0
+    ],
+    "incluir_hoy": true,
+    "cpu_threads": 0,
+    "cpu_threads_manual": 4,
+    "hora_inicio": "19:30",
+    "hora_fin": "06:30",
+    "fin_de_semana_hasta_lunes": true,
+    "dias_atras": 7,
+    "max_dias_cola": 10,
+    "lote_bigquery": 25,
+    "tabla": "Temporal.transcripciones_llamadas",
+    "tabla_anterior": "Temporal.transcripciones_9028",
+    "carpeta_cola": "datos/transcripcion/cola",
+    "pista_vocabulario": "",
+    "prioridad": {
+      "activo": true,
+      "modelo": "medium",
+      "min_hablado_s": 30
+    }
+  },
+  "licuadora": {
+    "bpm": {
+      "url": "https://apirebanca.qnt.com.co",
+      "usuario": "",
+      "clave": ""
+    }
+  },
+  "campanas_destacadas": {
+    "activo": false
+  },
+  "recaudo_rebancarizacion": {
+    "activo": false,
+    "para": [],
+    "cc": [],
+    "dias": [0, 1, 2, 3, 4, 5, 6],
+    "hora": 7,
+    "minuto": 30,
+    "hora_limite": 12,
+    "usuario": "",
+    "clave_app": ""
+  },
+  "seguimiento_diario": {
+    "activo": false,
+    "para": [],
+    "cc": [],
+    "dias": [0, 1, 2, 3, 4, 5],
+    "hora": 7,
+    "minuto": 30,
+    "hora_limite": 12,
+    "usuario": "",
+    "clave_app": ""
+  },
+  "google_chat": {
+    "activo": false,
+    "espacios": {
+      "tmo": ""
+    }
+  }
+}

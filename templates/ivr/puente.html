@@ -1,0 +1,654 @@
+{% extends "layouts/adminlte.html" %}
+{# Marcador › Puente en vivo (puente_ivr_web.py): positivos del IVR leídos directo de EstaQ cada N minutos
+   y agregados a una campaña destino con la API Solati_MarcadorAdd. Datos: /api/ivr/puente. #}
+{% block title %}Puente en vivo{% endblock %}
+{% block page_title %}Puente en vivo{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Los positivos del IVR pasan a una campaña predeterminada a los pocos minutos, sin esperar a BigQuery</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Puente en vivo</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .pt-flujo { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: .85rem; color: var(--text-secondary); }
+  .pt-flujo .paso { border: 1px solid var(--border); border-radius: var(--r-md); padding: 8px 12px; background: var(--surface); color: var(--text-primary); }
+  .pt-flujo .paso b { display: block; font-size: .8rem; }
+  .pt-flujo i.fa-arrow-right { color: var(--text-secondary); }
+  .pt-lista { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 14px; }
+  .pt-card { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: 16px;
+             display: flex; flex-direction: column; gap: 10px; min-width: 0; border-top: 4px solid var(--n-300); }
+  .pt-card.activo { border-top-color: var(--success-fg); }
+  .pt-card.error { border-top-color: var(--danger-fg); }
+  .pt-card h4 { margin: 0; font-size: 1rem; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pt-pill { font-size: .7rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; letter-spacing: .02em; }
+  .pt-pill.on { background: var(--success-bg); color: var(--success-fg); border: 1px solid var(--success-border); }
+  .pt-pill.off { background: var(--n-100); color: var(--n-600); border: 1px solid var(--n-200); }
+  .pt-pill.run { background: var(--info-bg); color: var(--info-fg); border: 1px solid var(--info-border); }
+  .pt-ruta { font-size: .85rem; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; }
+  .pt-ruta span:nth-child(odd) { color: var(--text-secondary); }
+  .pt-ruta span { min-width: 0; overflow-wrap: anywhere; }
+  .pt-kpis { display: flex; gap: 22px; flex-wrap: wrap; }
+  .pt-kpis .n { font-size: 1.7rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .pt-kpis .l { font-size: .75rem; color: var(--text-secondary); }
+  .pt-resumen { font-size: .8rem; color: var(--text-secondary); }
+  /* Cuentas de la última vuelta (jtortiz 11/12/2026: cuántos envió y cuántos faltan por enviar) */
+  .pt-kpis .falta .n { color: var(--warning-fg); }
+  .pt-kpis .nose .n { color: var(--danger-fg); }
+  .pt-kpis .cero .n { color: var(--text-secondary); }
+  .pt-cuenta { font-size: .82rem; line-height: 1.5; background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: var(--r-md); padding: 8px 12px; }
+  .pt-cuenta b { font-variant-numeric: tabular-nums; }
+  .pt-error { font-size: .8rem; color: var(--danger-fg); background: var(--danger-bg); border: 1px solid var(--danger-border);
+              border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
+  .pt-acciones { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pt-vacio { padding: 24px; text-align: center; color: var(--text-secondary); border: 1px dashed var(--border); border-radius: var(--r-md); }
+  .pt-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px 16px; }
+  .pt-form-grid .form-group { margin-bottom: 0; }
+  .pt-res { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .pt-res-tit { flex-basis: 100%; font-size: 12px; color: var(--ink-3); margin-top: 4px; }
+  .pt-aviso { padding: 10px 14px; border-radius: var(--r-md); font-size: .85rem; margin-bottom: 14px; }
+  .pt-aviso.warn { background: var(--warning-bg); color: var(--warning-fg); border: 1px solid var(--warning-border); }
+  .pt-fuente { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .pt-fuente label { border: 1px solid var(--border); border-radius: var(--r-md); padding: 8px 12px; cursor: pointer;
+                     margin: 0; font-weight: 400; display: flex; gap: 8px; align-items: flex-start; max-width: 380px; }
+  .pt-fuente label:has(input:checked) { border-color: var(--primary, #2563eb); background: var(--info-bg); }
+  .pt-fuente small { display: block; color: var(--text-secondary); }
+  #ptConsulta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; min-height: 180px; }
+  .pt-sql { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .75rem; white-space: pre-wrap;
+            max-height: 160px; overflow: auto; background: var(--n-100); border-radius: 6px; padding: 6px 8px; margin-top: 4px; }
+  .pt-flujo + .pt-flujo { margin-top: 10px; }
+  #ptToastArea { position: fixed; top: .6rem; right: .6rem; z-index: 9999; display: flex; flex-direction: column; gap: 8px; max-width: 340px; width: 100%; }
+  .pt-toast { background: var(--surface); border-radius: var(--r-md); box-shadow: var(--shadow-xl); padding: 10px 12px;
+              border-left: 5px solid var(--info-fg); display: flex; gap: 10px; font-size: .85rem; color: var(--text-primary); }
+  .pt-toast.success { border-left-color: var(--success-fg); } .pt-toast.danger { border-left-color: var(--danger-fg); }
+  .pt-toast.warning { border-left-color: var(--warning-fg); }
+  .pt-toast .content { flex: 1; overflow-wrap: anywhere; }
+  .pt-toast button { background: none; border: none; color: var(--text-secondary); cursor: pointer; }
+  input, select { font-size: 16px; }
+  .pt-rutas { display: flex; flex-direction: column; gap: 8px; }
+  .pt-rutas .fila { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+  .pt-destinos { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+  .pt-destinos .d { font-size: .78rem; padding: 2px 8px; border-radius: 999px; background: var(--n-100);
+                    border: 1px solid var(--n-200); color: var(--text-primary); white-space: nowrap; }
+  .pt-destinos .d b { font-variant-numeric: tabular-nums; }
+  /* Puentes de los otros PCs (puentes_bq.py): un encabezado por PC y los cambios pedidos entre PCs. */
+  .pt-pc { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-weight: 700;
+           font-size: .9rem; padding-top: 6px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+  .pt-pc:not(:first-child) { margin-top: 10px; }
+  .pt-pc small { font-weight: 400; color: var(--text-secondary); }
+  .pt-pc.alerta small { color: var(--danger-fg); }
+  .pt-pc .vacio { font-weight: 400; color: var(--text-secondary); font-size: .8rem; }
+  .pt-ordenes { font-size: .78rem; display: flex; flex-direction: column; gap: 3px; border-top: 1px dashed var(--border); padding-top: 6px; }
+  .pt-ordenes .o { overflow-wrap: anywhere; color: var(--text-secondary); }
+  .pt-ordenes .o i { width: 14px; text-align: center; }
+  .pt-ordenes .pendiente i { color: var(--warning-fg); }
+  .pt-ordenes .hecha i { color: var(--success-fg); }
+  .pt-ordenes .fallo i, .pt-ordenes .rechazada i, .pt-ordenes .vencida i { color: var(--danger-fg); }
+  .pt-remoto-aviso { background: var(--info-bg); color: var(--info-fg); border: 1px solid var(--info-border);
+                     border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: .85rem; }
+  /* Validador de la consulta generadora (jtortiz 16/12/2026) */
+  .pt-val { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: 10px 12px;
+            font-size: .85rem; display: flex; flex-direction: column; gap: 8px; }
+  .pt-val.vieja { opacity: .55; }
+  .pt-val-tit { font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pt-val-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .pt-val-items li { display: flex; gap: 8px; align-items: flex-start; overflow-wrap: anywhere; }
+  .pt-val-items i { width: 16px; text-align: center; margin-top: 3px; flex: none; }
+  .pt-val-items .ok i { color: var(--success-fg); }
+  .pt-val-items .aviso i { color: var(--warning-fg); }
+  .pt-val-items .error i { color: var(--danger-fg); }
+  .pt-val-items .info i { color: var(--text-secondary); }
+  .pt-val-items .info { color: var(--text-secondary); }
+  .pt-val pre { margin: 0; font-size: 12px; background: var(--n-100); border-radius: 6px; padding: 6px 8px;
+                overflow-x: auto; white-space: pre; color: var(--danger-fg); }
+  .pt-val details summary { cursor: pointer; color: var(--text-secondary); font-size: .8rem; }
+  .pt-val-sep { border-top: 1px dashed var(--border); }
+  .pt-val-tabla { overflow-x: auto; }
+  .pt-val-tabla table { width: 100%; font-size: .78rem; border-collapse: collapse; }
+  .pt-val-tabla th, .pt-val-tabla td { padding: 3px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+  .pt-val-tabla th { color: var(--text-secondary); font-weight: 600; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="ptToastArea"></div>
+
+{% if copia_prueba %}
+<div class="pt-aviso warn"><i class="fas fa-flask mr-1"></i> Copia de prueba: los puentes se guardan, pero no leen EstaQ ni llaman la API.</div>
+{% endif %}
+{% if not api_configurada %}
+<div class="pt-aviso warn"><i class="fas fa-key mr-1"></i> Falta la API de EstaQ en <code>config.json</code>: sección <code>estaq</code> → <code>api</code> con <code>cliente</code> y <code>token</code>. Sin eso los puentes no envían.</div>
+{% endif %}
+
+<div class="card card-outline card-primary">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-route mr-1"></i> Cómo funciona</h3></div>
+  <div class="card-body">
+    <div class="pt-flujo">
+      <div class="paso"><b>Campañas IVR de origen</b>audio, doble vía o mudo</div>
+      <i class="fas fa-arrow-right"></i>
+      <div class="paso"><b>Cada N minutos</b>Omnic lee los registros en EstaQ</div>
+      <i class="fas fa-arrow-right"></i>
+      <div class="paso"><b>Positivos nuevos</b>escuchó el audio o marcó 1</div>
+      <i class="fas fa-arrow-right"></i>
+      <div class="paso"><b>Campaña destino</b>la de su operación, o una sola; con la API, una vez por día</div>
+    </div>
+    <p class="small text-muted mt-2 mb-0">Con <b>destino por operación</b> un mismo IVR con clientes de varias operaciones reparte cada positivo: Omnic busca su operador en el intradía (Operado_Por__c) y lo manda a la campaña de ese operador (por ejemplo AVALOGIC), si no hay, a la de su operación (MANTENIMIENTO, SATELITES…) y si tampoco, a la campaña destino general. Las campañas destino son fijas: créalas una vez en EstaQ y el puente siempre manda a las mismas.</p>
+    <div class="pt-flujo">
+      <div class="paso"><b>Consulta generadora</b>la misma con la que se cargó la campaña</div>
+      <i class="fas fa-arrow-right"></i>
+      <div class="paso"><b>Cada N minutos</b>Omnic la corre en BigQuery</div>
+      <i class="fas fa-arrow-right"></i>
+      <div class="paso"><b>Clientes nuevos</b>los que aún no están en la campaña destino</div>
+      <i class="fas fa-arrow-right"></i>
+      <div class="paso"><b>Campaña destino</b>la de su operación, o una sola; se agregan con la API</div>
+    </div>
+  </div>
+</div>
+
+<div class="card card-outline card-success">
+  <div class="card-header d-flex align-items-center justify-content-between flex-wrap" style="gap:8px">
+    <h3 class="card-title"><i class="fas fa-bridge mr-1"></i> Puentes de todos los PCs <small class="text-muted" id="ptHora"></small></h3>
+    <button class="btn btn-primary btn-sm ml-auto" id="ptNuevo" title="El puente nuevo queda en este PC y lo corre este PC"><i class="fas fa-plus mr-1"></i> Nuevo puente en este PC</button>
+  </div>
+  <div class="card-body">
+    <div id="ptAvisos"></div>
+    <p class="small text-muted mt-0">Cada PC corre solo sus puentes. Los de otro PC se ven con hasta un minuto de retraso; si los pausas, corres, editas o eliminas desde aquí, el cambio se le envía y ese PC lo aplica en menos de un minuto (debajo de la tarjeta queda cómo le fue).</p>
+    <div class="pt-lista" id="ptLista"><div class="pt-vacio">Cargando…</div></div>
+  </div>
+</div>
+
+<div class="card card-outline card-secondary" id="ptFormCard" hidden>
+  <div class="card-header"><h3 class="card-title" id="ptFormTitulo"><i class="fas fa-pen mr-1"></i> Nuevo puente</h3></div>
+  <div class="card-body">
+    <form id="ptForm" autocomplete="off">
+      <input type="hidden" id="ptId">
+      <input type="hidden" id="ptCopia">
+      <div class="pt-remoto-aviso" id="ptRemotoAviso" role="note" hidden></div>
+      <div class="pt-fuente" role="radiogroup" aria-label="De dónde salen los registros">
+        <label><input type="radio" name="ptFuente" value="ivr" checked>
+          <span><b>Positivos de campañas IVR</b><small>Lee en EstaQ los registros de las campañas de origen y pasa los positivos.</small></span></label>
+        <label><input type="radio" name="ptFuente" value="consulta">
+          <span><b>Consulta generadora</b><small>Corre la consulta en BigQuery y agrega a quien aún no está en la campaña destino (por ejemplo, los terceros nuevos del día).</small></span></label>
+      </div>
+      <div class="pt-form-grid">
+        <div class="form-group"><label for="ptNombre">Nombre</label>
+          <input class="form-control" id="ptNombre" maxlength="120" placeholder="MANT-CONT-PRED-2 puente"></div>
+        <div class="form-group"><label for="ptDestino">Campaña destino general (ID EstaQ)</label>
+          <input class="form-control" id="ptDestino" inputmode="numeric" placeholder="181240">
+          <small class="text-muted">Con destino por operación: los que no tengan campaña de su operación (si la dejas vacía, esos no se envían).</small></div>
+        <div class="form-group solo-ivr"><label for="ptOrigenIds">Campañas de origen (IDs)</label>
+          <input class="form-control" id="ptOrigenIds" placeholder="181234, 181235"></div>
+        <div class="form-group solo-ivr"><label for="ptOrigenNombre">…o campañas de hoy cuyo nombre contiene</label>
+          <input class="form-control" id="ptOrigenNombre" maxlength="120" placeholder="MANT-CONT-IVR"></div>
+        <div class="form-group"><label for="ptCada">Cada cuántos minutos</label>
+          <select class="form-control" id="ptCada"></select></div>
+        <div class="form-group"><label for="ptMax">Máximo por vuelta</label>
+          <input class="form-control" id="ptMax" type="number" min="1" max="5000" value="500"></div>
+        <div class="form-group"><label for="ptIni">Desde (opcional)</label>
+          <input class="form-control" id="ptIni" type="time"></div>
+        <div class="form-group"><label for="ptFin">Hasta (opcional)</label>
+          <input class="form-control" id="ptFin" type="time"></div>
+      </div>
+      <div class="form-group mt-3 solo-consulta" hidden>
+        <div class="d-flex align-items-center flex-wrap" style="gap:8px">
+          <label for="ptConsulta" class="mb-0">Consulta generadora (BigQuery)</label>
+          <button type="button" class="btn btn-sm btn-outline-primary ml-auto" id="ptTraerConsulta">
+            <i class="fas fa-file-import mr-1"></i> Usar la consulta con la que se cargó la campaña destino</button>
+        </div>
+        <textarea class="form-control mt-2" id="ptConsulta" spellcheck="false" placeholder="SELECT Contacto__c, Telefono_1 … FROM …"></textarea>
+        <small class="text-muted">Debe traer <code>Contacto__c</code> y una columna de teléfono (Telefono_1, tel1, celular…); el nombre es opcional (<code>Nombre</code>). Pasa por los mismos filtros de Enviar: tutelas, lista negra, teléfonos inválidos y duplicados. Solo se agrega a quien no esté ya en la campaña destino (lo que muestra «Ver Teléfonos» en EstaQ, lo que Omnic le cargó y lo que el puente ya envió hoy). Cada vuelta corre la consulta en BigQuery y se cobra: al guardar te digo cuántos GB lee.</small>
+        <div class="pt-acciones mt-2">
+          <button type="button" class="btn btn-sm btn-outline-primary" id="ptRevisar"
+                  title="Dry run en BigQuery: no lee datos ni se cobra">
+            <i class="fas fa-check-double mr-1"></i> Revisar consulta <small>(gratis)</small></button>
+          <button type="button" class="btn btn-sm btn-outline-warning" id="ptProbar" hidden
+                  title="Corre la consulta una vez y cuenta a quién agregaría ahora, sin enviar nada">
+            <i class="fas fa-vial mr-1"></i> <span>Probar con datos</span></button>
+        </div>
+        <div class="pt-val mt-2" id="ptValidacion" aria-live="polite" hidden></div>
+      </div>
+      <div class="form-group mt-3"><label>Destino según la operación del cliente <small class="text-muted">(opcional)</small></label>
+        <datalist id="ptClaves">{% for c in claves_ruta %}<option value="{{ c }}">{% endfor %}</datalist>
+        <div class="pt-rutas" id="ptRutas"></div>
+        <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="ptRutaMas"><i class="fas fa-plus mr-1"></i> Agregar operación</button>
+        <small class="text-muted d-block mt-1">Escribe un operador como sale en Operado_Por__c (AVALOGIC, QNT_RBK_2, MANTENIMIENTO-ESP-QNT…) o una operación ({{ operaciones | join(', ') }}). Gana el operador; si no está, su operación; si tampoco, la campaña destino general.<span class="solo-consulta" hidden> Con consulta generadora, el operador sale de su columna <code>Operado_Por__c</code> si la trae; si no, del intradía. Un cliente que ya esté en cualquiera de estas campañas no se vuelve a agregar.</span></small>
+      </div>
+      <div class="form-group mt-3 solo-ivr"><label>Cuenta como positivo</label>
+        <div class="pt-res" id="ptResultados">
+          {% for r in resultados_opciones %}
+          <label class="mb-0 font-weight-normal"><input type="checkbox" value="{{ r }}" {% if r in resultados_defecto %}checked{% endif %}> {{ r }}</label>
+          {% endfor %}
+          <span class="pt-res-tit">Cuando termine la campaña de origen (no contestaron)</span>
+          {% for r in resultados_al_terminar %}
+          <label class="mb-0 font-weight-normal"><input type="checkbox" value="{{ r }}"> {{ r }}</label>
+          {% endfor %}
+        </div>
+        <small class="text-muted">Es la columna «Estado» de Ver Teléfonos en EstaQ. "Predictivo - Contesto Agente" ya habló con un asesor: normalmente no se marca. "Contestada sin Procesar" solo es positivo en campañas de audio mudo. Los que no contestaron (buzón, no contestó, ocupado…) pasan solo cuando la campaña de origen termina sus vueltas: mientras siga marcando, EstaQ los vuelve a llamar.</small>
+      </div>
+      <p class="text-muted small mb-2">Siempre dentro del horario de contacto (Programaciones › Horarios). Un cliente va una sola vez por día (a una sola campaña destino). Los señuelos nunca pasan. Si una campaña destino está pausada (así amanece), el puente la reanuda después de enviarle registros.</p>
+      <div class="pt-acciones">
+        <button type="submit" class="btn btn-success"><i class="fas fa-save mr-1"></i> Guardar</button>
+        <button type="button" class="btn btn-outline-secondary" id="ptCancelar">Cancelar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card card-outline card-warning">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-vial mr-1"></i> Probar la API con tu celular</h3></div>
+  <div class="card-body">
+    <p class="small text-muted mb-2">Crea UNA tarea real en la campaña destino con el teléfono que escribas. Úsalo con tu propio celular para ver qué responde EstaQ.</p>
+    <div class="pt-form-grid">
+      <div class="form-group"><label for="ptPruebaTel">Tu celular</label><input class="form-control" id="ptPruebaTel" inputmode="numeric" placeholder="3001234567"></div>
+      <div class="form-group"><label for="ptPruebaCamp">Campaña destino (ID)</label><input class="form-control" id="ptPruebaCamp" inputmode="numeric"></div>
+    </div>
+    <div class="pt-acciones mt-2" id="ptPruebaAcciones">
+      <button class="btn btn-outline-warning" id="ptPrueba"><i class="fas fa-paper-plane mr-1"></i> Enviar prueba</button>
+    </div>
+    <div class="pt-resumen mt-2" id="ptPruebaResp"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const num = n => Number(n || 0).toLocaleString('es-CO');
+  let puentes = [];
+
+  function showToast(message, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
+    const t = document.createElement('div');
+    t.className = 'pt-toast ' + (type || 'info');
+    t.innerHTML = '<div class="content"></div><button aria-label="Cerrar">&times;</button>';
+    t.querySelector('.content').textContent = message;
+    t.querySelector('button').onclick = () => t.remove();
+    $('ptToastArea').appendChild(t);
+    setTimeout(() => t.remove(), type === 'danger' ? 12000 : 6000);
+  }
+
+  async function api(url, cuerpo) {
+    const resp = await fetch(url, cuerpo === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+    let d = {};
+    try { d = await resp.json(); } catch (e) { d = { message: `El servidor respondió ${resp.status}.` }; }
+    if (!resp.ok && d.ok === undefined) d.ok = false;
+    return d;
+  }
+
+  const CADA = { ivr: {{ cada_opciones | list | tojson }}, consulta: {{ cada_consulta_opciones | list | tojson }} };
+  const CADA_DEFECTO = { ivr: 3, consulta: {{ cada_consulta_defecto }} };
+  const fuenteForm = () => (document.querySelector('input[name="ptFuente"]:checked') || {}).value || 'ivr';
+
+  function ponerFuente(fuente, cada) {
+    document.querySelectorAll('input[name="ptFuente"]').forEach(r => { r.checked = r.value === fuente; });
+    document.querySelectorAll('.solo-ivr').forEach(el => { el.hidden = fuente !== 'ivr'; });
+    document.querySelectorAll('.solo-consulta').forEach(el => { el.hidden = fuente !== 'consulta'; });
+    const opciones = CADA[fuente];
+    const valor = opciones.includes(Number(cada)) ? Number(cada) : CADA_DEFECTO[fuente];
+    $('ptCada').innerHTML = opciones.map(m => `<option value="${m}" ${m === valor ? 'selected' : ''}>${m} min</option>`).join('');
+  }
+
+  // Cambios pedidos entre PCs (programaciones_remoto.py): los últimos 3 de este puente.
+  const ORDEN = { pendiente: ['fa-hourglass-half', 'esperando a ese PC'], hecha: ['fa-check', 'hecho'],
+                  fallo: ['fa-xmark', 'falló'], rechazada: ['fa-xmark', 'rechazado'], vencida: ['fa-xmark', 'venció'] };
+  function ordenes(p) {
+    if (!(p.ordenes || []).length) return '';
+    return `<div class="pt-ordenes">${p.ordenes.slice(0, 3).map(o => {
+      const [icono, texto] = ORDEN[o.estado] || ['fa-circle-info', o.estado];
+      const quien = esc(o.pedido_por || '?') + (p.propia && o.desde_copia ? ` desde ${esc(o.desde_copia)}` : '');
+      return `<div class="o ${esc(o.estado)}"><i class="fas ${icono}"></i> <b>${esc(o.accion)}</b> · ${quien} · ${esc((o.pedido_en || '').slice(5))} → ${texto}${o.mensaje ? ': ' + esc(o.mensaje) : ''}</div>`;
+    }).join('')}</div>`;
+  }
+
+  // Cuentas de la última vuelta en palabras: de los positivos de hoy, cuántos se enviaron, cuántos faltan
+  // y por qué; y cuánto le falta por marcar al IVR de origen (de ahí salen más positivos).
+  function cuentaTexto(c, p) {
+    // Enviados que siguen saliendo como positivos en el origen; los demás (enviados_hoy de más) el IVR
+    // los volvió a marcar después de enviarlos (11/12/2026: 9 «Contestada sin Procesar» → Máquina contestadora).
+    const siguen = Math.max(0, c.positivos - c.por_enviar - c.sin_campana - (c.antes || 0));
+    const remarcados = Math.max(0, (p.enviados_hoy || 0) - siguen);
+    const por = Object.entries(c.sin_campana_por || {}).map(([op, n]) => `${esc(op)} ${num(n)}`).join(', ');
+    const partes = [`<b>${num(Math.max(siguen, p.enviados_hoy || 0))}</b> enviados`,
+      c.por_enviar ? `<b>${num(c.por_enviar)}</b> faltan por enviar (salen en la próxima vuelta)` : '<b>0</b> faltan por enviar',
+      c.sin_campana ? `<b>${num(c.sin_campana)}</b> no se envían: no hay campaña para su operación (${por})` : '',
+      c.antes ? `<b>${num(c.antes)}</b> ya enviados otro día` : ''].filter(Boolean);
+    let ivr = '';
+    if (c.registros != null && c.por_marcar != null) {
+      ivr = c.por_marcar
+        ? `<br>Al IVR de origen le faltan <b>${num(c.por_marcar)}</b> de ${num(c.registros)} registros por marcar: pueden salir más positivos.`
+        : `<br>El IVR de origen ya marcó todos sus ${num(c.registros)} registros: no van a salir más positivos.`;
+    }
+    const nota = remarcados
+      ? `<br><b>${num(remarcados)}</b> de los enviados ya no salen como positivos en el IVR: después de enviarlos el IVR los volvió a marcar (pasa con «Contestada sin Procesar»). Ya están en su campaña.`
+      : '';
+    return `<div class="pt-cuenta">A las ${esc(c.hora)}: ${partes.join(' · ')}. El IVR tiene <b>${num(c.positivos)}</b> positivos ahora.${nota}${ivr}</div>`;
+  }
+
+  function tarjeta(p, k) {
+    const estado = p.corriendo ? '<span class="pt-pill run">corriendo</span>'
+      : p.activo ? '<span class="pt-pill on">activo</span>' : '<span class="pt-pill off">en pausa</span>';
+    const esConsulta = p.fuente === 'consulta';
+    const ajeno = !p.propia;
+    const origen = esConsulta
+      ? `consulta generadora <a href="#" data-acc="versql" data-k="${k}">(ver)</a><div class="pt-sql" id="ptSql${k}" hidden>${esc(p.consulta_sql)}</div>`
+      : ([p.origen_ids, p.origen_nombre ? `nombre contiene «${esc(p.origen_nombre)}»` : ''].filter(Boolean).join(' · ') || '—');
+    const franja = (p.hora_inicio || p.hora_fin) ? ` · ${p.hora_inicio || 'apertura'}–${p.hora_fin || 'cierre'}` : '';
+    // Con destino por operación: cada ruta con lo que le llegó hoy.
+    const hoyA = p.enviados_por_destino || {};
+    const destino = (p.rutas || []).length
+      ? `<span class="pt-destinos">${p.rutas.map(r => `<span class="d">${esc(r.clave)} → ${esc(r.campana)} · <b>${num(hoyA[r.campana])}</b></span>`).join('')}${
+          p.campana_destino ? `<span class="d">los demás → ${esc(p.campana_destino)} · <b>${num(hoyA[p.campana_destino])}</b></span>` : ''}</span>`
+      : `campaña ${esc(p.campana_destino)}`;
+    const c = esConsulta ? null : p.conteo;
+    return `<div class="pt-card ${p.activo ? 'activo' : ''} ${p.ultimo_error ? 'error' : ''}">
+      <h4>${esc(p.nombre)} ${estado}</h4>
+      <div class="pt-ruta">
+        <span>Origen</span><span>${origen || '—'}</span>
+        <span>Destino</span><span>${destino}</span>
+        <span>Cada</span><span>${p.cada_minutos} min${franja} · máx. ${num(p.max_por_vuelta)} por vuelta</span>
+        ${esConsulta ? '<span>Agrega</span><span>a quien aún no está en la campaña destino</span>'
+                     : `<span>Positivo</span><span>${p.resultados.map(esc).join(', ')}</span>`}
+        ${ajeno ? `<span>Corre en</span><span>${esc(p.copia)}${p.reportado ? ` · datos de las ${esc(p.reportado.slice(11, 16))}` : ''}${p.usuario ? ` · creado por ${esc(p.usuario)}` : ''}</span>` : ''}
+      </div>
+      <div class="pt-kpis">
+        <div><div class="n">${num(p.enviados_hoy)}</div><div class="l">${esConsulta ? 'agregados hoy' : 'enviados hoy'}</div></div>
+        ${c ? `<div class="${c.por_enviar ? 'falta' : 'cero'}" title="Positivos con campaña destino que aún no se han enviado: salen en la próxima vuelta"><div class="n">${num(c.por_enviar)}</div><div class="l">faltan por enviar</div></div>
+        ${c.sin_campana ? `<div class="nose" title="No tienen campaña para su operación en el destino: no se envían"><div class="n">${num(c.sin_campana)}</div><div class="l">no se envían</div></div>` : ''}` : ''}
+        <div><div class="n">${esc((p.ultima_vuelta || '').slice(11, 16)) || '—'}</div><div class="l">última vuelta</div></div>
+        <div><div class="n">${esc((p.proxima || '').slice(0, 5)) || '—'}</div><div class="l">próxima</div></div>
+      </div>
+      ${c ? cuentaTexto(c, p) : ''}
+      ${p.resumen_vuelta ? `<details class="pt-resumen"><summary>Detalle de la última vuelta</summary>${esc(p.resumen_vuelta)}</details>` : ''}
+      ${p.ultimo_error ? `<div class="pt-error"><i class="fas fa-triangle-exclamation mr-1"></i>${esc(p.ultimo_error)}</div>` : ''}
+      ${p.ultima_respuesta ? `<div class="pt-resumen">Respuesta API: ${esc(p.ultima_respuesta.slice(0, 200))}</div>` : ''}
+      ${ajeno && !p.remota ? `<div class="pt-resumen">${esc(p.copia)} tiene una versión de Omnic que no recibe cambios desde otro PC: cámbialo en ese PC.</div>` : `
+      <div class="pt-acciones">
+        <button class="btn btn-sm ${p.activo ? 'btn-outline-secondary' : 'btn-success'}" data-acc="activo" data-k="${k}">
+          <i class="fas ${p.activo ? 'fa-pause' : 'fa-play'} mr-1"></i>${p.activo ? 'Pausar' : 'Activar'}</button>
+        <button class="btn btn-sm btn-outline-primary" data-acc="correr" data-k="${k}"><i class="fas fa-bolt mr-1"></i>Correr ahora</button>
+        <button class="btn btn-sm btn-outline-secondary" data-acc="editar" data-k="${k}"><i class="fas fa-pen mr-1"></i>Editar</button>
+        <button class="btn btn-sm btn-outline-danger" data-acc="eliminar" data-k="${k}"><i class="fas fa-trash mr-1"></i>Eliminar</button>
+      </div>`}
+      ${ordenes(p)}
+    </div>`;
+  }
+
+  // Un encabezado por PC (primero este) y sus tarjetas debajo.
+  function pintar(d) {
+    const pcs = d.pcs || [];
+    const latido = Object.fromEntries(pcs.map(c => [c.copia, c]));
+    const grupos = [d.copia || '', ...pcs.map(c => c.copia).filter(c => c !== (d.copia || ''))];
+    const total = puentes.length;
+    if (!total) return '<div class="pt-vacio">Todavía no hay puentes en ningún PC. Crea uno con «Nuevo puente en este PC»: campañas IVR de origen, campaña destino y cada cuántos minutos.</div>';
+    return grupos.map(copia => {
+      const propio = copia === (d.copia || '');
+      const suyos = puentes.map((p, k) => [p, k]).filter(([p]) => (propio ? p.propia : !p.propia && p.copia === copia));
+      const c = latido[copia] || {};
+      const estado = propio ? '<small>(este PC: los corre aquí)</small>'
+        : c.sin_reportar ? `<small><i class="fas fa-triangle-exclamation"></i> no reporta desde ${esc((c.latido || '').slice(5))}: si Omnic está apagado allá, sus puentes no corren y los cambios esperan</small>`
+        : `<small>${c.latido ? `reportó a las ${esc(c.latido.slice(11, 16))}` : ''}</small>`;
+      return `<div class="pt-pc ${c.sin_reportar ? 'alerta' : ''}"><i class="fas fa-desktop"></i> ${esc(copia || 'Este PC')} ${estado}${suyos.length ? '' : ' <span class="vacio">sin puentes</span>'}</div>`
+        + suyos.map(([p, k]) => tarjeta(p, k)).join('');
+    }).join('');
+  }
+
+  async function cargar() {
+    const d = await api('/api/ivr/puente');
+    puentes = d.puentes || [];
+    $('ptHora').textContent = d.ahora ? `· actualizado ${d.ahora}` : '';
+    $('ptAvisos').innerHTML = (d.avisos || []).map(a => `<div class="pt-aviso warn"><i class="fas fa-triangle-exclamation mr-1"></i>${esc(a)}</div>`).join('');
+    $('ptLista').innerHTML = pintar(d);
+  }
+
+  function abrirForm(p) {
+    $('ptFormCard').hidden = false;
+    const ajeno = !!(p && !p.propia);
+    $('ptFormTitulo').innerHTML = `<i class="fas fa-pen mr-1"></i> ${p ? 'Editar puente' : 'Nuevo puente en este PC'}${ajeno ? ` <small class="text-muted">de ${esc(p.copia)}</small>` : ''}`;
+    $('ptCopia').value = ajeno ? p.copia : '';
+    $('ptRemotoAviso').hidden = !ajeno;
+    $('ptRemotoAviso').innerHTML = ajeno ? `<i class="fas fa-desktop mr-1"></i> Puente #${esc(p.id)} del PC <b>${esc(p.copia)}</b>. Al guardar, el cambio se le envía y ese PC lo aplica en menos de un minuto con sus mismas reglas; cómo quedó se ve en su tarjeta.` : '';
+    $('ptId').value = p ? p.id : '';
+    $('ptNombre').value = p ? p.nombre : '';
+    $('ptDestino').value = p ? p.campana_destino : '';
+    $('ptOrigenIds').value = p ? p.origen_ids : '';
+    $('ptOrigenNombre').value = p ? p.origen_nombre : '';
+    $('ptConsulta').value = p ? p.consulta_sql : '';
+    limpiarValidacion();
+    ponerFuente(p ? p.fuente : 'ivr', p ? p.cada_minutos : null);
+    $('ptMax').value = p ? p.max_por_vuelta : 500;
+    $('ptIni').value = p ? p.hora_inicio : '';
+    $('ptFin').value = p ? p.hora_fin : '';
+    $('ptRutas').innerHTML = '';
+    ((p && p.rutas) || []).forEach(r => filaRuta(r));
+    const marcados = p ? p.resultados : {{ resultados_defecto | tojson }};
+    $('ptResultados').querySelectorAll('input').forEach(c => { c.checked = marcados.includes(c.value); });
+    $('ptFormCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // Una fila de «destino por operación»: operador u operación → ID de la campaña.
+  function filaRuta(r) {
+    const f = document.createElement('div');
+    f.className = 'fila';
+    f.innerHTML = `<input class="form-control" list="ptClaves" maxlength="80" placeholder="AVALOGIC o MANTENIMIENTO" data-clave>
+      <input class="form-control" inputmode="numeric" placeholder="ID campaña" data-campana>
+      <button type="button" class="btn btn-outline-danger" title="Quitar esta fila" aria-label="Quitar esta fila"><i class="fas fa-times"></i></button>`;
+    f.querySelector('[data-clave]').value = (r && r.clave) || '';
+    f.querySelector('[data-campana]').value = (r && r.campana) || '';
+    f.querySelector('button').onclick = () => f.remove();
+    $('ptRutas').appendChild(f);
+    return f;
+  }
+  $('ptRutaMas').onclick = () => filaRuta(null).querySelector('[data-clave]').focus();
+
+  $('ptNuevo').onclick = () => abrirForm(null);
+  $('ptCancelar').onclick = () => { $('ptFormCard').hidden = true; };
+  document.querySelectorAll('input[name="ptFuente"]').forEach(r => {
+    r.onchange = () => ponerFuente(fuenteForm(), $('ptCada').value);
+  });
+
+  $('ptTraerConsulta').onclick = async () => {
+    const destino = $('ptDestino').value.trim();
+    if (!/\d{3,}/.test(destino)) return showToast('Escribe primero la campaña destino (ID de EstaQ).', 'warning');
+    if ($('ptConsulta').value.trim() && !confirm('Ya hay una consulta escrita. ¿Reemplazarla?')) return;
+    const d = await api(`/api/ivr/puente/consulta-de/${encodeURIComponent(destino.match(/\d{3,}/)[0])}`);
+    if (!d.ok) return showToast(d.message || 'No se encontró la consulta.', 'warning');
+    $('ptConsulta').value = d.consulta_sql;
+    marcarVieja();
+    if (!$('ptNombre').value.trim() && d.campana_nombre) $('ptNombre').value = `${d.campana_nombre} (puente)`;
+    showToast(d.message, 'success');
+  };
+
+  // ── Validador de la consulta generadora (jtortiz 16/12/2026) ──
+  // «Revisar» = dry run (gratis): errores en palabras, columnas, avisos y GB.
+  // «Probar con datos» = la corre una vez y cuenta a quién agregaría ahora, sin enviar.
+  const ICONO = { ok: 'fa-circle-check', aviso: 'fa-triangle-exclamation', error: 'fa-circle-xmark', info: 'fa-circle-info' };
+  const rutasForm = () => [...$('ptRutas').querySelectorAll('.fila')]
+    .map(f => ({ clave: f.querySelector('[data-clave]').value.trim(), campana: f.querySelector('[data-campana]').value.trim() }))
+    .filter(r => r.clave || r.campana);
+  const listaItems = items => `<ul class="pt-val-items">${(items || []).map(i =>
+    `<li class="${esc(i.nivel)}"><i class="fas ${ICONO[i.nivel] || ICONO.info}" aria-hidden="true"></i><span>${esc(i.texto)}</span></li>`).join('')}</ul>`;
+  let revisada = null;   // la consulta tal como se revisó: si cambia, el resultado queda viejo
+
+  function marcarVieja() {
+    if (revisada === null) return;
+    const vieja = $('ptConsulta').value.trim() !== revisada;
+    $('ptValidacion').classList.toggle('vieja', vieja);
+    if (vieja) $('ptProbar').hidden = true;
+  }
+  function limpiarValidacion() {
+    revisada = null;
+    $('ptValidacion').hidden = true;
+    $('ptValidacion').innerHTML = '';
+    $('ptProbar').hidden = true;
+  }
+  $('ptConsulta').addEventListener('input', marcarVieja);
+
+  function pintarPrueba(pr) {
+    const tit = `<div class="pt-val-sep"></div><div class="pt-val-tit"><i class="fas fa-vial"></i> Si el puente corriera ahora
+      <small class="text-muted font-weight-normal">(no se envió nada${pr.segundos != null ? ` · ${pr.segundos} s` : ''})</small></div>`;
+    if (pr.nuevos === undefined && pr.error) return tit + listaItems([{ nivel: 'error', texto: pr.error }]);
+    const f = pr.filtros || {};
+    const motivos = Object.entries(f.cartera_motivos || {}).map(([m, n]) => `${m} ${num(n)}`).join(', ');
+    const quitados = [f.cartera ? `${num(f.cartera)} por filtro de cartera${motivos ? ` (${esc(motivos)})` : ''}` : '',
+      f.lista_negra ? `${num(f.lista_negra)} en tutelas o lista negra` : '',
+      f.invalidos ? `${num(f.invalidos)} con teléfono inválido` : '',
+      f.duplicados ? `${num(f.duplicados)} teléfonos repetidos` : ''].filter(Boolean);
+    let html = tit + `<div class="pt-kpis">
+        <div><div class="n">${num(pr.filas)}</div><div class="l">filas de la consulta</div></div>
+        <div><div class="n">${num(pr.marcables)}</div><div class="l">marcables</div></div>
+        ${pr.en_campana !== undefined ? `<div class="cero"><div class="n">${num(pr.en_campana)}</div><div class="l">ya en la campaña</div></div>` : ''}
+        ${pr.con_enviados_hoy ? `<div class="cero"><div class="n">${num(pr.ya_hoy)}</div><div class="l">ya enviados hoy</div></div>` : ''}
+        <div class="${pr.nuevos ? 'falta' : 'cero'}"><div class="n">${num(pr.nuevos)}</div><div class="l">agregaría</div></div>
+        ${pr.sin_campana ? `<div class="nose"><div class="n">${num(pr.sin_campana)}</div><div class="l">sin campaña</div></div>` : ''}
+      </div>`;
+    if (quitados.length) html += `<div class="text-muted">Filtros de Enviar: ${quitados.join(' · ')}.</div>`;
+    if (pr.nuevos && pr.primera_vuelta < pr.nuevos) {
+      html += `<div>En la primera vuelta salen <b>${num(pr.primera_vuelta)}</b> (máximo por vuelta ${num(pr.max_por_vuelta)}); el resto en las siguientes.</div>`;
+    }
+    if ((pr.por_destino || []).length) {
+      html += `<div class="pt-destinos">${pr.por_destino.map(x =>
+        `<span class="d">${x.razon ? `${esc(x.razon)} → ` : ''}${esc(x.campana)} · <b>${num(x.n)}</b></span>`).join('')}</div>`;
+    }
+    const avisos = [];
+    if (pr.sin_campana) {
+      const por = Object.entries(pr.sin_campana_por || {}).map(([op, n]) => `${op} ${num(n)}`).join(', ');
+      avisos.push({ nivel: 'aviso', texto: `${num(pr.sin_campana)} no tienen campaña para su operación (${por}): no se enviarían. Agrégales una fila o pon una campaña destino general.` });
+    }
+    if (pr.leyo_destino === false) avisos.push({ nivel: 'aviso', texto: 'No se leyó la campaña destino en EstaQ (copia de prueba o sin la API): «ya en la campaña» no está descontado.' });
+    if (pr.error) avisos.push({ nivel: 'error', texto: pr.error });
+    if (pr.nota) avisos.push({ nivel: 'info', texto: pr.nota });
+    html += listaItems([...(pr.items || []), ...avisos]);
+    if ((pr.muestra || []).length) {
+      const conOp = pr.muestra.some(m => m.operador);
+      html += `<details><summary>Ver los primeros ${pr.muestra.length} que agregaría</summary><div class="pt-val-tabla"><table>
+        <thead><tr><th>Contacto__c</th><th>Teléfono</th><th>Nombre</th>${conOp ? '<th>Operador</th>' : ''}<th>Campaña</th></tr></thead>
+        <tbody>${pr.muestra.map(m => `<tr><td>${esc(m.contacto)}</td><td>${esc(m.telefono)}</td><td>${esc(m.nombre)}</td>
+          ${conOp ? `<td>${esc(m.operador)}</td>` : ''}<td>${esc(m.campana)}${m.razon ? ` <small class="text-muted">(${esc(m.razon)})</small>` : ''}</td></tr>`).join('')}</tbody>
+      </table></div></details>`;
+    }
+    return html;
+  }
+
+  function pintarValidacion(d) {
+    const caja = $('ptValidacion');
+    caja.hidden = false;
+    caja.classList.remove('vieja');
+    if (d.error) {
+      caja.innerHTML = `<div class="pt-val-tit"><i class="fas fa-circle-xmark" style="color:var(--danger-fg)"></i> BigQuery no acepta la consulta</div>
+        ${listaItems([{ nivel: 'error', texto: d.error.texto }])}
+        ${d.error.fragmento ? `<pre>${esc(d.error.fragmento)}</pre>` : ''}
+        ${d.error.original && d.error.original !== d.error.texto ? `<details><summary>Mensaje original de BigQuery</summary>${esc(d.error.original)}</details>` : ''}`;
+      return;
+    }
+    const avisos = (d.items || []).filter(i => i.nivel === 'aviso').length;
+    const tit = d.valida
+      ? `<i class="fas fa-circle-check" style="color:var(--success-fg)"></i> La consulta sirve para el puente${avisos ? ` <small class="text-muted font-weight-normal">(${avisos} aviso${avisos > 1 ? 's' : ''})</small>` : ''}`
+      : '<i class="fas fa-circle-xmark" style="color:var(--danger-fg)"></i> Falta corregir algo para que el puente la pueda usar';
+    caja.innerHTML = `<div class="pt-val-tit">${tit}</div>${listaItems(d.items)}${d.prueba ? pintarPrueba(d.prueba) : ''}`;
+  }
+
+  async function validar(probar) {
+    const sql = $('ptConsulta').value.trim();
+    if (!sql) return showToast('Escribe la consulta o tráela de la campaña destino.', 'warning');
+    const boton = probar ? $('ptProbar') : $('ptRevisar');
+    const antes = boton.innerHTML;
+    $('ptRevisar').disabled = $('ptProbar').disabled = true;
+    boton.innerHTML = `<i class="fas fa-spinner fa-spin mr-1"></i> ${probar ? 'Corriendo la consulta…' : 'Revisando…'}`;
+    const d = await api('/api/ivr/puente/validar-consulta', {
+      consulta_sql: sql, campana_destino: $('ptDestino').value, rutas: rutasForm(),
+      cada_minutos: Number($('ptCada').value), max_por_vuelta: Number($('ptMax').value),
+      id: $('ptId').value || null, copia: $('ptCopia').value || '', probar });
+    $('ptRevisar').disabled = $('ptProbar').disabled = false;
+    boton.innerHTML = antes;
+    if (!d.ok) return showToast(d.message || 'No se pudo revisar la consulta.', 'danger');
+    revisada = sql;
+    pintarValidacion(d);
+    $('ptProbar').hidden = !d.valida;
+    if (d.valida) $('ptProbar').querySelector('span').textContent = `Probar con datos (lee ${Number(d.gb).toFixed(2)} GB)`;
+  }
+  $('ptRevisar').onclick = () => validar(false);
+  $('ptProbar').onclick = () => validar(true);
+
+  $('ptForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const cuerpo = {
+      id: $('ptId').value || null, nombre: $('ptNombre').value, campana_destino: $('ptDestino').value,
+      fuente: fuenteForm(), consulta_sql: $('ptConsulta').value,
+      origen_ids: $('ptOrigenIds').value, origen_nombre: $('ptOrigenNombre').value,
+      cada_minutos: Number($('ptCada').value), max_por_vuelta: Number($('ptMax').value),
+      hora_inicio: $('ptIni').value, hora_fin: $('ptFin').value,
+      resultados: [...$('ptResultados').querySelectorAll('input:checked')].map(c => c.value),
+      rutas: rutasForm(),
+    };
+    const boton = ev.submitter || $('ptForm').querySelector('button[type="submit"]');
+    boton.disabled = true;
+    const copia = $('ptCopia').value;   // puente de otro PC: se le envía como orden
+    const d = copia ? await api('/api/ivr/puente/remoto/editar', { copia, id: cuerpo.id, cuerpo })
+                    : await api('/api/ivr/puente', cuerpo);
+    boton.disabled = false;
+    showToast(d.message || 'Sin respuesta.', d.ok ? 'success' : 'danger');
+    if (d.ok) { $('ptFormCard').hidden = true; cargar(); }
+  };
+
+  const confirmando = {};
+  $('ptLista').onclick = async ev => {
+    const ver = ev.target.closest('a[data-acc="versql"]');
+    if (ver) {
+      ev.preventDefault();
+      const caja = $(`ptSql${ver.dataset.k}`);
+      if (caja) { caja.hidden = !caja.hidden; ver.textContent = caja.hidden ? '(ver)' : '(ocultar)'; }
+      return;
+    }
+    const b = ev.target.closest('button[data-acc]');
+    if (!b) return;
+    const p = puentes[Number(b.dataset.k)];
+    if (!p) return;
+    const id = p.id, clave = `${p.copia}|${p.id}`, acc = b.dataset.acc;
+    if (acc === 'editar') return abrirForm(p);
+    if (acc === 'eliminar' && !confirmando[clave]) {
+      confirmando[clave] = true;
+      b.innerHTML = `<i class="fas fa-trash mr-1"></i>¿Seguro? Clic otra vez${p.propia ? '' : ` (se borra en ${esc(p.copia)})`}`;
+      setTimeout(() => { delete confirmando[clave]; cargar(); }, 5000);
+      return;
+    }
+    b.disabled = true;
+    let d;
+    if (!p.propia) {
+      // De otro PC: se le deja la orden y ese PC la aplica en menos de un minuto.
+      d = await api('/api/ivr/puente/remoto/accion', { copia: p.copia, id, accion: acc, activo: !p.activo });
+    } else if (acc === 'activo') d = await api(`/api/ivr/puente/${id}/activo`, { activo: !p.activo });
+    else if (acc === 'correr') {
+      b.innerHTML = `<i class="fas fa-spinner fa-spin mr-1"></i>${p.fuente === 'consulta' ? 'Corriendo la consulta…' : 'Leyendo EstaQ…'}`;
+      d = await api(`/api/ivr/puente/${id}/correr`, {});
+    }
+    else d = await api(`/api/ivr/puente/${id}/eliminar`, {});
+    delete confirmando[clave];
+    showToast(d.message || 'Sin respuesta.', d.ok ? 'success' : 'danger');
+    cargar();
+  };
+
+  let pruebaLista = false;
+  $('ptPrueba').onclick = async () => {
+    const tel = $('ptPruebaTel').value, camp = $('ptPruebaCamp').value;
+    if (!/^3\d{9}$/.test(tel.replace(/\D/g, '')) || !camp.trim()) return showToast('Escribe tu celular (10 dígitos) y la campaña destino.', 'warning');
+    if (!pruebaLista) {
+      pruebaLista = true;
+      $('ptPrueba').innerHTML = `<i class="fas fa-paper-plane mr-1"></i> Confirmar: 1 tarea real a ${esc(tel)} en ${esc(camp)}`;
+      setTimeout(() => { pruebaLista = false; $('ptPrueba').innerHTML = '<i class="fas fa-paper-plane mr-1"></i> Enviar prueba'; }, 6000);
+      return;
+    }
+    pruebaLista = false;
+    $('ptPrueba').disabled = true;
+    const d = await api('/api/ivr/puente/prueba-api', { telefono: tel, campana_destino: camp });
+    $('ptPrueba').disabled = false;
+    $('ptPrueba').innerHTML = '<i class="fas fa-paper-plane mr-1"></i> Enviar prueba';
+    $('ptPruebaResp').textContent = d.message || '';
+    showToast(d.ok ? 'La API recibió la tarea. Revisa la campaña en EstaQ.' : (d.message || 'Falló la prueba.'), d.ok ? 'success' : 'danger');
+  };
+
+  cargar();
+  setInterval(cargar, 30000);
+})();
+</script>
+{% endblock %}

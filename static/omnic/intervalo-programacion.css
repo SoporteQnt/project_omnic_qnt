@@ -1,0 +1,18 @@
+/* Recurrente "cada N minutos". Lo arma static/omnic/intervalo-programacion.js dentro de un <div>. */
+.pi { display: flex; flex-direction: column; gap: 6px; }
+.pi-l { font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); margin: 0 0 2px; white-space: nowrap; }
+.pi-cada { max-width: 240px; }
+.pi-opc { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding: 10px 12px;
+          border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+.pi-fila { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.pi-nota { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.5; }
+.pi-vueltas { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.5; }
+.pi-error { color: var(--danger-fg); }
+.pi [hidden] { display: none !important; }
+.pi-horas { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.pi-horas-lista { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.pi-hora { display: flex; align-items: center; gap: 2px; }
+.pi-hora input { width: 130px; }
+.pi-quitar { color: var(--text-2); padding: 2px 6px; }
+.pi-quitar:hover { color: var(--danger-fg); }
+@media (max-width: 560px) { .pi-fila { grid-template-columns: 1fr; } }

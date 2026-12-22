@@ -1,0 +1,936 @@
+{% extends "layouts/adminlte.html" %}
+{# Inicio: resumen del día por canal. Cada tarjeta lee la API del tablero de su canal
+   (las mismas que usan esas pantallas, solo lectura) y se pinta sola: si el perfil
+   no puede ver un canal (403) o la API falla, la tarjeta lo dice sin romper las demás. #}
+{% set nombre = (usuario_actual.nombre or usuario_actual.usuario).split(' ')[0] if usuario_actual else '' %}
+{% block title %}Inicio{% endblock %}
+{% block page_title %}<h1 id="ini-saludo">Hola{{ ', ' ~ nombre if nombre }}</h1>{% endblock %}
+{% block page_subtitle %}<span id="ini-fecha">El mes y el día por canal · hora Colombia</span>{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/filtro-operacion.css') }}">
+<style>
+.ini { display: grid; gap: var(--sp-6); container-type: inline-size; container-name: ini; }
+/* Los cortes miran el ancho del contenido (@container), no el de la ventana: con el menú
+   lateral abierto en una tableta el espacio real es mucho menor que la pantalla. */
+/* 6 canales: una fila de 6 si cabe; si no, 3 × 2, 2 × 3 y angosto 1 (nunca filas a medias). */
+.ini-canales { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-4); }
+@container ini (min-width: 1440px) { .ini-canales { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@container ini (max-width: 780px) { .ini-canales { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container ini (max-width: 480px) { .ini-canales { grid-template-columns: 1fr; } }
+.ini-canales-tit { margin: 0 0 calc(-1 * var(--sp-3)); font-size: var(--fs-xs); font-weight: var(--fw-bold); letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-2); }
+
+/* Tarjeta de canal: franja y chip del color del canal; la cifra en negro. */
+.ini-canal { --c: var(--primary-500); position: relative; display: flex; flex-direction: column; gap: var(--sp-2);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-4);
+  box-shadow: inset 0 3px 0 var(--c); color: var(--text); text-decoration: none; min-height: 188px;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.ini-canal:hover { border-color: var(--c); box-shadow: inset 0 3px 0 var(--c), var(--shadow-md); color: var(--text); text-decoration: none; }
+.ini-canal:focus-visible { box-shadow: inset 0 3px 0 var(--c), var(--focus-ring); }
+.ini-canal.robot { --c: var(--ch-voice); }
+.ini-canal.sms { --c: var(--ch-sms); }
+.ini-canal.marcador { --c: #0E7490; }
+.ini-canal.email { --c: var(--ch-email); }
+.ini-canal.whatsapp { --c: var(--ch-whatsapp); }
+.ini-canal.inbound { --c: var(--ch-inbound); }
+.ini-canal .obra { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: var(--sp-2);
+  text-align: center; color: var(--text-3); font-size: var(--fs-sm); }
+.ini-canal .obra i { font-size: 22px; color: var(--c); opacity: .7; }
+.ini-canal .obra b { color: var(--text-2); }
+.ini-canal .cab { display: flex; align-items: center; gap: var(--sp-2); }
+.ini-canal .chip { width: 32px; height: 32px; border-radius: var(--r-md); display: inline-grid; place-items: center; flex: none;
+  background: var(--c); color: #FFFFFF; font-size: var(--fs-md); }
+.ini-canal .nombre { font-weight: var(--fw-semibold); font-size: var(--fs-md); }
+.ini-canal .ir { margin-left: auto; color: var(--c); font-size: var(--fs-sm); font-weight: var(--fw-semibold); white-space: nowrap; }
+.ini-canal .lbl { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-medium); }
+.ini-canal .val { font-size: var(--fs-kpi); line-height: var(--lh-kpi); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; }
+.ini-canal .linea { font-size: var(--fs-sm); color: var(--text-2); display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); align-items: center; }
+.ini-canal .linea b { color: var(--text); font-variant-numeric: tabular-nums; }
+.ini-canal .nota { font-size: var(--fs-xs); color: var(--text-3); margin-top: auto; }
+.ini-canal .error { font-size: var(--fs-sm); color: var(--text-3); }
+
+.ini .card { margin: 0; }
+
+/* El mes: lo importante son las comparaciones (vs mes anterior y vs mejor mes al mismo punto).
+   Cada familia tiene su color (paleta CT.C de Performance) en la franja, barras y minigráfica. */
+.ini, .dg { --k-venta: #007FBC; --k-recaudo: #4a3aa7; --k-contacto: #1baf7a; --k-localizados: #eda100; }
+.ini-kpi.k-venta { --k: var(--k-venta); } .ini-kpi.k-recaudo { --k: var(--k-recaudo); }
+.ini-kpi.k-contacto { --k: var(--k-contacto); } .ini-kpi.k-localizados { --k: var(--k-localizados); }
+.ini-mes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); padding: var(--sp-4); }
+@container ini (max-width: 720px) { .ini-mes { grid-template-columns: 1fr; } }
+.ini-kpi { --k: var(--primary-500); display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--border);
+  border-radius: var(--r-md); color: var(--text); text-decoration: none; background: var(--surface); box-shadow: inset 0 3px 0 var(--k); }
+.ini-kpi { cursor: pointer; }
+.ini-kpi:hover { border-color: var(--k); box-shadow: inset 0 3px 0 var(--k), var(--shadow-md); color: var(--text); text-decoration: none; }
+.ini-kpi:focus-visible { outline: none; box-shadow: inset 0 3px 0 var(--k), var(--focus-ring); }
+.ini-kpi .abrir { font-size: var(--fs-xs); color: var(--k); font-weight: var(--fw-semibold); white-space: nowrap; }
+.ini-kpi .cab { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); }
+.ini-kpi .lbl { font-size: var(--fs-sm); color: var(--text-2); font-weight: var(--fw-semibold); display: inline-flex; align-items: center; gap: 6px; }
+.ini-kpi .lbl::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--k); flex: none; }
+.ini-kpi .corte { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
+.ini-kpi .val { font-size: var(--fs-kpi); line-height: var(--lh-kpi); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; }
+/* Comparaciones: dos cifras grandes, verde si va mejor, roja si va peor. */
+.ini-comp { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+.ini-comp .ficha { color: var(--text-3); }
+.ini-comp .ficha.bien { color: var(--success-fg); }
+.ini-comp .ficha.mal { color: var(--danger-fg); }
+.ini-comp .pct { font-size: var(--fs-xl); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; line-height: 1.15; }
+.ini-comp .contra { font-size: var(--fs-xs); color: var(--text-2); }
+/* Cierre proyectado: cómo cerraría el mes por los días que quedan. */
+.ini-cierre { display: grid; gap: 2px; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--surface-2); }
+.ini-cierre .t { font-size: var(--fs-xs); color: var(--text-2); }
+.ini-cierre .v { font-size: var(--fs-xl); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; color: var(--k); line-height: 1.15; }
+.ini-cierre .s { font-size: var(--fs-xs); color: var(--text-3); }
+.ini-meta { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.45; }
+.ini-meta b { color: var(--text); font-variant-numeric: tabular-nums; }
+.ini-meta .bien { color: var(--success-fg); font-weight: var(--fw-bold); } .ini-meta .mal { color: var(--danger-fg); font-weight: var(--fw-bold); }
+.ini-cierre .aviso { font-size: var(--fs-xs); color: var(--warning-fg); background: var(--warning-bg); border: 1px solid var(--warning-border);
+  border-radius: var(--r-sm); padding: 2px 6px; margin-top: 2px; line-height: 1.4; }
+.ini-cierre .gr { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.4; }
+.ini-real { font-size: var(--fs-xs); color: var(--text-2); border-top: 1px dashed var(--border); padding-top: var(--sp-2); }
+.ini-op { display: inline-block; min-width: 170px; vertical-align: middle; }
+.ini-op .fo-btn { padding: 2px 8px; font-size: .8rem; }
+.ini-sim { font-size: var(--fs-xs); color: var(--text-3); margin-right: var(--sp-3); display: inline-flex; align-items: center; gap: 6px; }
+.ini-sim input { font-size: var(--fs-xs); padding: 1px 4px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text); }
+.ini-barra.proy .riel i { background: repeating-linear-gradient(45deg, var(--k) 0 5px, transparent 5px 8px); border: 1px solid var(--k); }
+/* Barras: el mes contra el anterior y el mejor, al mismo punto. */
+.ini-barras { display: grid; gap: 6px; }
+.ini-barra { display: grid; grid-template-columns: 34px 1fr auto; gap: var(--sp-2); align-items: center; font-size: var(--fs-xs); color: var(--text-2); }
+.ini-barra .riel { height: 10px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.ini-barra .riel i { display: block; height: 100%; border-radius: 99px; background: var(--n-400); }
+.ini-barra.actual { color: var(--text); font-weight: var(--fw-semibold); }
+.ini-barra.actual .riel i { background: var(--k); }
+.ini-barra b { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); }
+/* Minigráfica por día con el último día marcado. */
+.ini-spark { border-top: 1px solid var(--border); padding-top: var(--sp-2); display: grid; grid-template-columns: 1fr auto; gap: 2px var(--sp-2); align-items: end; }
+.ini-spark .lbl2 { font-size: var(--fs-xs); color: var(--text-3); }
+.ini-spark .ult { font-size: var(--fs-md); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; text-align: right; }
+.ini-spark svg { grid-column: 1 / -1; width: 100%; height: 38px; display: block; }
+.ini-kpi .bloque { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.ini-mes-largos { display: grid; grid-template-columns: 1fr; gap: var(--sp-4); padding: 0 var(--sp-4) var(--sp-4); }
+.ini-mes-largos:empty { display: none; }
+.ini-kpi.largo { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(170px, 1fr); gap: var(--sp-3) var(--sp-5); align-items: start; }
+.ini-kpi.largo .bloque.der { grid-column: 2; grid-row: 1 / span 2; justify-content: space-between; height: 100%; }
+.ini-kpi.largo .ini-spark { border-top: 0; padding-top: 0; }
+.ini-kpi.largo .ini-spark svg { height: 64px; }
+@container ini (max-width: 520px) { .ini-mes-largos { grid-template-columns: 1fr; } .ini-kpi.largo { grid-template-columns: 1fr; }
+  .ini-kpi.largo .bloque.der { grid-column: auto; grid-row: auto; } }
+/* Título de cada familia (ventas, recaudo, contacto, localización) sobre sus cuadros. */
+.ini-familia { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-2); margin-bottom: calc(-1 * var(--sp-2));
+  font-size: var(--fs-xs); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--k); }
+.ini-familia::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.ini-familia.k-venta { --k: var(--k-venta); } .ini-familia.k-recaudo { --k: var(--k-recaudo); }
+.ini-familia.k-contacto { --k: var(--k-contacto); } .ini-familia.k-localizados { --k: var(--k-localizados); }
+.ini-mes-msg { padding: 24px 16px; margin: 0; text-align: center; color: var(--text-3); grid-column: 1 / -1; }
+.ini-mes-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.ini-mes-head .chip-cierre { font-size: var(--fs-xs); font-weight: var(--fw-semibold); padding: 2px 10px; border-radius: 99px;
+  background: var(--surface-2); color: var(--text-2); }
+
+/* Desglose de un cuadro del mes: ventana con filtros, por hora, por día y share por operación. */
+/* Encima del menú lateral (#sidebar, z-index 1100), que si no tapa el lado izquierdo de la ventana. */
+.dg-fondo { position: fixed; inset: 0; z-index: 1110; background: rgba(20, 24, 29, .5); display: flex; align-items: flex-start;
+  justify-content: center; padding: 32px 16px; overflow-y: auto; }
+.dg-fondo[hidden] { display: none; }
+.dg { --k: var(--primary-500); width: min(1180px, 100%); background: var(--surface); border-radius: var(--r-lg, 12px);
+  box-shadow: inset 0 4px 0 var(--k), var(--shadow-lg, 0 20px 40px rgba(0, 0, 0, .2)); display: grid; gap: var(--sp-4); padding: var(--sp-5); }
+.dg.k-venta { --k: var(--k-venta); } .dg.k-recaudo { --k: var(--k-recaudo); }
+.dg.k-contacto { --k: var(--k-contacto); } .dg.k-localizados { --k: var(--k-localizados); }
+.dg-cab { display: flex; align-items: flex-start; gap: var(--sp-3); }
+.dg-cab .tit { display: grid; gap: 2px; min-width: 0; }
+.dg-cab .tit small { font-size: var(--fs-xs); color: var(--text-3); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: .06em; }
+.dg-cab h2 { margin: 0; font-size: var(--fs-xl); font-weight: var(--fw-bold); display: flex; align-items: center; gap: 8px; }
+.dg-cab h2::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--k); flex: none; }
+.dg-cab .total { margin-left: auto; text-align: right; }
+.dg-cab .total b { display: block; font-size: var(--fs-kpi); line-height: var(--lh-kpi); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; }
+.dg-cab .total span { font-size: var(--fs-xs); color: var(--text-2); }
+.dg-cerrar { border: 0; background: transparent; color: var(--text-2); font-size: 20px; line-height: 1; padding: 4px 8px; border-radius: var(--r-md); }
+.dg-cerrar:hover { background: var(--surface-2); color: var(--text); }
+.dg-filtros { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3);
+  background: var(--surface-2); border-radius: var(--r-md); }
+.dg-filtros > :is(label, .dg-campo) { display: grid; gap: 2px; font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-semibold); margin: 0; }
+.dg-filtros input[type=date] { height: 32px; padding: 2px 8px; font-size: var(--fs-sm); }
+.dg-filtros .fo { min-width: 220px; }
+.dg.dinero .fo-lista .n { display: none; }  /* en pesos la cifra sin formato confunde */
+.dg-filtros .fo-btn { height: 32px; font-size: var(--fs-sm); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.dg-presets { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; background: var(--surface); }
+.dg-presets button { border: 0; background: transparent; padding: 0 12px; height: 32px; font-size: var(--fs-sm); color: var(--text-2); }
+.dg-presets button + button { border-left: 1px solid var(--border); }
+.dg-presets button.on { background: var(--k); color: #FFFFFF; font-weight: var(--fw-semibold); }
+.dg-filtros .estado { margin-left: auto; font-size: var(--fs-xs); color: var(--text-3); align-self: center; }
+/* Calendario del desglose: el día con los mismos días hábiles por cerrar que hoy va con anillo del color
+   del cuadro en cada mes; abajo, fichas «del 1 al día equivalente» de cada mes para compararlos rápido. */
+.dg-filtros { position: relative; }
+.dg-fecha-btn { height: 32px; min-width: 150px; padding: 2px 8px; font-size: var(--fs-sm); display: flex; align-items: center;
+  justify-content: space-between; gap: 8px; text-align: left; }
+.dg-fecha-btn i { color: var(--text-3); }
+.dg-fecha-btn.abierto { border-color: var(--k); box-shadow: 0 0 0 2px color-mix(in srgb, var(--k) 25%, transparent); }
+.dg-cal { position: absolute; z-index: 20; top: 100%; margin-top: 4px; width: 320px; max-width: calc(100vw - 32px); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-lg, 0 20px 40px rgba(0, 0, 0, .2));
+  padding: var(--sp-3); display: grid; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text); }
+.dg-cal[hidden] { display: none; }
+.dg-cal .cal-cab { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.dg-cal .cal-cab b { font-weight: var(--fw-semibold); }
+.dg-cal .cal-nav { border: 0; background: transparent; width: 30px; height: 30px; border-radius: var(--r-md); color: var(--text-2); }
+.dg-cal .cal-nav:hover:not(:disabled) { background: var(--surface-2); }
+.dg-cal .cal-nav:disabled { opacity: .3; }
+.dg-cal .cal-grilla { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.dg-cal .cal-sem { font-size: var(--fs-xs); color: var(--text-3); font-weight: var(--fw-semibold); padding: 2px 0; }
+.dg-cal .cal-dia { border: 0; background: transparent; height: 34px; border-radius: 50%; font-variant-numeric: tabular-nums; color: var(--text);
+  position: relative; padding: 0; }
+.dg-cal .cal-dia:hover:not(:disabled) { background: var(--surface-2); }
+.dg-cal .cal-dia:disabled { color: var(--text-3); opacity: .45; }
+.dg-cal .cal-dia.no-habil { color: var(--text-3); }
+.dg-cal .cal-dia.rango { background: color-mix(in srgb, var(--k) 12%, transparent); border-radius: 0; }
+.dg-cal .cal-dia.mismo { box-shadow: inset 0 0 0 2px var(--k); font-weight: var(--fw-bold); }
+.dg-cal .cal-dia.mismo.rango { border-radius: 50%; }
+.dg-cal .cal-dia.elegido { background: var(--k); color: #FFFFFF; font-weight: var(--fw-bold); border-radius: 50%; }
+.dg-cal .cal-dia.hoy::after { content: ''; position: absolute; left: 50%; bottom: 4px; width: 4px; height: 4px; margin-left: -2px;
+  border-radius: 50%; background: currentColor; }
+.dg-cal .cal-nota { font-size: var(--fs-xs); color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+.dg-cal .cal-nota i { flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--k); }
+.dg-cal .cal-comp { border-top: 1px solid var(--border); padding-top: var(--sp-2); display: grid; gap: 6px; }
+.dg-cal .cal-comp > span { font-size: var(--fs-xs); color: var(--text-3); font-weight: var(--fw-semibold); }
+.dg-cal .cal-fichas { display: flex; flex-wrap: wrap; gap: 4px; }
+.dg-cal .cal-fichas button { border: 1px solid var(--border); background: var(--surface); border-radius: 99px; padding: 2px 10px;
+  font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
+.dg-cal .cal-fichas button:hover { border-color: var(--k); color: var(--text); }
+.dg-cal .cal-fichas button.on { background: var(--k); border-color: var(--k); color: #FFFFFF; font-weight: var(--fw-semibold); }
+.dg-graficas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+@media (max-width: 900px) { .dg-graficas { grid-template-columns: 1fr; } }
+.dg-panel { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); display: grid; gap: var(--sp-2); min-width: 0; align-content: start; }
+.dg-panel h3 { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--sp-2); }
+.dg-panel h3 span { font-size: var(--fs-xs); color: var(--text-3); font-weight: var(--fw-regular); }
+.dg-lienzo { position: relative; height: 260px; }
+.dg-vacio { display: grid; place-items: center; height: 100%; color: var(--text-3); font-size: var(--fs-sm); text-align: center; }
+.dg-leyenda { display: flex; flex-wrap: wrap; gap: var(--sp-3); font-size: var(--fs-xs); color: var(--text-2); }
+.dg-leyenda i { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--k); vertical-align: middle; margin-right: 4px; }
+.dg-leyenda i.prom { border-top: 2px dashed var(--n-400); }
+/* Share por operación: barras con su %, cada operación despliega sus operadores. */
+.dg-share { display: grid; gap: 2px; }
+.dg-fila { display: grid; grid-template-columns: minmax(110px, 220px) 1fr 64px minmax(96px, auto); gap: var(--sp-3); align-items: center;
+  font-size: var(--fs-sm); padding: 6px 8px; border-radius: var(--r-md); border: 0; background: transparent; text-align: left; width: 100%; color: var(--text); }
+button.dg-fila:hover { background: var(--surface-2); }
+.dg-fila .nom { font-weight: var(--fw-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-fila .nom i { color: var(--text-3); font-size: 11px; width: 12px; transition: transform var(--dur-fast) var(--ease-out); }
+.dg-fila.abierta .nom i { transform: rotate(90deg); }
+.dg-fila .riel { height: 12px; border-radius: 0 4px 4px 0; background: var(--surface-2); overflow: hidden; }
+.dg-fila .riel b { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--k); }
+.dg-fila .pct { font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; text-align: right; }
+.dg-fila .val { color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.dg-fila.op { font-size: var(--fs-xs); padding-left: 28px; }
+.dg-fila.op .nom { font-weight: var(--fw-regular); color: var(--text-2); }
+.dg-fila.op .riel b { opacity: .55; }
+.dg-pie { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); font-size: var(--fs-xs); color: var(--text-3); }
+.dg-pie a { margin-left: auto; font-weight: var(--fw-semibold); color: var(--k); }
+
+/* Celular: la ventana ocupa toda la pantalla, el encabezado con ✕ queda fijo arriba al bajar,
+   los periodos son fichas que bajan de renglón (como en el resto de Omnic), las fechas van
+   lado a lado y la operación a todo el ancho; en el share cada operación usa dos renglones
+   (nombre, % y valor arriba; la barra abajo) para no cortar nombres ni esconder el valor. */
+@container ini (max-width: 720px) {
+  .ini-mes-head .chip-cierre { white-space: nowrap; }
+  .ini .card-header { flex-wrap: wrap; gap: var(--sp-2); }
+  .ini .card-header .actualizado { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+  .ini .card-header .actualizado .btn { margin-left: 0 !important; }
+}
+@container ini (max-width: 480px) { .ini-canal { min-height: 0; } }
+/* Celulares angostos: con letra de 16 px (sin ella el iPhone acerca la página) la fecha no cabe en
+   media fila y queda debajo del ícono del calendario; Desde y Hasta van uno debajo del otro. */
+@media (max-width: 370px) { .dg-filtros { grid-template-columns: minmax(0, 1fr) !important; } }
+@media (max-width: 640px) {
+  .dg-fondo { padding: 0; }
+  .dg { border-radius: 0; min-height: 100%; padding: 0 var(--sp-4) var(--sp-4); gap: var(--sp-3); align-content: start; }
+  .dg-cab { position: sticky; top: 0; z-index: 5; background: var(--surface); flex-wrap: wrap; margin: 0 calc(-1 * var(--sp-4));
+    padding: var(--sp-4) var(--sp-4) var(--sp-2); box-shadow: inset 0 4px 0 var(--k), 0 1px 0 var(--border); }
+  .dg-cab .total { margin-left: 0; text-align: left; order: 3; width: 100%; }
+  .dg-cab .total b { font-size: var(--fs-xl); }
+  .dg-cerrar { margin-left: auto; }
+  .dg-filtros { display: grid; grid-template-columns: 1fr 1fr; align-items: end; }
+  .dg-filtros .dg-presets, .dg-filtros > .dg-campo, .dg-filtros .estado { grid-column: 1 / -1; }
+  .dg-filtros input[type=date] { width: 100%; min-width: 0; }
+  .dg-filtros > .dg-fecha { grid-column: auto; min-width: 0; }
+  .dg-fecha-btn { width: 100%; min-width: 0; font-size: 16px; }
+  .dg-cal { left: 0 !important; right: 0; width: auto; max-width: none; }
+  .dg-cal .cal-dia { height: 40px; }
+  .dg-filtros > label { min-width: 0; }
+  .dg-filtros .fo { min-width: 0; width: 100%; }
+  .dg-filtros .estado { margin-left: 0; }
+  .dg-presets { display: flex; flex-wrap: wrap; gap: 6px; border: 0; border-radius: 0; overflow: visible; background: transparent; }
+  .dg-presets button, .dg-presets button + button { border: 1px solid var(--border-strong, var(--border)); border-radius: var(--r-md); background: var(--surface); white-space: nowrap; }
+  .dg-presets button.on { border-color: var(--k); background: var(--k); }
+  .dg-panel { padding: var(--sp-3); }
+  .dg-lienzo { height: 220px; }
+  .dg-fila { grid-template-columns: 1fr auto auto; grid-template-areas: "nom pct val" "riel riel riel"; gap: 4px var(--sp-2); }
+  .dg-fila .nom { grid-area: nom; } .dg-fila .pct { grid-area: pct; } .dg-fila .val { grid-area: val; min-width: 64px; }
+  .dg-fila .riel { grid-area: riel; height: 8px; }
+  .dg-fila.op { padding-left: 24px; }
+  .dg-pie a { margin-left: 0; }
+}
+
+/* Actividad en vivo, plegada */
+.ini-log { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
+.ini-log summary { cursor: pointer; padding: var(--sp-3) var(--sp-4); font-weight: var(--fw-semibold); display: flex; align-items: center; gap: var(--sp-2); }
+.ini-log summary i { color: var(--text-3); }
+.ini-log summary .estado { margin-left: auto; font-weight: var(--fw-regular); font-size: var(--fs-xs); color: var(--text-3); }
+.ini-log pre { margin: 0; max-height: 280px; overflow: auto; background: var(--n-900); color: var(--n-300); font-family: var(--font-mono);
+  font-size: 11px; line-height: 1.6; padding: var(--sp-3) var(--sp-4); border-radius: 0 0 var(--r-md) var(--r-md); white-space: pre-wrap; }
+.ini-log .warn { color: #FDB022; } .ini-log .err { color: #F97066; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ini">
+  {% set ver_mes = puede_ver('/contacto/diario') %}
+  {% if ver_mes %}
+  <div class="card">
+    <div class="card-header"><div class="ini-mes-head"><h3><i class="fas fa-chart-column"></i> El mes</h3>
+      <span class="chip-cierre" id="mes-cierre"></span></div>
+      <span class="actualizado"><span class="ini-sim" title="Ver solo las operaciones u operadores elegidos (cuadros, cierre proyectado y meta)">Operación
+          <span id="mes-operacion" class="ini-op"></span></span>
+        <label class="ini-sim" title="Ver el Inicio como se veía al cierre de ese día y compararlo con cómo cerró el mes">Ver como el día
+          <input type="date" id="mes-corte"></label>
+        <span id="mes-estado">cargando…</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-2" id="mes-refrescar" title="Volver a leer BigQuery ahora"><i class="fas fa-rotate"></i> Actualizar</button></span></div>
+    <div class="ini-mes" id="mes-cuadros"><p class="ini-mes-msg omnic-cargando">Consultando BigQuery…</p></div>
+    <div class="ini-mes-largos" id="mes-largos"></div>
+  </div>
+
+  {# Desglose de un cuadro: se abre al hacer clic en él. #}
+  <div class="dg-fondo" id="dg-fondo" hidden>
+    <div class="dg" id="dg" role="dialog" aria-modal="true" aria-labelledby="dg-titulo">
+      <div class="dg-cab">
+        <div class="tit"><small>Desglose de El mes</small><h2 id="dg-titulo">–</h2></div>
+        <div class="total"><b id="dg-total">–</b><span id="dg-rango"></span></div>
+        <button type="button" class="dg-cerrar" id="dg-cerrar" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="dg-filtros">
+        <div class="dg-presets" id="dg-presets" role="group" aria-label="Periodo">
+          <button type="button" data-p="hoy">Hoy</button><button type="button" data-p="ayer">Ayer</button>
+          <button type="button" data-p="7">7 días</button><button type="button" data-p="mes">Este mes</button>
+          <button type="button" data-p="ant">Mes anterior</button></div>
+        {# Calendario propio (el del navegador no deja resaltar días): en cada mes marca el día al que
+           le faltaban los mismos días hábiles para el cierre que hoy. #}
+        <div class="dg-campo dg-fecha"><span>Desde</span><input type="hidden" id="dg-desde">
+          <button type="button" class="form-control dg-fecha-btn" data-para="dg-desde" aria-haspopup="dialog"><span>–</span><i class="far fa-calendar"></i></button></div>
+        <div class="dg-campo dg-fecha"><span>Hasta</span><input type="hidden" id="dg-hasta">
+          <button type="button" class="form-control dg-fecha-btn" data-para="dg-hasta" aria-haspopup="dialog"><span>–</span><i class="far fa-calendar"></i></button></div>
+        <div class="dg-cal" id="dg-cal" role="dialog" aria-label="Elegir fecha" hidden></div>
+        <div class="dg-campo"><span>Operación</span><div id="dg-operacion"></div></div>
+        <span class="estado" id="dg-estado"></span>
+      </div>
+      <div class="dg-graficas">
+        <section class="dg-panel"><h3>Hora a hora <span id="dg-hora-sub"></span></h3>
+          <div class="dg-leyenda" id="dg-hora-ley"></div>
+          <div class="dg-lienzo"><canvas id="dg-hora" aria-label="Hora a hora"></canvas></div></section>
+        <section class="dg-panel"><h3>Día a día <span id="dg-dia-sub"></span></h3>
+          <div class="dg-lienzo"><canvas id="dg-dia" aria-label="Día a día"></canvas></div></section>
+      </div>
+      <section class="dg-panel"><h3>Share por operación <span>clic en una operación para ver sus operadores</span></h3>
+        <div class="dg-share" id="dg-share"></div></section>
+      <div class="dg-pie"><span id="dg-notas"></span><a id="dg-ir" href="#">Ver el detalle →</a></div>
+    </div>
+  </div>
+  {% endif %}
+
+  <h2 class="ini-canales-tit">Por canal</h2>
+  <section class="ini-canales" aria-label="Resumen por canal">
+    {% if puede_ver('/ivr/dashboard') %}
+    <a class="ini-canal marcador" id="c-marcador" href="/ivr/dashboard">
+      <div class="cab"><span class="chip"><i class="fas fa-phone-volume"></i></span><span class="nombre">Marcador</span><span class="ir">Tablero →</span></div>
+      <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
+    </a>
+    {% endif %}
+    {% if puede_ver('/tablero-robots') %}
+    <a class="ini-canal robot" id="c-robot" href="/tablero-robots">
+      <div class="cab"><span class="chip"><i class="fas fa-robot"></i></span><span class="nombre">Robot</span><span class="ir">Tablero →</span></div>
+      <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
+    </a>
+    {% endif %}
+    {% if puede_ver('/dashboards') %}
+    <a class="ini-canal sms" id="c-sms" href="/dashboards">
+      <div class="cab"><span class="chip"><i class="fas fa-sms"></i></span><span class="nombre">SMS</span><span class="ir">Tablero →</span></div>
+      <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
+    </a>
+    {% endif %}
+    {% if puede_ver('/email/dashboard') %}
+    <a class="ini-canal email" id="c-email" href="/email/dashboard">
+      <div class="cab"><span class="chip"><i class="fas fa-envelope"></i></span><span class="nombre">Email</span><span class="ir">Tablero →</span></div>
+      <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
+    </a>
+    {% endif %}
+    {% if puede_ver('/whatsapp/tablero') %}
+    <a class="ini-canal whatsapp" id="c-whatsapp" href="/whatsapp/tablero">
+      <div class="cab"><span class="chip"><i class="fab fa-whatsapp"></i></span><span class="nombre">WhatsApp</span><span class="ir">Tablero →</span></div>
+      <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
+    </a>
+    {% endif %}
+    <div class="ini-canal inbound" id="c-inbound">
+      <div class="cab"><span class="chip"><i class="fas fa-phone-alt"></i></span><span class="nombre">Inbound</span></div>
+      <div class="obra"><i class="fas fa-person-digging"></i><b>En construcción</b>Pronto verás aquí el resumen de las llamadas que entran.</div>
+    </div>
+  </section>
+
+  {% if puede_ver('/api/recent_logs') %}
+  <details class="ini-log" id="ini-log">
+    <summary><i class="fas fa-terminal"></i> Actividad en vivo <span class="estado">se actualiza cada 5 s mientras está abierta</span></summary>
+    <pre id="ini-log-txt">Cargando…</pre>
+  </details>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="{{ url_for('static', filename='omnic/graficas.js') }}"></script>
+<script src="{{ url_for('static', filename='omnic/filtro-operacion.js') }}"></script>
+<script>
+(() => {
+  const nf = (n, d = 0) => (n == null || !isFinite(n)) ? '–' : Number(n).toLocaleString('es-CO', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const moneyM = n => (n == null || !isFinite(n)) ? '–' : (Math.abs(n) >= 1e6 ? '$' + nf(n / 1e6, 1) + ' M' : '$' + nf(n));
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // Variación coloreada por significado (verde si es buena), con flecha para la dirección.
+  const delta = (v, txt) => {
+    if (v == null || !isFinite(v)) return '';
+    const cls = Math.abs(v) < 0.0005 ? '' : (v > 0 ? 'bien' : 'mal');
+    return `<span class="delta ${cls}">${v > 0 ? '▲' : v < 0 ? '▼' : ''} ${nf(Math.abs(v) * 100, 1)} %</span><span class="contra">${txt}</span>`;
+  };
+
+  // Fecha y saludo según la hora de Colombia.
+  const ahora = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Bogota' }));
+  const hoy = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}-${String(ahora.getDate()).padStart(2, '0')}`;
+  const h = ahora.getHours();
+  // [desde, hasta] del mes que el comité sigue teniendo abierto, o null (lo llena /api/inicio/mes).
+  let MES_COMITE = null;
+  const mesLargo = m => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString('es-CO', { month: 'long' }).replace(/^./, c => c.toUpperCase());
+  const saludo = document.getElementById('ini-saludo');
+  if (saludo) saludo.textContent = saludo.textContent.replace(/^Hola/, h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches');
+  const fecha = document.getElementById('ini-fecha');
+  if (fecha) fecha.textContent = ahora.toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' · el mes y el día por canal · hora Colombia';
+
+  async function json(url) {
+    const r = await fetch(url);
+    if (r.status === 403) throw new Error('Tu perfil no ve este canal.');
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error || d.success === false) throw new Error(d.error || d.message || 'No se pudo cargar.');
+    return d;
+  }
+  function pintar(id, fn, url) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const cuerpo = el.querySelector('.cuerpo');
+    fn().then(html => { cuerpo.outerHTML = html; })
+        .catch(e => { cuerpo.outerHTML = `<p class="error"><i class="fas fa-circle-exclamation"></i> ${esc(e.message)} Ábrelo para reintentar.</p>`; });
+  }
+
+  // Robot: ventas del mes (embudo) vs los mismos días del mes anterior.
+  pintar('c-robot', async () => {
+    const d = await json('/api/tablero-robots/datos');
+    const mes = hoy.slice(0, 7), dia = +hoy.slice(8, 10);
+    const ant = new Date(ahora.getFullYear(), ahora.getMonth() - 1, 1);
+    const mesAnt = `${ant.getFullYear()}-${String(ant.getMonth() + 1).padStart(2, '0')}`;
+    const suma = (filas, k) => filas.reduce((a, r) => a + (+r[k] || 0), 0);
+    const filas = (d.dia || []).filter(r => r.f && r.f.startsWith(mes));
+    const filasAnt = (d.dia || []).filter(r => r.f && r.f.startsWith(mesAnt) && +r.f.slice(8, 10) <= dia);
+    const v = suma(filas, 'v'), vAnt = suma(filasAnt, 'v');
+    const vHoy = suma(filas.filter(r => r.f === hoy), 'v');
+    return `<div class="lbl">Ventas del robot en el mes</div><div class="val">${nf(v)}</div>
+      <div class="linea">${vAnt ? delta(v / vAnt - 1, 'vs mismos días del mes anterior') : ''}</div>
+      <div class="linea">Acuerdos <b>${moneyM(suma(filas, 'va'))}</b> · hoy <b>${nf(vHoy)}</b> ventas</div>
+      <div class="nota">Datos del embudo al ${esc(d.actualizado || '')}</div>`;
+  });
+
+  // SMS: entregados hoy y tasa de entrega (Infobip).
+  pintar('c-sms', async () => {
+    const d = await json('/api/dashboards');
+    const t = d.total || {};
+    return `<div class="lbl">SMS entregados hoy</div><div class="val">${nf(t.entregados)}</div>
+      <div class="linea"><b>${nf(t.tasa_entrega, 1)} %</b> de ${nf(t.total)} enviados</div>
+      <div class="linea">Costo <b>${moneyM(t.costo)}</b> · ${nf(t.envios)} envíos</div>
+      <div class="nota">Infobip · actualizado ${esc((d.generado || '').slice(11, 16))}</div>`;
+  });
+
+  // Marcador: contactabilidad de hoy (EstaQ).
+  pintar('c-marcador', async () => {
+    const d = await json(`/api/ivr/dashboard?desde=${hoy}&hasta=${hoy}`);
+    const t = d.total || {};
+    return `<div class="lbl">Contactabilidad de hoy</div><div class="val">${nf(t.pct_contacto, 1)} %</div>
+      <div class="linea"><b>${nf(t.contestados)}</b> contestados de ${nf(t.marcados)} marcados</div>
+      <div class="linea">Positivos IVR <b>${nf(t.positivos_ivr)}</b> · ${nf(t.campanas)} campañas</div>
+      <div class="nota">Última llamada ${esc(String(d.ultima_llamada || '–').slice(11, 16) || '–')}</div>`;
+  });
+
+  // Email: respuestas positivas del mes (tablero de email con su filtro por defecto, "Este mes").
+  pintar('c-email', async () => {
+    const d = await json('/api/email/dashboard');
+    const t = d.total || {}, v = (d.variacion || {}).positivas, pa = d.periodo_anterior || {};
+    const tasa = +t.tasa_positiva || 0;
+    const ult = (d.frescura || {}).ultimo_envio || '';
+    if (!t.entregados) return `<div class="lbl">Respuestas positivas del mes</div><div class="val">–</div>
+      <div class="linea">Sin envíos cargados este mes</div>
+      <div class="nota">${ult ? `Último envío cargado ${esc(ult.slice(8, 10))}/${esc(ult.slice(5, 7))}` : ''}</div>`;
+    return `<div class="lbl">Respuestas positivas del mes</div><div class="val">${nf(t.positivas)}</div>
+      <div class="linea">${v && v.relativa != null ? delta(v.relativa / 100, `vs ${esc(pa.nombre || 'periodo anterior')}`) : ''}</div>
+      <div class="linea"><b>${nf(tasa, tasa > 0 && tasa < 1 ? 3 : 1)} %</b> de ${nf(t.entregados)} entregados</div>
+      <div class="linea">Acuerdos <b>${nf(t.acuerdos)}</b> · pagos <b>${nf(t.pagos)}</b></div>
+      <div class="nota">Último envío cargado ${ult ? esc(`${ult.slice(8, 10)}/${ult.slice(5, 7)} ${ult.slice(11, 16)}`) : '–'}</div>`;
+  });
+
+  // WhatsApp: ventas del mes por WhatsApp (los dos frentes, un cliente cuenta una vez)
+  // vs los mismos días del mes anterior, del tablero de WhatsApp.
+  pintar('c-whatsapp', async () => {
+    const d = await json('/api/whatsapp/tablero/datos');
+    const c = (d.diario || {}).c || [], ix = Object.fromEntries(c.map((k, i) => [k, i]));
+    const filas = ((d.diario || {}).r || []).filter(r => r[ix.fr] === 'W');
+    const mes = hoy.slice(0, 7), dia = +hoy.slice(8, 10);
+    const ant = new Date(ahora.getFullYear(), ahora.getMonth() - 1, 1);
+    const mesAnt = `${ant.getFullYear()}-${String(ant.getMonth() + 1).padStart(2, '0')}`;
+    const suma = (rs, k) => rs.reduce((a, r) => a + (+r[ix[k]] || 0), 0);
+    const delMes = filas.filter(r => String(r[ix.f]).startsWith(mes));
+    const delAnt = filas.filter(r => String(r[ix.f]).startsWith(mesAnt) && +String(r[ix.f]).slice(8, 10) <= dia);
+    const v = suma(delMes, 'ap'), vAnt = suma(delAnt, 'ap');
+    return `<div class="lbl">Ventas por WhatsApp en el mes</div><div class="val">${nf(v)}</div>
+      <div class="linea">${vAnt ? delta(v / vAnt - 1, 'vs mismos días del mes anterior') : ''}</div>
+      <div class="linea">Valor <b>${moneyM(suma(delMes, 'vap'))}</b> · contactos <b>${nf(suma(delMes, 'cm'))}</b></div>
+      <div class="nota">NOX + TeleAmigo · actualizado ${esc(d.actualizado || d.calculado || '')}</div>`;
+  });
+
+  // El mes: cada cuadro contra el mes anterior y el mejor mes del año al mismo punto del mes.
+  const cuadros = document.getElementById('mes-cuadros');
+  if (cuadros) {
+    const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    const mesCorto = m => m ? MESES[+m.slice(5, 7) - 1] : '';
+    const fechaCorta = f => f ? `${+f.slice(8, 10)} ${MESES[+f.slice(5, 7) - 1]}` : '';
+    const INFO = {};  // kpi → título, enlace, formato y familia (los llena cuadro())
+    // Ficha de comparación: verde si va mejor, roja si va peor.
+    const ficha = (c, txt) => {
+      if (!c || c.valor == null || c.var == null) return `<div class="ficha"><div class="pct">–</div><div class="contra">${txt}</div></div>`;
+      const cls = Math.abs(c.var) < 0.0005 ? '' : (c.var > 0 ? 'bien' : 'mal');
+      return `<div class="ficha ${cls}"><div class="pct">${c.var > 0 ? '▲' : c.var < 0 ? '▼' : ''} ${nf(Math.abs(c.var) * 100, 1)} %</div><div class="contra">${txt}</div></div>`;
+    };
+    // Minigráfica de lo que trajo cada día del mes, con el último día marcado.
+    const spark = (vals, fecha, fmt) => {
+      const xs = (vals || []).map((v, i) => [i, v]).filter(([, v]) => v != null && isFinite(v));
+      if (xs.length < 2) return '';
+      const min = Math.min(...xs.map(x => x[1])), max = Math.max(...xs.map(x => x[1])), n = vals.length - 1 || 1;
+      const X = i => 2 + i / n * 196, Y = v => 34 - (max > min ? (v - min) / (max - min) : .5) * 30;
+      const [li, lv] = xs[xs.length - 1];
+      const cuando = fecha === hoy ? 'hoy' : fecha ? fechaCorta(fecha) : 'último día';
+      return `<div class="ini-spark"><span class="lbl2">Por día · ${cuando}</span><span class="ult">${fmt(lv)}</span>
+        <svg viewBox="0 0 200 38" preserveAspectRatio="none"><polyline points="${xs.map(([i, v]) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')}"
+          fill="none" stroke="var(--k)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+          <polyline points="${X(li)},${Y(lv)} ${X(li)},${Y(lv)}" stroke="var(--k)" stroke-width="7" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg></div>`;
+    };
+    // Cada cuadro abre su desglose (por hora, por día y por operación); el enlace a su
+    // pantalla de detalle queda al pie de la ventana.
+    // Cómo vamos: lo que va del mes contra el anterior y el mejor del año al mismo punto del
+    // mes (jcdelgadillo 07/12/2026: el cierre proyectado queda solo en el cuadro gris).
+    const barras = (k, mes, fmt) => {
+      const filas = [[mesCorto(mes), k.actual, 'actual'], [mesCorto(k.anterior && k.anterior.mes), k.anterior && k.anterior.valor, ''],
+                     [k.mejor ? mesCorto(k.mejor.mes) : '', k.mejor && k.mejor.valor, '']].filter(f => f[1] != null);
+      const max = Math.max(...filas.map(f => f[1]), 1);
+      return `<div class="ini-barras">${filas.map(([m, v, cls]) => `<div class="ini-barra ${cls}"><span>${m}</span>
+        <span class="riel"><i style="width:${Math.max(2, v / max * 100).toFixed(1)}%"></i></span><b>${fmt(v)}</b></div>`).join('')}</div>`;
+    };
+    const bloqueCierre = (c, fmt) => {
+      if (!c || c.proyeccion == null) return `<div class="ini-cierre"><span class="t">Cierre proyectado</span><span class="v">–</span>
+        <span class="s">aún no hay un día hábil cerrado este mes</span></div>`;
+      // Mes ya cerrado (p. ej. el comité sigue en el mes anterior): el número grande ya es
+      // el cierre; no se repite en el cuadro gris, solo la meta.
+      const cerro = c.quedan === 0;
+      let html = cerro ? '' : `<div class="ini-cierre"><span class="t">Cierre proyectado</span><span class="v">${fmt(c.proyeccion)}</span>
+        <span class="s">lleva ${fmt(c.lleva)} en ${nf(c.dias_cerrados)} de ${nf(c.total)} días hábiles; en los ${nf(c.quedan)} que quedan se esperan ${fmt(c.esperado_dia)} por día, como se llenaron los meses anteriores</span>`
+        // Primeros días hábiles: la curva multiplica mucho lo que va (jcdelgadillo 05/12/2026).
+        + (c.poco_confiable && c.rango ? `<span class="aviso">Poco confiable: van solo ${nf(c.dias_cerrados)} ${c.dias_cerrados === 1 ? 'día hábil' : 'días hábiles'}.
+            Puede cerrar entre <b>${fmt(c.rango[0])}</b> y <b>${fmt(c.rango[1])}</b>: lo primero, si sigue al ritmo de lo que va; lo segundo, si se llena como los meses anteriores.</span>` : '')
+        // Acuerdos grandes: se suman una vez, no se multiplican con la curva.
+        + (c.grandes && (c.grandes.valor || c.grandes.esperados) ? `<span class="gr">Los acuerdos grandes (cuota 1 desde ${fmt(c.grandes.umbral)}) no se multiplican:
+            los ${nf(c.grandes.n)} del mes (${fmt(c.grandes.valor)}) se suman una vez, más ${fmt(c.grandes.esperados)} que se esperan en los días que quedan, como en los meses anteriores.</span>` : '')
+        + `</div>`;
+      if (c.meta) {
+        const m = c.meta, cls = m.pct >= 1 ? 'bien' : 'mal';
+        html += `<div class="ini-meta">Meta del mes <b>${fmt(m.valor)}</b> · ${cerro ? 'cerró en el' : 'el cierre proyectado es el'} <span class="${cls}">${nf(m.pct * 100, 0)} %</span> de la meta`
+          + (cerro ? '' : m.falta > 0
+              ? `<br>Faltan <b>${fmt(m.falta)}</b>: hay que traer <b>${fmt(m.necesario_dia)}</b> por día en los ${nf(c.quedan)} días que quedan`
+                + ` (se esperan <span class="${m.necesario_dia <= c.esperado_dia ? 'bien' : 'mal'}">${fmt(c.esperado_dia)}</span>)`
+              : '<br><span class="bien">La meta del mes ya está cumplida</span>') + '</div>';
+      }
+      if (c.real != null) {
+        const err = c.proyeccion / c.real - 1;
+        html += `<div class="ini-real">Cerró en realidad en <b>${fmt(c.real)}</b> · la proyección de ese día ${err >= 0 ? 'sobraba' : 'faltaba'} ${nf(Math.abs(err) * 100, 1)} %</div>`;
+      }
+      return html;
+    };
+    // «nov al 14»: el día de ese mes al que le faltaban los mismos días hábiles para el cierre que hoy.
+    const alPunto = c => c.fecha ? `${mesCorto(c.mes)} al ${+c.fecha.slice(8, 10)}` : mesCorto(c.mes) + ' al mismo punto';
+    const cuadro = (kpi, k, titulo, url, fmt, mes, familia, nota, largo) => {
+      if (!k) return '';
+      INFO[kpi] = { titulo, url, fmt, familia, nota };
+      const c = k.cierre || {}, ant = k.anterior || {}, mej = k.mejor, cerro = c.quedan === 0;
+      const corte = !k.fecha ? '' : cerro ? `cerró el ${fechaCorta(k.fecha)} · ${nf(c.total)} días hábiles` : 'lo que va hasta el ' + fechaCorta(k.fecha);
+      return `<div class="ini-kpi k-${familia}${largo ? ' largo' : ''}" role="button" tabindex="0" data-kpi="${kpi}"
+          title="${esc((nota ? nota + ' ' : '') + 'Clic para ver el desglose.')}">
+        <div class="bloque">
+          <div class="cab"><span class="lbl">${titulo}</span><span class="corte">${corte}</span></div>
+          <div class="val">${fmt(k.actual)}</div>
+          ${bloqueCierre(k.cierre, fmt)}
+          <div class="ini-comp">${ficha(ant, cerro ? 'vs cierre de ' + mesCorto(ant.mes) : 'vs ' + alPunto(ant))}${ficha(mej, mej ? (cerro ? 'vs mejor cierre del año · ' + mesCorto(mej.mes) : 'vs mejor mes del año · ' + alPunto(mej)) : 'sin mejor mes')}</div>
+        </div>
+        <div class="bloque der">${barras(k, mes, fmt)}${spark(k.diario, k.fecha, fmt)}<span class="abrir">Ver desglose →</span></div></div>`;
+    };
+    const familia = (clase, titulo) => `<div class="ini-familia k-${clase}">${titulo}</div>`;
+    // Hora de lo último que trae cada fuente: "26 oct 2:30 p. m." (hoy solo la hora).
+    const horaFuente = v => {
+      if (!v) return '–';
+      const [f, t] = v.split(' '), [hh, mm] = t.split(':').map(Number);
+      const hora = `${(hh % 12) || 12}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'a. m.' : 'p. m.'}`;
+      return f === hoy ? hora : `${fechaCorta(f)} ${hora}`;
+    };
+    const boton = document.getElementById('mes-refrescar');
+    // Filtro de operación de "El mes" (jcdelgadillo 02/12/2026): filtra cuadros, cierre y meta;
+    // el desglose abre con la misma operación.
+    const filtroMes = window.FiltroOperacion ? FiltroOperacion(document.getElementById('mes-operacion'), () => cargarMes(false)) : null;
+    const cargarMes = refrescar => {
+      if (boton) boton.disabled = true;
+      const corte = document.getElementById('mes-corte').value;
+      const params = new URLSearchParams();
+      if (refrescar) params.set('refrescar', '1');
+      if (corte) params.set('corte', corte);
+      const op = filtroMes ? filtroMes.valor() : '';
+      if (op) params.set('operacion', op);
+      return json('/api/inicio/mes' + (params.toString() ? '?' + params : '')).then(d => {
+        MES_COMITE = d.comite_abierto && !d.simulado ? [d.mes + '-01', d.fin] : null;
+        if (filtroMes) filtroMes.pintar(d.catalogo || [], d.operacion || '');
+        document.getElementById('mes-cierre').textContent = d.simulado
+          ? `Simulado al cierre del ${fechaCorta(d.simulado)}: ${nf(d.dias_mes - d.dias_cerrados)} días hábiles para el cierre`
+          : d.comite_abierto
+          ? `${mesLargo(d.mes)} sigue abierto en el comité (el mes nuevo aún no tiene metas)`
+          : `${nf(d.restantes)} ${d.restantes === 1 ? 'día hábil' : 'días hábiles'} para el cierre`;
+        setTimeout(precalentar, 0);
+        const c = d.corte || {};
+        document.getElementById('mes-estado').textContent = `cierre proyectado por los días hábiles que quedan (todos pesan igual) · acuerdos al ${horaFuente(c.acuerdos)}`
+          + ` · recaudo al ${horaFuente(c.recaudo)} · consultado ${horaFuente(c.consulta)}`;
+        cuadros.innerHTML = familia('venta', 'Ventas · acuerdos') + cuadro('acuerdos', d.acuerdos, 'Acuerdos', '/contacto/graficas', nf, d.mes, 'venta',
+                   'Acuerdos del día como el comité (Reporte Gerencial): vigentes, pendientes de aprobación, generados o pagados pte PYS, sin tarjeta de crédito.')
+          + cuadro('valor_acuerdos', d.valor_acuerdos, 'Valor de los acuerdos', '/contacto/graficas', moneyM, d.mes, 'venta',
+                   'Valor de la cuota 1 de cada acuerdo, como el comité.')
+          + familia('recaudo', 'Recaudo') + cuadro('clientes_recaudo', d.clientes_recaudo, 'Clientes con recaudo', '/contacto/graficas', nf, d.mes, 'recaudo',
+                   'Clientes detrás del recaudo. Los meses anteriores se reconstruyen con la base de hoy (reporteMes).')
+          + cuadro('recaudo', d.recaudo, 'Recaudo', '/cumplimiento', moneyM, d.mes, 'recaudo',
+                   'Recaudo como el comité (reporteMes, entidades habilitadas), con hoy. Los meses cerrados salen de Recaudo_Dias_Habiles_2.');
+        document.getElementById('mes-largos').innerHTML =
+          familia('contacto', 'Contacto') + cuadro('contacto', d.contacto, 'Contacto', '/contacto/diario', nf, d.mes, 'contacto', 'Contacto único del mes, como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2).', true)
+          + familia('localizados', 'Localización') + cuadro('nuevos', d.nuevos, 'Nuevos localizados', '/contacto/diario', nf, d.mes, 'localizados', 'Clientes contactados por primera vez (intradía), como Diario.', true);
+      }).catch(e => {
+        document.getElementById('mes-estado').textContent = '';
+        cuadros.innerHTML = `<p class="ini-mes-msg"><i class="fas fa-circle-exclamation"></i> ${esc(e.message)}</p>`;
+      }).finally(() => { if (boton) boton.disabled = false; });
+    };
+    cargarMes(false);
+    if (boton) boton.addEventListener('click', () => cargarMes(true));
+    document.getElementById('mes-corte').addEventListener('change', () => cargarMes(false));
+    // Con la página abierta se vuelve a pedir cada 5 minutos (el servidor guarda 3).
+    setInterval(() => { if (!document.hidden) cargarMes(false); }, 5 * 60 * 1000);
+
+    // ── Desglose: hora a hora, día a día y share por operación, con filtros de fecha y operación.
+    const fondo = document.getElementById('dg-fondo');
+    document.body.appendChild(fondo);  // fuera de contenedores con transform: así queda fija sobre la página
+    const $d = id => document.getElementById(id);
+    const pad = n => String(n).padStart(2, '0');
+    const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const dg = { kpi: null, pedido: 0, graf: {} };
+    const filtro = window.FiltroOperacion ? FiltroOperacion($d('dg-operacion'), () => consultar()) : null;
+    const PRESETS = {
+      hoy: () => [hoy, hoy],
+      ayer: () => { const d = new Date(ahora); d.setDate(d.getDate() - (d.getDay() === 1 ? 2 : 1)); return [iso(d), iso(d)]; },
+      7: () => { const d = new Date(ahora); d.setDate(d.getDate() - 6); return [iso(d), hoy]; },
+      // Mientras el comité sigue en el mes anterior (sin metas del nuevo), "Este mes" es ese mes.
+      mes: () => MES_COMITE || [hoy.slice(0, 8) + '01', hoy],
+      ant: () => [iso(new Date(ahora.getFullYear(), ahora.getMonth() - 1, 1)), iso(new Date(ahora.getFullYear(), ahora.getMonth(), 0))],
+    };
+    const marcarPreset = () => {
+      const r = [$d('dg-desde').value, $d('dg-hasta').value].join();
+      $d('dg-presets').querySelectorAll('button').forEach(b => b.classList.toggle('on', PRESETS[b.dataset.p]().join() === r));
+    };
+    const ponerFechas = ([d0, d1]) => { $d('dg-desde').value = d0; $d('dg-hasta').value = d1; marcarPreset(); pintarBotonesFecha(); };
+
+    // ── Calendario de Desde/Hasta. En cada mes resalta el día al que le faltaban los mismos días
+    // hábiles para el cierre (lunes a sábado sin festivos, como el comité) que hoy, o que el día de
+    // «Ver como el día» si está puesto; las fichas de abajo ponen «del 1 a ese día» de cada mes.
+    const HABILES = {{ habiles_anio | tojson }};
+    const SEMANA = ['lu', 'ma', 'mi', 'ju', 'vi', 'sá', 'do'];
+    const cal = { para: null, mes: null };
+    const fechaBoton = f => f ? new Date(f + 'T12:00').toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : '–';
+    function pintarBotonesFecha() {
+      document.querySelectorAll('.dg-fecha-btn').forEach(b => { b.querySelector('span').textContent = fechaBoton($d(b.dataset.para).value); });
+    }
+    function mismoPunto() {
+      const corte = document.getElementById('mes-corte')?.value;
+      const ref = corte && HABILES[corte.slice(0, 7)] ? corte : hoy;
+      const hab = HABILES[ref.slice(0, 7)] || [];
+      const restantes = hab.length - hab.filter(d => d <= ref).length;
+      const eq = {};
+      if (hab.some(d => d <= ref)) {
+        Object.entries(HABILES).forEach(([m, h]) => {
+          const k = h.length - restantes;
+          if (k >= 1) eq[m] = h[Math.min(k, h.length) - 1];
+        });
+      }
+      return { ref, restantes, eq, propio: ref === hoy ? 'hoy' : 'el ' + fechaCorta(ref) };
+    }
+    const sumarMes = (m, n) => { const d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1 + n, 1); return iso(d).slice(0, 7); };
+    function pintarCal() {
+      const caja = $d('dg-cal'), m = cal.mes, valor = $d(cal.para).value;
+      const min = $d(cal.para).min || '0000', max = $d(cal.para).max || '9999';
+      const d0 = $d('dg-desde').value, d1 = $d('dg-hasta').value;
+      const mp = mismoPunto(), eq = mp.eq[m], hab = new Set(HABILES[m] || []);
+      const y = +m.slice(0, 4), mm = +m.slice(5, 7), dias = new Date(y, mm, 0).getDate();
+      const hueco = (new Date(y, mm - 1, 1).getDay() + 6) % 7;
+      const nota = mp.restantes === 1 ? 'Falta 1 día hábil' : `Faltan ${nf(mp.restantes)} días hábiles`;
+      let celdas = SEMANA.map(s => `<span class="cal-sem">${s}</span>`).join('') + '<span></span>'.repeat(hueco);
+      for (let i = 1; i <= dias; i++) {
+        const f = `${m}-${pad(i)}`, cls = ['cal-dia'];
+        if (f === valor) cls.push('elegido');
+        else if (d0 && d1 && f >= d0 && f <= d1) cls.push('rango');
+        if (f === eq) cls.push('mismo');
+        if (f === hoy) cls.push('hoy');
+        if (!hab.has(f)) cls.push('no-habil');
+        const titulo = f === eq ? `${nota} para el cierre, como ${mp.propio}` : '';
+        celdas += `<button type="button" class="${cls.join(' ')}" data-f="${f}"${f < min || f > max ? ' disabled' : ''}${titulo ? ` title="${esc(titulo)}"` : ''}>${i}</button>`;
+      }
+      // Fichas: del 1 al día equivalente de cada mes, del más reciente al más viejo.
+      const fichas = Object.keys(mp.eq).sort().reverse().map(mes => {
+        const a = mes + '-01' < min ? min : mes + '-01', b = mp.eq[mes];
+        return `<button type="button" data-d0="${a}" data-d1="${b}" class="${a === d0 && b === d1 ? 'on' : ''}"
+          title="Del ${esc(fechaCorta(a))} al ${esc(fechaCorta(b))}">${esc(mesCorto(mes))} al ${+b.slice(8, 10)}</button>`;
+      }).join('');
+      caja.innerHTML = `<div class="cal-cab"><button type="button" class="cal-nav" data-n="-1" aria-label="Mes anterior"${m <= min.slice(0, 7) ? ' disabled' : ''}>‹</button>
+          <b>${esc(mesLargo(m))} ${y}</b>
+          <button type="button" class="cal-nav" data-n="1" aria-label="Mes siguiente"${m >= max.slice(0, 7) ? ' disabled' : ''}>›</button></div>
+        <div class="cal-grilla">${celdas}</div>
+        ${Object.keys(mp.eq).length ? `<div class="cal-nota"><i></i><span>${nota} para el cierre, como ${esc(mp.propio)}${eq ? '' : ' (este mes no tiene un día así)'}</span></div>
+        <div class="cal-comp"><span>Comparar el mes en el mismo punto (del 1 a ese día)</span><div class="cal-fichas">${fichas}</div></div>` : ''}`;
+    }
+    function abrirCal(boton) {
+      const caja = $d('dg-cal');
+      if (!caja.hidden && cal.para === boton.dataset.para) { cerrarCal(); return; }
+      document.querySelectorAll('.dg-fecha-btn').forEach(b => b.classList.toggle('abierto', b === boton));
+      cal.para = boton.dataset.para;
+      cal.mes = ($d(cal.para).value || hoy).slice(0, 7);
+      pintarCal();
+      caja.hidden = false;
+      const ancho = caja.parentElement.clientWidth;
+      caja.style.left = Math.max(0, Math.min(boton.offsetLeft, ancho - caja.offsetWidth)) + 'px';
+      caja.style.top = (boton.offsetTop + boton.offsetHeight + 4) + 'px';
+    }
+    function cerrarCal() {
+      $d('dg-cal').hidden = true;
+      document.querySelectorAll('.dg-fecha-btn').forEach(b => b.classList.remove('abierto'));
+    }
+    const fijarFechas = (d0, d1) => {
+      ponerFechas([d0, d1]);
+      $d('dg-hasta').dispatchEvent(new Event('change'));
+    };
+    document.querySelectorAll('.dg-fecha-btn').forEach(b => b.addEventListener('click', () => abrirCal(b)));
+    $d('dg-cal').addEventListener('click', e => {
+      const nav = e.target.closest('.cal-nav'), dia = e.target.closest('.cal-dia'), ficha = e.target.closest('.cal-fichas button');
+      if (nav) { cal.mes = sumarMes(cal.mes, +nav.dataset.n); pintarCal(); return; }
+      if (ficha) { fijarFechas(ficha.dataset.d0, ficha.dataset.d1); cerrarCal(); return; }
+      if (!dia || dia.disabled) return;
+      const f = dia.dataset.f;
+      let d0 = $d('dg-desde').value, d1 = $d('dg-hasta').value;
+      if (cal.para === 'dg-desde') { d0 = f; if (!d1 || d1 < f) d1 = f; } else { d1 = f; if (!d0 || d0 > f) d0 = f; }
+      fijarFechas(d0, d1);
+      cerrarCal();
+    });
+    document.addEventListener('mousedown', e => {
+      if (!$d('dg-cal').hidden && !e.target.closest('#dg-cal, .dg-fecha-btn')) cerrarCal();
+    });
+    const color = v => getComputedStyle($d('dg')).getPropertyValue(v).trim();
+    const fmtCorto = (fmt, v) => fmt === moneyM ? (Math.abs(v) >= 1e6 ? '$' + nf(v / 1e6, 0) + ' M' : '$' + nf(v)) : nf(v);
+
+    function grafica(id, config) {
+      if (dg.graf[id]) dg.graf[id].destroy();
+      const lienzo = $d(id), caja = lienzo.parentElement;
+      caja.querySelector('.dg-vacio')?.remove();
+      lienzo.hidden = !config;
+      dg.graf[id] = config && window.Chart ? new Chart(lienzo, config) : null;
+    }
+    function vacio(id, texto) {
+      grafica(id, null);
+      $d(id).parentElement.insertAdjacentHTML('beforeend', `<div class="dg-vacio">${esc(texto)}</div>`);
+    }
+    const opciones = (fmt, etiquetaX) => ({
+      responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: false },
+        tooltip: { callbacks: { title: it => etiquetaX(it[0].dataIndex), label: c => ` ${c.dataset.label}: ${fmt(c.parsed.y)}` } } },
+      scales: { x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, autoSkipPadding: 8 } },
+                y: { beginAtZero: true, border: { display: false }, ticks: { callback: v => fmtCorto(fmt, v), maxTicksLimit: 6 } } },
+    });
+
+    // La hora llega aparte (puede ir a BigQuery); el día y el share ya están en memoria.
+    function pintarHora(d) {
+      const info = INFO[dg.kpi], fmt = info.fmt, k = color('--k'), gris = color('--n-400') || '#98A3AF';
+      // Hora a hora: el último día del rango contra el promedio por día del rango.
+      const ph = d.por_hora;
+      if (!ph || !ph.horas.length || !ph.dias) {
+        vacio('dg-hora', ph ? 'Sin datos por hora en estas fechas.' : (d.notas || []).find(n => /hora/i.test(n)) || 'Sin dato por hora.');
+        $d('dg-hora-ley').innerHTML = ''; $d('dg-hora-sub').textContent = '';
+      } else {
+        const varios = ph.dias > 1, hl = ph.horas.map(h => `${h}:00`);
+        // Hoy, las horas que aún no llegan quedan sin punto (no en 0).
+        const ultimo = ph.dia === hoy ? ph.ultimo.map((v, i) => ph.horas[i] > h ? null : v) : ph.ultimo;
+        const ds = [{ label: varios ? fechaCorta(ph.dia) : 'Total', data: ultimo, borderColor: k, backgroundColor: k, borderWidth: 2,
+                      pointRadius: 3, pointHoverRadius: 5, tension: .3 }];
+        if (varios) ds.push({ label: 'Promedio por día', data: ph.promedio, borderColor: gris, backgroundColor: gris, borderWidth: 2,
+                              borderDash: [6, 4], pointRadius: 0, pointHoverRadius: 4, tension: .3 });
+        grafica('dg-hora', { type: 'line', data: { labels: hl, datasets: ds },
+                             options: opciones(fmt, i => `${ph.horas[i]}:00 – ${ph.horas[i] + 1}:00`) });
+        $d('dg-hora-ley').innerHTML = varios ? `<span><i></i>${esc(fechaCorta(ph.dia))} (último día)</span><span><i class="prom"></i>Promedio por día de ${nf(ph.dias)} días</span>` : '';
+        $d('dg-hora-sub').textContent = `suma ${fmt(ph.total.reduce((a, b) => a + b, 0))}` + (ph.sin_hora ? ` · ${fmt(ph.sin_hora)} sin hora` : '');
+      }
+    }
+    function cargandoHora() {
+      grafica('dg-hora', null);
+      $d('dg-hora').parentElement.insertAdjacentHTML('beforeend', '<div class="dg-vacio omnic-cargando">Cargando hora a hora…</div>');
+      $d('dg-hora-ley').innerHTML = ''; $d('dg-hora-sub').textContent = '';
+    }
+
+    function pintarDia(d) {
+      const info = INFO[dg.kpi], fmt = info.fmt, k = color('--k');
+      $d('dg-total').textContent = fmt(d.total);
+      const op = filtro && filtro.valor() ? ' · ' + $d('dg-operacion').querySelector('.fo-btn span').textContent : '';
+      $d('dg-rango').textContent = (d.desde === d.hasta ? fechaCorta(d.desde) : `${fechaCorta(d.desde)} – ${fechaCorta(d.hasta)}`) + op;
+      if (filtro) filtro.pintar(d.catalogo || [], d.operacion || '');
+      // Día a día.
+      const pd = d.por_dia || [];
+      if (!pd.length) { vacio('dg-dia', 'Sin días en este rango.'); $d('dg-dia-sub').textContent = ''; }
+      else {
+        grafica('dg-dia', { type: 'line', data: { labels: pd.map(x => fechaCorta(x.f)), datasets: [{
+            label: info.titulo, data: pd.map(x => x.v), borderColor: k, backgroundColor: k + '1F', fill: 'origin', borderWidth: 2,
+            pointRadius: pd.length > 40 ? 0 : 3, pointHoverRadius: 5, tension: .25 }] },
+          options: opciones(fmt, i => new Date(pd[i].f + 'T12:00').toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'short' })) });
+        $d('dg-dia-sub').textContent = `${nf(pd.length)} días · promedio ${fmt(d.total / pd.length)} por día`;
+      }
+
+      // Share por operación.
+      const tot = d.total || 0;
+      const fila = (nombre, v, clase, ops) => `<${ops ? 'button type="button"' : 'div'} class="dg-fila ${clase}"${ops ? ' aria-expanded="false"' : ''}>
+          <span class="nom" title="${esc(nombre)}">${ops ? '<i class="fas fa-chevron-right"></i> ' : ''}${esc(nombre.replace(/_/g, ' '))}</span>
+          <span class="riel"><b style="width:${tot ? Math.max(1, v / tot * 100).toFixed(1) : 0}%"></b></span>
+          <span class="pct">${tot ? nf(v / tot * 100, 1) : '0'} %</span><span class="val">${fmt(v)}</span></${ops ? 'button' : 'div'}>`;
+      $d('dg-share').innerHTML = (d.share || []).map((s, i) => fila(s.g, s.v, '', true)
+          + `<div class="dg-ops" data-i="${i}" hidden>${s.ops.map(o => fila(o.o, o.v, 'op', false)).join('')}</div>`).join('')
+        || '<div class="dg-vacio" style="height:80px">Sin datos en estas fechas.</div>';
+
+      $d('dg-notas').textContent = (d.notas || []).join(' ');
+      $d('dg-estado').textContent = `consultado ${String(d.actualizado || '').slice(11)}`;
+    }
+    $d('dg-share').addEventListener('click', e => {
+      const b = e.target.closest('button.dg-fila');
+      if (!b) return;
+      const ops = b.nextElementSibling, abierta = ops.hidden;
+      ops.hidden = !abierta; b.classList.toggle('abierta', abierta); b.setAttribute('aria-expanded', String(abierta));
+    });
+
+    // Dos pedidos a la vez: el día y el share (de memoria, al instante) se pintan apenas
+    // llegan; la hora (puede ir a BigQuery) después, en su panel. Lo ya traído se guarda
+    // 2 min en el navegador: volver a un cuadro o a un filtro ya visto no espera.
+    const memoria = new Map();
+    const pedir = url => {
+      const g = memoria.get(url);
+      if (g && Date.now() - g.t < 120000) return g.p;
+      const p = json(url);
+      memoria.set(url, { t: Date.now(), p });
+      p.catch(() => memoria.delete(url));
+      return p;
+    };
+    // Al cargar el Inicio se piden en silencio las horas del mes (lo que abre la ventana por
+    // defecto): el servidor deja listas las de acuerdos, recaudo y clientes en un solo viaje.
+    let precalentado = false;
+    function precalentar() {
+      if (precalentado) return;
+      precalentado = true;
+      const [d0, d1] = PRESETS.mes();
+      pedir('/api/inicio/desglose?parte=hora&' + new URLSearchParams({ kpi: 'acuerdos', desde: d0, hasta: d1, operacion: '' })).catch(() => {});
+    }
+    function consultar() {
+      const n = ++dg.pedido;
+      $d('dg-estado').textContent = 'Consultando…';
+      const q = new URLSearchParams({ kpi: dg.kpi, desde: $d('dg-desde').value, hasta: $d('dg-hasta').value, operacion: filtro ? filtro.valor() : '' });
+      const hora = pedir('/api/inicio/desglose?parte=hora&' + q);
+      let horaLista = false;
+      hora.then(d => { horaLista = true; if (n === dg.pedido) pintarHora(d); })
+        .catch(e => { horaLista = true; if (n === dg.pedido) vacio('dg-hora', 'No se pudo cargar la hora: ' + e.message); });
+      pedir('/api/inicio/desglose?parte=dia&' + q).then(d => {
+        if (n !== dg.pedido) return;
+        pintarDia(d);
+        if (!horaLista) cargandoHora();
+      }).catch(e => { if (n === dg.pedido) $d('dg-estado').textContent = e.message; });
+    }
+    function abrir(kpi) {
+      const info = INFO[kpi];
+      if (!info) return;
+      dg.kpi = kpi;
+      $d('dg').className = 'dg k-' + info.familia + (info.fmt === moneyM ? ' dinero' : '');
+      $d('dg-titulo').textContent = info.titulo;
+      $d('dg-total').textContent = '–'; $d('dg-rango').textContent = ''; $d('dg-notas').textContent = '';
+      $d('dg-share').innerHTML = '';
+      cargandoHora(); vacio('dg-dia', 'Cargando…');
+      $d('dg-ir').href = info.url;
+      if (filtro) filtro.pintar([], filtroMes ? filtroMes.valor() : '');
+      ponerFechas(PRESETS.mes());
+      $d('dg-desde').min = $d('dg-hasta').min = hoy.slice(0, 4) + '-01-01';
+      $d('dg-desde').max = $d('dg-hasta').max = hoy;
+      fondo.hidden = false;
+      document.body.style.overflow = 'hidden';
+      $d('dg-cerrar').focus();
+      consultar();
+    }
+    function cerrar() {
+      cerrarCal();
+      fondo.hidden = true;
+      document.body.style.overflow = '';
+      dg.pedido++;
+      const tarjeta = document.querySelector(`.ini-kpi[data-kpi="${dg.kpi}"]`);
+      if (tarjeta) tarjeta.focus();
+    }
+    [cuadros, $d('mes-largos')].forEach(c => {
+      c.addEventListener('click', e => { const t = e.target.closest('.ini-kpi'); if (t) abrir(t.dataset.kpi); });
+      c.addEventListener('keydown', e => {
+        const t = e.target.closest('.ini-kpi');
+        if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); abrir(t.dataset.kpi); }
+      });
+    });
+    $d('dg-cerrar').addEventListener('click', cerrar);
+    fondo.addEventListener('click', e => { if (e.target === fondo) cerrar(); });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || fondo.hidden) return;
+      if (!$d('dg-cal').hidden) { cerrarCal(); return; }
+      if (!document.querySelector('.fo-panel:not([hidden])')) cerrar();
+    });
+    $d('dg-presets').addEventListener('click', e => {
+      const b = e.target.closest('button[data-p]');
+      if (b) { ponerFechas(PRESETS[b.dataset.p]()); consultar(); }
+    });
+    ['dg-desde', 'dg-hasta'].forEach(id => $d(id).addEventListener('change', () => {
+      if ($d('dg-desde').value && $d('dg-hasta').value) { marcarPreset(); consultar(); }
+    }));
+  }
+
+  // Actividad en vivo: solo se consulta con el panel abierto.
+  const log = document.getElementById('ini-log');
+  if (log) {
+    let timer = null;
+    const cargar = () => fetch('/api/recent_logs').then(r => r.json()).then(lineas => {
+      document.getElementById('ini-log-txt').innerHTML = (lineas || []).map(l =>
+        `<span class="${/ERROR/.test(l) ? 'err' : /WARNING/.test(l) ? 'warn' : ''}">${esc(l)}</span>`).join('\n') || 'Sin actividad.';
+    }).catch(() => { document.getElementById('ini-log-txt').textContent = 'No se pudo cargar la actividad.'; });
+    log.addEventListener('toggle', () => {
+      clearInterval(timer);
+      if (log.open) { cargar(); timer = setInterval(cargar, 5000); }
+    });
+  }
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,1344 @@
+{% extends "contacto/base.html" %}
+{# Análisis por agente. Datos: /api/agentes (agentes.py). Operación = la del
+   cliente gestionado; cada agente se evalúa en su operación principal contra
+   el mejor de esa operación (ventas por contacto y contactos por hora).
+   Tiempos de EstaQ (conectados, turno, pausas, chat, tiempo muerto, ocupación):
+   días guardados por estaq_agentes.py; hoy se relee cada 2 min (job
+   estaq_agentes_hoy). El botón "Conclusión" abre agentes.conclusiones.
+   Franja de KPI con la distribución de Inbound; lo mejor / qué mejorar con el
+   diseño de los motivos de Email. #}
+{% block title %}Performance · Agentes{% endblock %}
+{% block page_title %}Agentes{% endblock %}
+{% block page_subtitle %}Tiempo en EstaQ, contactos, ventas y recaudo por agente, comparados con el mejor de su operación{% endblock %}
+
+{% block contacto_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/filtro-operacion.css') }}">
+<style>
+/* ---- Tabla de agentes (diseño de jtortiz 28/10/2026): agente, estado, turno, contactos/h, resultado, cumplimiento, alertas ---- */
+.ct table.ag2 td { vertical-align: middle; padding-top: 12px; padding-bottom: 12px; }
+.ct table.ag2 th { font-size: .7rem; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
+.ct .ag2-agente { display: flex; align-items: center; gap: 12px; }
+.ct .ag2-avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: .75rem; font-weight: 700; }
+.ct .ag2-agente b { font-weight: 600; color: var(--text); }
+.ct .ag2-sub { display: block; font-size: 12px; color: var(--text-3); margin-top: 2px; }
+.ct .ag2-col-turno { min-width: 220px; }
+.ct .ag2-turno { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; margin-bottom: 4px; }
+.ct .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.ct .ag2-num { font-size: 1.15rem; font-weight: 600; margin-right: 6px; color: var(--text); }
+.ct .ag2-dos { display: block; font-size: 13px; color: var(--text-2); line-height: 1.45; }
+.ct .ag2-dos b { color: var(--text); }
+.ct .ag2-barra { height: 6px; border-radius: 99px; background: var(--n-100); overflow: hidden; margin-top: 6px; min-width: 120px; }
+.ct .ag2-barra i { display: block; height: 100%; border-radius: 99px; }
+.ct .ag2-alerta { display: inline-grid; place-items: center; min-width: 24px; height: 24px; border-radius: 50%; font-size: 12px; background: var(--n-100); color: var(--text-2); }
+.ct .ag2-alerta.warn, .ct .ag2-alerta.crit { background: color-mix(in srgb, var(--danger-fg) 14%, var(--surface)); color: var(--danger-fg); }
+.ct .ag2-flecha { color: var(--text-3); width: 28px; }
+.ct .ag2-grande { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 1.6rem; font-weight: 600; margin-bottom: 8px; }
+.ct .ag2-partes { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin-top: 12px; }
+.ct .ag2-partes b { display: block; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.ct .ag2-partes span { font-size: 12px; color: var(--text-2); }
+.ct .ag2-partes i, .ct .ag2-leyenda i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: 0; }
+.ct .ag2-cifras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ct .ag2-cifras > div { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
+.ct .ag2-cifras b { display: block; font-size: 1.1rem; }
+.ct .ag2-cifras span { font-size: 12px; color: var(--text-2); }
+.ct .ag2-pie { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: flex-start; }
+.ct .ag2-pie details > summary { color: var(--acento); text-decoration: underline; cursor: pointer; }
+.ct .ag2-alertas { flex-basis: 100%; }
+.ct .ag2-tecnico { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin-top: 8px; font-size: 13px; }
+.ct .ag2-tecnico span { color: var(--text-2); }
+.ct .ag2-leyenda { margin: 10px 4px 0; }
+.ct .ag2-filtros { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.ct .ag2-filtros input, .ct .ag2-filtros select { font: inherit; height: var(--control-h); padding: 0 var(--sp-3); border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); min-width: 200px; }
+.ct td.ag2-efect, .ct th.ag2-efect { border-left: 2px solid var(--acento); }
+.ct .ag2-conv { margin: 12px 4px 0; padding: 12px 14px; border: 1px solid var(--n-100); border-radius: 12px; font-size: 12.5px; color: var(--text-2); display: grid; gap: 6px; }
+.ct .ag2-conv > b { color: var(--text); font-size: 13px; }
+.ct .ag2-conv i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin: 0 3px 0 2px; }
+/* Aquí los filtros no se quedan fijos al bajar: solo queda la barra de arriba (Performance · Agentes). */
+.ct .top { position: static; }
+.ct .ag-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.ct .ag-presets .btn.activo { background: var(--acento); color: var(--text-on-primary); border-color: var(--acento); }
+.ct .ag-fecha { font: inherit; height: var(--control-h); padding: 0 var(--sp-2); border-radius: var(--r-md); border: 1px solid var(--border-strong); }
+
+/* ---- Franja de KPI (distribución de Inbound: tarjeta grande + mosaico) ---- */
+.ct .ag-hero { display: grid; grid-template-columns: minmax(280px, 1fr) 2fr; gap: 16px; }
+.ct .ag-hero > * { min-width: 0; }
+.ct .ag-card { background: var(--surface); border-radius: var(--r-md); padding: 16px 18px; display: flex; flex-direction: column; }
+.ct .ag-card h3 { font-size: .95rem; font-weight: 700; margin: 0; color: var(--text); display: flex; align-items: center; gap: 8px; }
+.ct .ag-card h3 i { color: var(--acento); }
+.ct .ag-dos { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 12px 0 14px; }
+.ct .ag-dos > div + div { border-left: 1px solid var(--n-100); padding-left: 14px; }
+.ct .ag-dos .t { font-size: .74rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
+.ct .ag-dos .n { font-size: 44px; font-weight: 700; line-height: 1.05; margin: 6px 0 4px; font-variant-numeric: tabular-nums; color: var(--text); }
+.ct .ag-dos .n small { font-size: 20px; color: var(--text-3); font-weight: 600; }
+.ct .ag-dos .s { font-size: .78rem; color: var(--text-2); line-height: 1.35; }
+.ct .ag-leer { margin-top: auto; display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; white-space: normal;
+               background: var(--acento); border-color: var(--acento); color: var(--text-on-primary); }
+.ct .ag-leer:hover, .ct .ag-leer:focus { background: var(--acento-texto); border-color: var(--acento-texto); color: var(--text-on-primary); }
+.ct .ag-leer .ir { margin-left: auto; font-size: .75rem; opacity: .85; }
+.ct .ag-leido { font-size: .74rem; color: var(--text-3); margin-top: 6px; min-height: 1em; }
+.ct .ag-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.ct .ag-tile { background: var(--surface); border-radius: var(--r-md); padding: 12px 14px; min-width: 0; border-top: 4px solid var(--tono); }
+.ct .ag-tile .l { font-size: .8rem; font-weight: 600; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+.ct .ag-ico { width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+              background: color-mix(in srgb, var(--tono) 14%, transparent); color: var(--tono); font-size: .8rem; }
+.ct .ag-tile .v { font-size: 1.6rem; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; margin-top: 6px; }
+.ct .ag-tile .s { font-size: .74rem; color: var(--text-3); line-height: 1.35; }
+.ct .tono-acento { --tono: var(--acento); } .ct .tono-verde { --tono: var(--success-fg); } .ct .tono-ambar { --tono: var(--ch-social); }
+.ct .tono-naranja { --tono: var(--ch-email); } .ct .tono-violeta { --tono: var(--ch-voice); } .ct .tono-wa { --tono: var(--ch-whatsapp); }
+.ct .tono-rojo { --tono: var(--danger-fg); } .ct .tono-magenta { --tono: var(--ch-sms); }
+@media (max-width: 1200px) { .ct .ag-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .ct .ag-hero { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .ct .ag-tiles { grid-template-columns: 1fr; } .ct .ag-dos .n { font-size: 36px; } }
+
+/* ---- Desplegables: lo mejor / qué mejorar (diseño de los motivos de Email) ---- */
+.ct .ag-desps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; align-items: start; }
+.ct .desp { --mt: var(--success-fg); background: var(--surface); border: 1px solid var(--n-100); border-radius: 14px; overflow: hidden; }
+.ct .desp.mal { --mt: var(--ch-email); }
+.ct .desp.alerta { --mt: var(--danger-fg); }
+.ct .desp.info { --mt: var(--info-fg); }
+.ct .desp.oper { --mt: var(--acento); }
+.ct .desp .al-lista { max-height: 520px; }
+.ct .desp > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+.ct .desp > summary::-webkit-details-marker { display: none; }
+.ct .desp > summary:hover { background: var(--n-50); }
+.ct .desp .ico { width: 40px; height: 40px; flex-shrink: 0; border-radius: 12px; display: grid; place-items: center; color: var(--text-on-primary); background: var(--mt); }
+.ct .desp .tit { font-size: .95rem; font-weight: 700; color: var(--text); }
+.ct .desp .sub { font-size: .75rem; color: var(--text-2); }
+.ct .desp .total { margin-left: auto; text-align: right; line-height: 1.1; }
+.ct .desp .total b { display: block; font-size: 1.5rem; font-weight: 800; color: var(--mt); font-variant-numeric: tabular-nums; }
+.ct .desp .total small { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); }
+.ct .desp .flecha { color: var(--text-3); transition: transform .15s; }
+.ct .desp[open] .flecha { transform: rotate(180deg); }
+.ct .desp[open] > summary { border-bottom: 1px solid var(--n-100); }
+.ct .mt-lista { padding: 4px 16px 10px; }
+.ct .mt-fila { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 11px 0; border-top: 1px solid var(--n-100); }
+.ct .mt-fila:first-child { border-top: 0; }
+.ct .mt-fila .rk { grid-row: 1 / 4; align-self: start; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+                   font-size: .72rem; font-weight: 700; color: var(--mt); background: color-mix(in srgb, var(--mt) 14%, transparent); }
+.ct .mt-fila.top .rk { color: var(--text-on-primary); background: var(--mt); }
+.ct .mt-fila .que { font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); }
+.ct .mt-fila .nom { font-size: .86rem; line-height: 1.35; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.ct .mt-fila .clase { display: inline-block; margin-left: 6px; font-size: .68rem; font-weight: 600; color: var(--text-2); background: var(--n-100);
+                      border-radius: 10px; padding: 1px 8px; vertical-align: 1px; }
+.ct .mt-fila .val { grid-row: 1 / 3; grid-column: 3; font-size: 1.05rem; font-weight: 800; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ct .mt-fila .det { grid-column: 2 / 4; font-size: .76rem; color: var(--text-2); line-height: 1.4; }
+.ct .mt-fila .hacer { grid-column: 2 / 4; font-size: .76rem; color: var(--text); }
+.ct .mt-fila .hacer i { color: var(--mt); margin-right: 4px; }
+
+/* ---- Por operación ---- */
+.ct .op-tabla td .emp, .ct td .emp { display: block; font-size: 11.5px; color: var(--text-3); font-weight: 400; }
+.ct tr.op-fila { cursor: pointer; }
+.ct tr.op-fila.sel td { background: var(--primary-50); }
+.ct tr.op-fila.sel td:first-child { box-shadow: inset 4px 0 0 var(--acento); }
+.ct .op-mejor { font-size: 12.5px; color: var(--text-2); white-space: normal; text-align: left; min-width: 180px; }
+.ct .op-mejor b { color: var(--text); }
+.ct .ocup { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.ct .ocup .b { width: 64px; height: 6px; border-radius: 99px; background: var(--n-100); overflow: hidden; }
+.ct .ocup .b span { display: block; height: 100%; background: var(--acento); border-radius: inherit; }
+/* Tiempos por equipo: semáforo frente al total de QNT, como la tabla de seguimiento del equipo */
+.ct .eq-tabla td.sem-good { background: color-mix(in srgb, var(--success-fg) 14%, transparent); }
+.ct .eq-tabla td.sem-warn { background: color-mix(in srgb, var(--warning-fg) 14%, transparent); }
+.ct .eq-tabla td.sem-crit { background: color-mix(in srgb, var(--danger-fg) 14%, transparent); }
+.ct .eq-tabla tr.fuera td { color: var(--text-3); }
+.ct .ag2-apoyo { color: var(--text-3); }
+/* Títulos de "Por equipo" pegados arriba de la pantalla (bajo la barra superior) al bajar con la
+   página: sin contenedor con desplazamiento propio, que anulaba el sticky (29/10/2026). */
+.ct .eq-wrap { overflow: visible; }
+.ct .eq-tabla thead th { position: sticky; top: var(--topbar-h); z-index: 5; box-shadow: inset 0 -1px 0 var(--line); }
+/* Celular: la tabla no cabe; se desplaza de lado dentro de su caja (los títulos ya no quedan pegados). */
+@media (max-width: 768px) { .ct .eq-wrap { overflow-x: auto; } .ct .eq-tabla thead th { position: static; } }
+.ct .eq-tabla tr.eq-fila { cursor: pointer; }
+.ct .eq-tabla tr.eq-fila.abierto td { background: var(--primary-50); font-weight: 600; }
+.ct .eq-tabla .eq-flecha { width: 14px; margin-right: 6px; color: var(--text-3); font-size: 11px; }
+.ct .eq-tabla tr.eq-sub td { font-size: 12.5px; }
+.ct .eq-tabla .eq-efect { font-size: 14px; border-left: 2px solid var(--acento); }
+.ct .eq-tabla tr.eq-sub td:first-child { padding-left: 46px; }
+.ct .eq-tabla .eq-asesor.ir { cursor: pointer; color: var(--primary); }
+.ct .eq-tabla .eq-asesor.ir:hover { text-decoration: underline; }
+
+/* ---- Alertas (botón con las más importantes) ---- */
+.ct .al-card { background: var(--surface); border: 1px solid var(--n-100); border-radius: 14px; overflow: hidden; height: 100%; display: flex; flex-direction: column; }
+.ct .al-cab { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--n-100); }
+.ct .al-cab .ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: var(--text-on-primary); background: var(--danger-fg); flex-shrink: 0; }
+.ct .al-cab .tit { font-size: .95rem; font-weight: 700; color: var(--text); }
+.ct .al-cab .sub { font-size: .75rem; color: var(--text-2); }
+.ct .al-cuenta { margin-left: auto; display: flex; gap: 6px; }
+.ct .al-lista { padding: 6px 16px 4px; overflow: auto; }
+.ct .al-item { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 4px 10px; padding: 10px 0; border-top: 1px solid var(--n-100); }
+.ct .al-item:first-child { border-top: 0; }
+.ct .al-item .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; background: var(--warning-fg); }
+.ct .al-item.crit .dot { background: var(--danger-fg); } .ct .al-item.good .dot { background: var(--success-fg); }
+.ct .al-item .q { font-size: .84rem; font-weight: 600; color: var(--text); }
+.ct .al-item .q span { font-weight: 400; color: var(--text-3); font-size: .74rem; margin-left: 6px; }
+.ct .al-item .d { grid-column: 2; font-size: .76rem; color: var(--text-2); }
+.ct .al-item .h { grid-column: 2; font-size: .76rem; color: var(--text); }
+.ct .al-item .h i { color: var(--acento); margin-right: 4px; }
+/* Alertas agrupadas por persona: el nombre una vez y debajo sus alertas. */
+.ct .al-persona { border-top: 1px solid var(--n-100); padding: 10px 0 4px; }
+.ct .al-persona:first-child { border-top: 0; }
+.ct .al-persona-cab { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; cursor: pointer; }
+.ct .al-persona-cab .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warning-fg); }
+.ct .al-persona-cab.crit .dot { background: var(--danger-fg); }
+.ct .al-persona-cab b { font-size: .86rem; color: var(--text); }
+.ct .al-persona-cab b span { font-weight: 400; color: var(--text-3); font-size: .74rem; margin-left: 6px; }
+.ct .al-persona-cab .n { font-size: .74rem; color: var(--text-2); white-space: nowrap; }
+.ct .al-persona-cab:hover b { text-decoration: underline; }
+.ct .al-persona .al-item { border-top: 0; padding: 5px 0 5px 20px; }
+.ct .al-nota { margin: 8px 0 4px; }
+.ct .al-buenos { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--n-200); }
+.ct .al-buenos-tit { font-size: .8rem; font-weight: 600; color: var(--success-fg); margin-bottom: 2px; }
+.ct .al-persona .al-item .q { font-weight: 500; }
+.ct .al-persona .al-item .q::first-letter { text-transform: uppercase; }
+.ct .nivel { display: inline-block; margin-top: 3px; font-size: 11px; font-weight: 700; border-radius: 99px; padding: 1px 9px; }
+.ct .nivel.alto { color: var(--success-fg); background: color-mix(in srgb, var(--success-fg) 14%, transparent); }
+.ct .nivel.medio { color: var(--warning-fg); background: color-mix(in srgb, var(--warning-fg) 14%, transparent); }
+.ct .nivel.bajo { color: var(--danger-fg); background: color-mix(in srgb, var(--danger-fg) 14%, transparent); }
+
+/* ---- Agentes ---- */
+.ct .punto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--text-3); }
+.ct .punto.on { background: var(--success-fg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success-fg) 20%, transparent); }
+.ct .punto.off { background: var(--warning-fg); }
+.ct td.agente { white-space: normal; min-width: 210px; }
+.ct td .vs { display: block; font-size: 11px; }
+.ct tr.fila-agente { cursor: pointer; }
+.ct tr.auto td { color: var(--text-3); font-style: italic; }
+.ct tr.ops > td { background: var(--n-50); white-space: normal; text-align: left; padding: 14px 16px; }
+/* Detalle de un agente abierto: sin fondo gris, con aire y una línea del acento que lo une a su fila. */
+.ct #t-agentes tr.fila-agente.abierto > td { background: color-mix(in srgb, var(--acento) 7%, var(--surface)); font-weight: 600; }
+.ct #t-agentes tr.fila-agente.abierto > td:first-child { box-shadow: inset 3px 0 0 var(--acento); }
+.ct #t-agentes tr.ops > td { background: transparent; padding: 12px 16px 14px; box-shadow: inset 3px 0 0 var(--acento); }
+.ct #t-agentes tr.ops .det-grid { gap: 12px; }
+.ct #t-agentes tr.ops .det-box { padding: 12px 14px; border-radius: 12px; box-shadow: 0 1px 2px rgba(11, 11, 11, .04); }
+.ct .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.ct .chk { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 7px 0; }
+.ct .barra-turno { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--n-100); min-width: 90px; margin-top: 4px; }
+.ct .barra-turno.grande { height: 14px; border-radius: 7px; margin: 8px 0 10px; }
+.ct .barra-turno span { display: block; height: 100%; }
+.ct table.dias td, .ct table.dias th { font-size: 12px; padding: 3px 6px; }
+/* Detalle de un agente: tres bloques (turno, resultado, alertas). */
+.ct .det-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1000px) { .ct .det-grid { grid-template-columns: 1fr; } }
+.ct .det-box { background: var(--surface); border: 1px solid var(--n-100); border-radius: var(--r-md); padding: 12px 14px; min-width: 0; }
+.ct .det-box h4 { font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); margin: 0 0 6px; }
+.ct .det-box .grande { font-size: 1.35rem; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.ct .det-box .grande small { font-size: .8rem; font-weight: 600; color: var(--text-2); margin-left: 6px; }
+.ct .partes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; font-size: .78rem; color: var(--text-2); }
+.ct .partes i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+.ct .partes b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ct .cifras { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.ct .cifras div { background: var(--n-50); border-radius: 8px; padding: 6px 8px; }
+.ct .cifras b { display: block; font-size: 1.05rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.ct .cifras span { font-size: .7rem; color: var(--text-3); }
+.ct .ops-lista { margin-top: 10px; font-size: .76rem; color: var(--text-2); }
+.ct .ops-lista div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-top: 1px dashed var(--n-100); }
+.ct .ops-lista div:first-child { border-top: 0; }
+.ct .det-pie { margin-top: 10px; font-size: .74rem; color: var(--text-3); display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.ct .det-pie summary { cursor: pointer; color: var(--acento-texto); font-weight: 600; }
+.ct .page > * { min-width: 0; }
+.ct .ag-chart { position: relative; width: 100%; height: 300px; min-width: 0; }
+@media (max-width: 600px) { .ct .ag-chart { height: 240px; } }
+.ag-modal { position: fixed; inset: 0; z-index: 2000; background: color-mix(in srgb, var(--n-950, black) 45%, transparent);
+  display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; overflow: auto; }
+.ag-ventana { background: var(--surface-2, var(--surface)); border-radius: 16px; width: 100%; max-width: 920px; box-shadow: var(--shadow-md); }
+.cc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; padding: 4px 0 6px; }
+.cc-tarjeta { --cc: var(--acento); background: var(--surface); border: 1px solid var(--n-100); border-top: 4px solid var(--cc);
+  border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cc-tarjeta.cc-bien { --cc: var(--success-fg); } .cc-tarjeta.cc-mal { --cc: var(--ch-email); }
+.cc-cab { display: flex; align-items: center; gap: 8px; }
+.cc-ico { width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; font-size: .8rem;
+  color: var(--cc); background: color-mix(in srgb, var(--cc) 14%, transparent); }
+.cc-grupo { font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); }
+.cc-cifra { font-size: 1.9rem; font-weight: 800; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; margin-top: 6px; }
+.cc-etiqueta { font-size: .82rem; font-weight: 600; color: var(--text-2); }
+.cc-texto { font-size: .8rem; color: var(--text-2); margin: 4px 0 0; line-height: 1.45; }
+.cc-hacer { margin-top: auto; padding-top: 8px; font-size: .78rem; color: var(--text); border-top: 1px dashed var(--n-100); }
+.cc-hacer i { color: var(--cc); margin-right: 6px; }
+.cc-barra { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--n-100); margin: 8px 0 6px; }
+.cc-barra span { display: block; height: 100%; }
+.cc-hablado { background: var(--acento); } .cc-pausa { background: var(--ch-social); } .cc-muerto { background: var(--text-3); }
+.cc-ley { display: grid; gap: 3px; font-size: .78rem; color: var(--text-2); }
+.cc-ley i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
+.cc-ley b { color: var(--text); font-variant-numeric: tabular-nums; }
+.cc-cifras { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.cc-cifras div { background: var(--n-50); border-radius: 8px; padding: 6px 8px; }
+.cc-cifras b { display: block; font-size: .95rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.cc-cifras span { font-size: .7rem; color: var(--text-3); }
+.ag-vcab { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--n-100); }
+.ag-vcab .ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: var(--text-on-primary); background: var(--acento); flex-shrink: 0; }
+.ag-vcab .tit { font-size: .95rem; font-weight: 700; color: var(--text); }
+.ag-vcab .sub { font-size: .75rem; color: var(--text-2); }
+.ag-vcab .ag-cerrar { margin-left: auto; }
+.ag-vcuerpo { padding: 6px 16px 14px; }
+.ag-vcuerpo h4 { font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); margin: 14px 0 2px; }
+.ag-vcuerpo .al-item { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 4px 10px; padding: 9px 0; border-top: 1px solid var(--n-100); }
+.ag-vcuerpo .al-item .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; background: var(--primary, var(--acento)); }
+.ag-vcuerpo .al-item.warn .dot { background: var(--warning-fg); } .ag-vcuerpo .al-item.good .dot { background: var(--success-fg); }
+.ag-vcuerpo .al-item .q { font-size: .85rem; color: var(--text); }
+.ag-vcuerpo .al-item .h { grid-column: 2; font-size: .78rem; color: var(--text); }
+.ag-vcuerpo .al-item .h i { color: var(--acento); margin-right: 4px; }
+.ct .mini-desp { margin-top: 16px; }
+.ct .desp.vivo { --mt: var(--success-fg); margin-top: 16px; }
+.ct .vivo-cuerpo { padding: 12px 16px 14px; }
+.ct .vivo-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.ct .vivo-chip { border: 1px solid var(--n-100); border-radius: 99px; padding: 4px 12px; font-size: 12.5px; background: var(--surface); cursor: pointer; }
+.ct .vivo-chip b { font-variant-numeric: tabular-nums; margin-left: 4px; }
+.ct .vivo-chip.activo { border-color: var(--acento); box-shadow: inset 0 0 0 1px var(--acento); }
+.ct .vivo-chip i, .ct .est i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--tono, var(--text-3)); }
+.ct .est { white-space: nowrap; font-size: 12.5px; }
+.ct .t-pausa-exc { --tono: var(--danger-fg); } .ct .t-sin-uso-crit { --tono: var(--danger-fg); } .ct .t-turno-exc { --tono: var(--warning-fg); }
+.ct .t-pausa { --tono: var(--warning-fg); } .ct .t-sin-uso { --tono: var(--ch-social); } .ct .t-ring { --tono: var(--acento); }
+.ct .t-linea { --tono: var(--success-fg); } .ct .t-off { --tono: var(--text-3); }
+.ct .vivo-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 10px; margin-bottom: 12px; }
+.ct .vivo-dato { background: var(--n-50); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; color: var(--text-2); }
+.ct .vivo-dato b { display: block; font-size: 1.1rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.ct .trabajo { font-size: 11px; font-weight: 600; color: var(--success-fg); margin-left: 6px; }
+.ct tr.ir-agente { cursor: pointer; }
+.ct .al-item[data-agente] { cursor: pointer; }
+.ct .al-item[data-agente]:hover .q { text-decoration: underline; }
+.ct tr.resaltado td { background: color-mix(in srgb, var(--acento) 12%, var(--surface)) !important; transition: background .6s; }
+.ct .mini-desp > summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12.5px; font-weight: 600;
+  color: var(--acento-texto); padding: 5px 12px; border: 1px solid var(--n-100); border-radius: 99px; background: var(--surface); list-style: none; }
+.ct .mini-desp > summary::-webkit-details-marker { display: none; }
+.ct .mini-desp[open] > summary { margin-bottom: 10px; }
+.ct .mini-desp table td, .ct .mini-desp table th { font-size: 12.5px; padding: 4px 8px; }
+.ct .aviso-estaq { padding: 10px 14px; border: 1px dashed var(--border-strong); border-radius: var(--radius); color: var(--text-2); font-size: 13px; background: var(--surface); }
+</style>
+{% endblock %}
+
+{% block filtros %}
+<div class="filter"><label>Periodo</label><div class="ag-presets" id="f-presets">
+  <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="hoy">Hoy</button>
+  <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="ayer">Ayer</button>
+  <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="7d">Últimos 7 días</button>
+  <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="mes">Este mes</button>
+  <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="mes_ant">Mes anterior</button></div></div>
+<div class="filter"><label for="f-desde">Desde</label><input type="date" id="f-desde" class="ag-fecha"></div>
+<div class="filter"><label for="f-hasta">Hasta</label><input type="date" id="f-hasta" class="ag-fecha"></div>
+<div class="filter"><label for="f-grupo">Operación</label><select id="f-grupo"></select></div>
+<div class="filter"><label>Skill</label><div id="f-skill"></div></div>
+<div class="filter"><label for="f-buscar">Agente</label>
+  <input type="search" id="f-buscar" placeholder="Buscar por nombre" style="font:inherit;height:var(--control-h);padding:0 var(--sp-3);border-radius:var(--r-md);border:1px solid var(--border-strong);min-width:180px"></div>
+<div class="filter"><label>&nbsp;</label><label class="chk" style="text-transform:none;letter-spacing:0;font-weight:400;color:var(--text)">
+  <input type="checkbox" id="f-alertas"> Solo con alertas</label></div>
+{% endblock %}
+
+{% block acciones %}
+<label class="chk" title="Solo en Hoy: vuelve a leer cada 2 minutos (EstaQ se relee cada 2 min)"><input type="checkbox" id="f-auto" checked> Auto 2 min</label>
+<button type="button" class="btn btn-outline-success btn-sm" id="btn-excel"><i class="fas fa-file-excel"></i> Excel</button>
+<button type="button" class="btn btn-outline-primary btn-sm" id="btn-estaq" hidden
+        title="Lee EstaQ en este momento (turnos, conectados, llamadas, chats) y vuelve a pintar la página. Si EstaQ está ocupado con una carga, espera hasta 25 s; nunca la interrumpe.">
+  <i class="fas fa-headset"></i> <span>Actualizar EstaQ</span></button>
+{% endblock %}
+
+{% block contacto_js %}
+<script src="{{ url_for('static', filename='omnic/filtro-operacion.js') }}"></script>
+<script>
+(() => {
+const { nf, pct, esc, moneyM } = CT;
+const $ = id => document.getElementById(id);
+// SAC y TDR no tienen cartera propia: operaciones de los asesores, no de clientes.
+const COLORES_GRUPO = { ...CT.GRUPO, SAC: CT.C.s6, TDR: CT.C.claro };
+// eqAbiertos: equipos desplegados en "Por equipo" (se mantienen al repintar cada 2 min).
+const eqAbiertos = new Set();
+let equipoAg = '';   // filtro de operación (equipo) de la tabla de agentes
+let D = null, periodo = 'hoy', grupo = '', abiertos = new Set(), grafica = null, reloj = null, preset = 'hoy';
+// Fechas locales AAAA-MM-DD (Desde y Hasta incluidos, como en Marcador › Tablero).
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function aplicarPreset(nombre) {
+  const hoy = new Date();
+  let desde = new Date(hoy), hasta = new Date(hoy);
+  if (nombre === 'ayer') { desde.setDate(hoy.getDate() - 1); hasta = new Date(desde); }
+  if (nombre === '7d') desde.setDate(hoy.getDate() - 6);
+  if (nombre === 'mes') desde = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+  if (nombre === 'mes_ant') { desde = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1); hasta = new Date(hoy.getFullYear(), hoy.getMonth(), 0); }
+  $('f-desde').value = iso(desde);
+  $('f-hasta').value = iso(hasta);
+  marcarPreset(nombre);
+}
+function marcarPreset(nombre) {
+  preset = nombre;
+  document.querySelectorAll('#f-presets .btn').forEach(b => b.classList.toggle('activo', b.dataset.preset === nombre));
+}
+// Partes del turno (EstaQ): hablando, chat, pausas y tiempo muerto.
+const PARTES = [['hablado_seg', 'Hablando', CT.C.s1], ['chat_seg', 'Chat', CT.C.s3], ['pausas_seg', 'Pausas', CT.C.s4],
+                ['muerto_seg', 'Sin actividad', CT.C.gris]];
+// Segundos → h:mm:ss, como los muestra EstaQ.
+const hms = s => s == null ? '–' : `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const horas = s => s == null ? '–' : nf(s / 3600, 1) + ' h';
+const esMes = () => periodo === 'mes' || periodo === 'semana';
+const horaDe = t => t ? String(t).slice(11, 16) : '';   // "AAAA-MM-DD HH:MM:SS" → HH:MM
+const sinNombre = (a, t) => t.startsWith(a + ': ') ? t.slice(a.length + 2) : t;
+
+async function cargar(refrescar = false) {
+  const btn = $('btn-refrescar');
+  btn.disabled = true;
+  if (!D) $('app').innerHTML = '<p class="estado">Leyendo gestiones, marcador, intradía y EstaQ…</p>';
+  try {
+    D = await CT.cargar('/api/agentes', { desde: $('f-desde').value, hasta: $('f-hasta').value }, refrescar);
+    periodo = D.periodo;   // hoy, ayer, semana o mes según el rango
+    $('btn-estaq').hidden = periodo !== 'hoy';   // EstaQ solo cambia hoy
+    llenarFiltros();
+    filtroSkill.pintar(catalogoSkills(), filtroSkill.valor());
+    pintar();
+    CT.actualizado(D.actualizado);
+  } catch (e) { CT.error(e); }
+  btn.disabled = false;
+}
+
+function llenarFiltros() {
+  const grupos = D.operaciones.map(o => o.grupo);
+  if (grupo && !grupos.includes(grupo)) grupo = '';
+  CT.opciones($('f-grupo'), grupos, grupo, 'Todas');
+}
+
+// Pastilla con la fracción del mejor de la operación.
+// Nivel frente al mejor de su operación: Alto (desde el 80 % del mejor), Medio, Bajo (menos del 50 %).
+function vsMejor(f, nivel) {
+  if (f == null) return '<span class="vs note">aún sin volumen</span>';
+  const [cls, txt] = { good: ['alto', 'Alto'], warn: ['medio', 'Medio'], crit: ['bajo', 'Bajo'] }[nivel] || ['medio', 'Medio'];
+  return `<span class="vs"><span class="nivel ${cls}" title="${nf(f * 100)}% del mejor de su operación">${txt}</span></span>`;
+}
+
+function estadoActividad(a) {
+  // Logueado en EstaQ en una campaña de su operación, sin gestiones todavía en estas fechas.
+  if (a.sin_gestion_aun) return `<span title="Tiene usuario de SalesForce y turno en EstaQ, pero aún no registra gestiones en estas fechas${a.ultima ? '; última gestión del año: ' + esc(a.ultima) : ''}"><span class="punto off"></span>En EstaQ, sin gestiones aún</span>`;
+  if (periodo !== 'hoy' || a.min_sin_actividad == null) return a.ultima ? `<span class="note">${esc(a.ultima.slice(5).replace('-', '/'))}</span>` : '–';
+  const on = a.activo_ahora;
+  return `<span title="Última actividad ${esc(a.ultima || '')}"><span class="punto ${on ? 'on' : 'off'}"></span>${on ? 'Activo' : 'Hace ' + nf(a.min_sin_actividad) + ' min'}</span>`;
+}
+
+function barraTurno(e, grande = false) {
+  if (!e || !e.turno_seg) return '';
+  const total = PARTES.reduce((s, [k]) => s + (e[k] || 0), 0) || 1;
+  return `<div class="barra-turno${grande ? ' grande' : ''}" title="${PARTES.map(([k, t]) => `${t}: ${hms(e[k])}`).join(' · ')}">${
+    PARTES.map(([k, , c]) => `<span style="width:${(e[k] || 0) / total * 100}%;background:${c}"></span>`).join('')}</div>`;
+}
+
+// ------------------------------------------------------------ franja de KPI
+
+// EstaQ se baja día por día (job estaq_agentes_historia): avisa si faltan días del rango.
+function avisoSinEstaq() {
+  const E = D.estaq || {};
+  if (!E.faltan) return '';
+  return `<div class="aviso-estaq" style="margin-top:12px"><i class="fas fa-info-circle"></i> ${E.kpi
+    ? `Faltan ${nf(E.faltan)} día${E.faltan === 1 ? '' : 's'} de EstaQ en estas fechas: los tiempos (conectados, chat, tiempo muerto, ocupación) son solo de los días ya guardados.`
+    : 'Los tiempos de EstaQ (conectados, chat, tiempo muerto, ocupación) de estas fechas aún no están guardados.'}
+    El aplicativo los baja solo, 2 días cada 2 minutos.</div>`;
+}
+
+// Cifras de la franja según el filtro de operación: sin filtro, el total y los KPI de EstaQ;
+// con una operación, su fila de "Por operación" (resultado de sus clientes; tiempos de EstaQ de
+// los agentes que la tienen como principal). Los KPI propios de EstaQ son de todos: no se usan.
+function cifrasFranja() {
+  const K0 = D.estaq && D.estaq.kpi;
+  if (!grupo) return { T: D.total, K: K0 };
+  const O = D.operaciones.find(o => o.grupo === grupo);
+  if (!O) return { T: D.total, K: K0 };
+  const e = O.estaq || {};
+  const K = K0 ? { agentes: e.agentes || 0, llamadas_salida_n: e.llamadas_salida || 0, ans_n: e.ans || 0,
+    llamadas_cola_n: e.llamadas_cola || 0, chats_n: e.chats || 0, tiempo_chat_seg: e.chat_seg || 0,
+    ocupacion_promedio: e.ocupacion, tiempo_muerto_seg: e.muerto_seg || 0, pct_muerto: e.pct_muerto,
+    hablado_total_seg: e.hablado_seg || 0, leido: K0.leido, dias_con_datos: K0.dias_con_datos, en_linea: null,
+    agentes_dia: null, operacion: true } : null;
+  return { T: O, K };
+}
+
+// Operación principal de cada agente de SalesForce (para filtrar la foto en vivo).
+const grupoDeAgente = () => new Map(D.agentes.map(a => [a.nombre, a.grupo]));
+// Conectados de la foto en vivo, solo los de la operación elegida si hay filtro.
+// Los logueados sin gestiones van con la operación de su campaña de logueo (la da el servidor).
+function vivoDelGrupo(V) {
+  if (!grupo) return V.agentes;
+  const E = D.estaq || {}, U = E.usuario_agente || {}, G = grupoDeAgente();
+  const sinGestion = new Map([...(E.sin_cruce || []), ...(E.sin_gestion || [])].map(x => [x.usuario, x.grupo]));
+  return V.agentes.filter(a => (U[a.usuario] ? G.get(U[a.usuario]) : sinGestion.get(a.usuario)) === grupo);
+}
+
+// Tarjeta grande: a la izquierda los de EstaQ (conectados), a la derecha los que están
+// gestionando (gestiones o llamadas del marcador en BigQuery); abajo "Leer EstaQ" (solo hoy).
+function tarjetaAgentes(K, T) {
+  const R = D.reglas, hoy = periodo === 'hoy';
+  // Conectados ahora: la foto en vivo de EstaQ si la hay (el informe de conexión deja como
+  // desconectado a quien salió y volvió a entrar: 27/10/2026 15:02, 84 en el informe y 90 en vivo).
+  const V = hoy && D.en_vivo;
+  const ahora = V ? vivoDelGrupo(V).filter(a => a.estado !== 'offline').length : null;
+  // Izquierda: todos los agentes de la operación = los de la tabla (gestionaron) + los logueados en
+  // EstaQ sin gestiones, con la operación de su campaña de logueo (RBKS LOGUEOS → RBK…). Derecha: los
+  // que gestionaron. VALORO LOGUEOS (cartera de Valoro, sin gestiones en QNT) no cuenta, se dice aparte.
+  const sinGestion = T.logueados_sin_gestion || 0;
+  const total = T.agentes_total + sinGestion;
+  const sinTurno = T.agentes_total - T.con_estaq;
+  const tot = D.total, linea = (txt, tit) => `<br><span${tit ? ` title="${tit}"` : ''}>${txt}</span>`;
+  // El número grande son los que tienen turno en EstaQ; el total (con los que solo gestionaron
+  // en SalesForce sin turno unido) va pequeño debajo.
+  const conTurno = T.con_estaq + sinGestion;
+  // Sin filtro: cuántos ingresaron a EstaQ y cuántos faltan en el número grande (otra cartera,
+  // capacitación u operadores excluidos). Faltan = ingresados − número grande, para que siempre cuadre.
+  const E = D.estaq || {};
+  const ingresados = K ? K.agentes : null;
+  const faltan = K ? ingresados - conTurno : 0;
+  const exclOtros = (E.con_excluidos || []).filter(x => !x.seccion).length;
+  const partes = [tot.valoro && `${nf(tot.valoro)} de Valoro`, tot.moracero && `${nf(tot.moracero)} de MORACERO`,
+    tot.capacitacion && `${nf(tot.capacitacion)} en capacitación`, exclOtros && `${nf(exclOtros)} con operadores excluidos`].filter(Boolean);
+  // Número grande = todas las personas trabajando: turno en EstaQ o gestiones (29/10/2026: antes eran
+  // solo los de turno y "Con gestiones" podía salir mayor). Quien no tiene turno y tiene menos de 10
+  // gestiones (líderes, Ids sin nombre) no es agente: lo descarta el servidor (ocasional).
+  const izq = `<div><div class="t">Agentes${grupo ? ' de ' + esc(nombreOperacion(grupo)) : ''}</div>
+      <div class="n">${nf(total)}</div>
+      <div class="s">${!K ? 'con gestiones o llamadas' : `${nf(conTurno)} con turno en EstaQ${sinTurno ? ` · ${nf(sinTurno)} sin turno` : ''}`}
+        ${K && !grupo ? linea(`${nf(ingresados)} ingresaron a EstaQ`) : ''}
+        ${K && !grupo && faltan > 0 ? linea(`Faltan ${nf(faltan)}${partes.length ? ': ' + partes.join(' · ') : ''}`, 'No cuentan como agentes de QNT: trabajan otra cartera, están en capacitación o solo trabajaron operadores excluidos. Cada grupo tiene su tabla debajo de Agentes') : ''}</div></div>`;
+  const der = `<div><div class="t">Con gestiones</div>
+      <div class="n">${nf(T.gestionando)}</div>
+      <div class="s">${pct(total ? T.gestionando / total : null, 0)} de los agentes${hoy
+        ? linea(`${nf(T.activos_ahora)} gestionando ahora`, `Con una gestión en SalesForce o una llamada del marcador en los últimos ${R.minutos_inactivo} min`) : ''}
+        ${!grupo && tot.ocasionales ? linea(`${nf(tot.ocasionales)} sin turno y con menos de 10 gestiones no cuentan`, 'Líderes o usuarios sin nombre que gestionaron uno o dos clientes: sus gestiones sí quedan en los resultados') : ''}</div></div>`;
+  const nC = (D.conclusiones || []).length;
+  const boton = `<button type="button" class="btn ag-leer" id="btn-conclusion" ${nC ? '' : 'disabled'}><i class="fas fa-lightbulb"></i>
+      <span>Conclusión · ${nf(nC)} hallazgo${nC === 1 ? '' : 's'}</span><i class="fas fa-chevron-right ir"></i></button>
+      ${hoy ? `<div class="ag-leido">${K && K.leido ? 'EstaQ leído a las ' + horaDe(K.leido) + ' · se actualiza solo cada 2 min' : 'EstaQ aún sin leer hoy'}</div>` : ''}`;
+  return `<div class="ag-card"><h3><i class="fas fa-headset"></i> Agentes</h3>
+    <div class="ag-dos">${izq}${der}</div>${boton}</div>`;
+}
+
+function tile(tono, icono, titulo, valor, sub) {
+  return `<div class="ag-tile tono-${tono}"><div class="l"><span class="ag-ico"><i class="fas ${icono}"></i></span>${titulo}</div>
+    <div class="v">${valor}</div><div class="s">${sub}</div></div>`;
+}
+
+// Promedio por asesor (y día) de los tiempos de EstaQ, como la tabla que envía la operación: sin
+// filtro el Total QNT de "Tiempos por equipo"; con una operación, sus equipos ponderados por turnos.
+function promedioAsesor() {
+  const E = D.equipos || [];
+  if (!grupo) return E.find(e => e.total) || null;
+  const xs = E.filter(e => !e.total && e.grupo === grupo && e.filas);
+  const n = xs.reduce((s, e) => s + e.filas, 0);
+  if (!n) return null;
+  const p = k => xs.reduce((s, e) => s + (e[k] || 0) * e.filas, 0) / n;
+  return { asesores: xs.reduce((s, e) => s + e.asesores, 0), filas: n, hablado_seg: p('hablado_seg'), muerto_seg: p('muerto_seg'),
+           pausas_seg: p('pausas_seg'), turno_seg: p('turno_seg'), entrada_seg: p('entrada_seg'),
+           llamadas_salida: p('llamadas_salida'), llamadas_cola: p('llamadas_cola') };
+}
+
+// Contactos y acuerdos para el % efectividad de la franja: Total QNT de "Por equipo" o, con una
+// operación, la suma de sus equipos (sin los que no venden).
+function efectividadFranja() {
+  const E = D.equipos || [];
+  if (!grupo) return E.find(e => e.total) || null;
+  const xs = E.filter(e => !e.total && e.grupo === grupo && !e.sin_cierre);
+  return xs.length ? { contactos: xs.reduce((s, e) => s + e.contactos, 0), ventas: xs.reduce((s, e) => s + e.ventas, 0) } : null;
+}
+
+function kpis() {
+  const { T, K } = cifrasFranja(), E = K && K.kpi_estaq_dia, P = K && promedioAsesor();
+  const porAsesor = periodo === 'hoy' ? 'por asesor' : 'por asesor y día';
+  const tiles = [];
+  // % efectividad primero: Analítica entrega el contacto y el asesor lo convierte en acuerdo
+  // (acuerdos ÷ contactos, sin Servicio al cliente ni TDR, que no venden), como en "Por equipo".
+  const F = efectividadFranja();
+  tiles.push(tile('acento', 'fa-bullseye', '% efectividad', F && F.contactos ? pct(F.ventas / F.contactos, 1) : '–',
+                  F ? `${nf(F.ventas)} acuerdos de ${nf(F.contactos)} contactos` : 'acuerdos ÷ contactos'));
+  tiles.push(tile('verde', 'fa-user-check', 'Contactos', nf(T.contactos),
+                  `${T.contactos_hora != null ? nf(T.contactos_hora, 1) + ' por hora activa · ' : ''}${nf(T.gestiones)} gestiones`));
+  tiles.push(tile('ambar', 'fa-handshake', 'Acuerdos', nf(T.ventas), periodo === 'hoy' && !T.ventas
+    ? 'los acuerdos de hoy llegan con atraso' : moneyM(T.vr)));
+  tiles.push(tile('magenta', 'fa-coins', 'Recaudo', moneyM(T.recaudo), `${nf(T.pagos)} clientes pagaron`));
+  tiles.push(tile('naranja', 'fa-clock', 'Tiempo hablado', P ? hms(P.hablado_seg) : K ? horas(K.hablado_total_seg) : nf(T.min_hablados / 60, 1) + ' h',
+                  P ? `promedio ${porAsesor} en EstaQ · hora logueo ${hms(P.entrada_seg)}`
+                    : K ? `en EstaQ · marcador ${nf(T.min_hablados / 60, 1)} h (${nf(T.atendidas)} llamadas)` : `${nf(T.atendidas)} llamadas del marcador`));
+  if (K) {
+    tiles.push(tile('rojo', 'fa-hourglass-half', 'Tiempo muerto', P ? hms(P.muerto_seg) : horas(K.tiempo_muerto_seg),
+                    P ? `promedio ${porAsesor} · ${pct(K.pct_muerto, 0)} del turno sin hablar, chatear ni pausa`
+                      : `${pct(K.pct_muerto, 0)} del turno sin hablar, chatear ni pausa`));
+    tiles.push(tile('violeta', 'fa-tachometer-alt', 'Ocupación promedio', E ? nf(E.ocupacion, 2) + '%' : pct(K.ocupacion_promedio, 2),
+                    K.operacion ? 'del turno de sus agentes hablando o en chat' : 'del turno hablando o en chat (como EstaQ)'));
+    tiles.push(tile('wa', 'fa-phone', 'Llamadas de salida', nf(E ? E.llamadas_salida : K.llamadas_salida_n),
+                    `${P ? `${nf(P.llamadas_salida, 0)} ${porAsesor} · ` : ''}${nf(E ? E.chats : K.chats_n)} chats`));
+  }
+  return `<div class="ag-hero franja-kpis">${tarjetaAgentes(K, T)}<div class="ag-tiles">${tiles.join('')}</div></div>${avisoSinEstaq()}`;
+}
+
+// ------------------------------------------------- lo mejor / qué mejorar
+
+// Con el buscador o el filtro de Skill, Lo mejor, Alertas y Qué mejorar muestran solo a esas
+// personas (jtortiz 29/10/2026); sin filtro, todo.
+const hayFiltroPersonas = () => !!($('f-buscar').value.trim() || (filtroSkill && filtroSkill.valor()));
+const personasVisibles = () => new Set(agentesVisibles().map(a => a.nombre));
+function filtrarHallazgos(cls, lista) {
+  if (!hayFiltroPersonas()) return lista || [];
+  const ver = personasVisibles();
+  if (cls === 'bien') return (lista || []).filter(h => ver.has(h.agente));
+  // Qué mejorar: solo los puntos con alguna de esas personas, y con solo ellas en el detalle.
+  return (lista || []).filter(h => (h.personas || []).some(x => ver.has(x.nombre))).map(h => {
+    const xs = h.personas.filter(x => ver.has(x.nombre));
+    return { ...h, valor: `${nf(xs.length)} agente${xs.length === 1 ? '' : 's'}`, detalle: xs.map(x => `${x.corto} ${x.valor}`).join(' · ') };
+  });
+}
+
+function desplegable(cls, icono, titulo, sub, lista) {
+  lista = filtrarHallazgos(cls, lista);
+  const filas = (lista || []).map((h, i) => `<div class="mt-fila${i === 0 ? ' top' : ''}">
+      <div class="rk">${i + 1}</div>
+      <div><div class="que">${esc(h.que)}</div><div class="nom">${esc(h.nombre)}${h.clase ? `<span class="clase">${esc(h.clase)}</span>` : ''}</div></div>
+      <div class="val">${esc(h.valor)}</div>
+      <div class="det">${esc(h.detalle)}</div>
+      ${h.que_hacer ? `<div class="hacer"><i class="fas fa-arrow-right"></i>${esc(h.que_hacer)}</div>` : ''}</div>`).join('');
+  return `<details class="desp ${cls}" data-k="h-${cls}"><summary><div class="ico"><i class="fas ${icono}"></i></div>
+      <div><div class="tit">${titulo}</div><div class="sub">${sub}</div></div>
+      <div class="total"><b>${nf((lista || []).length)}</b><small>${cls === 'mal' ? 'puntos' : 'logros'}</small></div>
+      <i class="fas fa-chevron-down flecha"></i></summary>
+    <div class="mt-lista">${filas || `<p class="note" style="margin:10px 0">${hayFiltroPersonas() ? 'Nada para las personas del filtro.' : 'Aún sin datos suficientes en este periodo.'}</p>`}</div></details>`;
+}
+
+function panelHallazgos() {
+  const H = D.hallazgos || {};
+  return `<div class="ag-desps">
+    ${desplegable('bien', 'fa-trophy', `Lo mejor ${periodo === 'hoy' ? 'hasta el momento' : 'del periodo'}`, 'Quién y qué está funcionando · clic para ver', H.mejor)}
+    ${desplegableAlertas()}
+    ${desplegable('mal', 'fa-tools', 'Qué mejorar', 'Dónde se pierde tiempo o ventas · clic para ver', H.mejorar)}</div>`;
+}
+
+// ---------------------------------------------------------- tiempos por equipo
+
+// Dónde más trabajó fuera de su equipo, sin cambiarlo de operación: clientes de otra operación
+// (otro operador en Satélites) u otra campaña de logueo.
+const textoApoyos = a => (a.apoyos || []).length
+  ? `<br><span class="ag2-apoyo">apoyó ${a.apoyos.map(x => x.tipo === 'campana'
+      ? `${esc(x.a)} (${hms(x.minutos * 60).slice(0, -3)} h)` : `${esc(x.a)} ${pct(x.pct, 0)}`).join(' · ')}</span>` : '';
+
+// Como la tabla que manda la operación: promedio por asesor y día (no suma ni % del turno).
+// Equipo = el de la campaña de EstaQ donde más estuvo en la mañana. Semáforo frente al total de
+// QNT: verde mejor que el total, amarillo hasta 20 % peor, rojo más de 20 % peor.
+function tablaEquipos() {
+  const E = (D.equipos || []);
+  const T = E.find(e => e.total);
+  if (!T) return '';
+  const filas = E.filter(e => !e.total && (!grupo || e.grupo === grupo));
+  const sem = (v, ref, masEsMejor) => {
+    if (v == null || !ref) return '';
+    const r = masEsMejor ? v / ref : ref / Math.max(v, 1);
+    return r >= 1 ? 'sem-good' : r >= 0.8 ? 'sem-warn' : 'sem-crit';
+  };
+  const QNT = new Set(['VALORO', 'MORACERO', 'CAPACITACIÓN', 'OTROS']);
+  // tipo: 'equipo' (se despliega), 'asesor' (dentro de su equipo, comparado con el equipo) o 'total'.
+  const fila = (e, tipo, ref, fuera = false) => {
+    const total = tipo === 'total', asesor = tipo === 'asesor';
+    const c = (v, r, mejor) => total || fuera ? '' : sem(v, r, mejor);
+    const abierto = !total && !asesor && eqAbiertos.has(e.equipo);
+    const nombre = total ? 'Total QNT'
+      : asesor ? `<span class="eq-asesor${e.agente ? ' ir' : ''}"${e.agente ? ` data-agente="${esc(e.equipo)}" title="Ver en la tabla de agentes"` : ''}>${esc(e.equipo)}</span>`
+      : `<i class="fas fa-chevron-${abierto ? 'down' : 'right'} eq-flecha"></i><span class="sw" style="background:${COLORES_GRUPO[e.grupo] || CT.C.gris}"></span>${esc(e.equipo)}`;
+    // Asesores que trabajaron en el periodo y, hoy, cuántos están conectados AHORA en EstaQ (foto en vivo).
+    const hoy = periodo === 'hoy' && D.en_vivo;
+    const ases = asesor ? (hoy ? (e.conectado ? `<span class="emp" style="color:var(--success-fg)">${esc(e.estado_ahora || 'conectado')}</span>` : '<span class="emp">desconectado</span>')
+        : e.filas > 1 ? `${nf(e.filas)} días` : e.filas ? '' : '<span class="note">sin turno</span>')
+      : `${nf(e.asesores)}${hoy ? `<span class="emp">${nf(e.conectados)} conectados ahora</span>` : e.filas > e.asesores ? `<span class="emp">${nf(e.filas)} turnos</span>` : ''}`;
+    const efect = `<td class="eq-efect ${e.sin_cierre ? '' : c(e.cierre, ref.cierre, true)}">${e.sin_cierre ? '<span class="note" title="Servicio al cliente y TDR no venden: no entran a la efectividad del total">no aplica</span>' : `<b>${e.cierre != null ? pct(e.cierre, 1) : '–'}</b>`}</td>`;
+    return `<tr class="${total ? 'total' : asesor ? 'eq-sub' : 'eq-fila' + (abierto ? ' abierto' : '')}${fuera ? ' fuera' : ''}" data-eq="${esc(asesor || total ? '' : e.equipo)}">
+      <td class="izq">${nombre}</td>
+      <td>${ases}</td>
+      ${efect}
+      <td>${nf(e.contactos)}</td>
+      <td>${nf(e.ventas)}</td>
+      <td class="${e.sin_cierre ? '' : c(e.contactos_hora, ref.contactos_hora, true)}">${e.contactos_hora != null ? nf(e.contactos_hora, 1) : '–'}</td>
+      <td class="mono ${c(e.hablado_seg, ref.hablado_seg, true)}">${hms(e.hablado_seg)}</td>
+      <td class="mono ${c(e.muerto_seg, ref.muerto_seg, false)}">${hms(e.muerto_seg)}${e.turnos_largos ? `<span class="emp" title="Turnos de más de 11 h: casi siempre una sesión que no se cerró; suben el tiempo muerto">${nf(e.turnos_largos)} turno${e.turnos_largos === 1 ? '' : 's'} de más de 11 h</span>` : ''}</td>
+      <td class="mono">${hms(e.entrada_seg)}</td></tr>`;
+  };
+  const cuerpo = filas.map(e => {
+    const fuera = QNT.has(e.equipo);
+    const sub = eqAbiertos.has(e.equipo) ? (e.agentes || []).map(a => fila(a, 'asesor', e, fuera)).join('') : '';
+    return fila(e, 'equipo', T, fuera) + sub;
+  }).join('');
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-users-cog"></i> Por equipo</h3>
+      <span class="note">Analítica entrega el contacto; el asesor lo convierte en acuerdo y recaudo. Tiempos = promedio por asesor${periodo === 'hoy' ? '' : ' y día'}, como la tabla que envía la operación. Equipo = campaña de EstaQ donde más estuvo en la mañana. Del % efectividad más bajo (arriba, donde concentrarse) al más alto. Clic en un equipo para ver sus asesores (comparados con su equipo).</span></div>
+    <div class="eq-wrap"><table class="op-tabla eq-tabla"><thead><tr><th class="izq">Equipo</th><th title="Trabajaron en el periodo; hoy, cuántos están conectados ahora en EstaQ">Asesores</th>
+      <th class="eq-efect" title="Acuerdos ÷ contactos: cuánto del contacto que entrega Analítica convierte el equipo en acuerdo">% efectividad</th>
+      <th title="Clientes contactados (agente × cliente × día)">Contactos</th>
+      <th title="Acuerdos con las reglas del comité">Acuerdos</th>
+      <th title="Contactos por hora activa">Contactos / h</th>
+      <th title="Tiempo Total Hablado de EstaQ (salida + cola), promedio por asesor">Tiempo hablado</th>
+      <th title="Conectado sin hablar, sin chat y sin pausa (EstaQ), promedio por asesor">Tiempo muerto</th>
+      <th title="Hora de entrada promedio">Hora logueo</th></tr></thead>
+    <tbody>${cuerpo}${fila(T, 'total', T)}</tbody></table></div>
+    <p class="note" style="margin:8px 0 0">Total QNT sin Valoro, MORACERO, capacitación ni OTROS (en gris); su efectividad tampoco cuenta Servicio al cliente ni TDR. Verde: mejor que el total · amarillo: hasta 20 % peor · rojo: más de 20 % peor. Pausas, turno y llamadas por equipo van en el Excel.</p></div>`;
+}
+
+// --------------------------------------------------------- contactos por hora
+
+function panelHoras() {
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-chart-area"></i> Contactos por hora</h3>
+    <span class="note">${esMes() ? 'Suma del periodo por hora del día' : 'Hora Colombia'} · pasa el mouse para ver cada operación</span></div>
+    <div class="ag-chart"><canvas id="g-horas"></canvas></div></div>`;
+}
+
+// Globo con el total sobre cada punto de la curva y un punto sobre el eje (como Email › Respuestas por tiempo).
+// Si los globos no caben (pantalla angosta) queda solo el número.
+const globosHoras = {
+  id: 'globosHoras',
+  afterDatasetsDraw(chart, args, opciones) {
+    const meta = chart.getDatasetMeta(1);
+    if (!meta || meta.hidden) return;
+    const { ctx, chartArea } = chart;
+    const color = opciones.color;
+    const datos = chart.data.datasets[1].data;
+    ctx.save();
+    ctx.font = '700 11px ' + Chart.defaults.font.family;
+    const paso = meta.data.length > 1 ? meta.data[1].x - meta.data[0].x : 999;
+    const radio = Math.max(14, ...datos.map(v => ctx.measureText(nf(v)).width / 2 + 7));
+    const globos = paso >= radio * 2 + 2;
+    meta.data.forEach((pt, i) => {
+      ctx.beginPath(); ctx.fillStyle = color; ctx.arc(pt.x, chartArea.bottom, 3.5, 0, Math.PI * 2); ctx.fill();
+      const v = datos[i];
+      if (!v) return;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      if (!globos) { ctx.fillStyle = CT.C.texto2; ctx.fillText(nf(v), pt.x, pt.y - 10); return; }
+      const y = pt.y - radio - 10;
+      ctx.beginPath(); ctx.strokeStyle = color; ctx.globalAlpha = .5; ctx.setLineDash([2, 3]);
+      ctx.moveTo(pt.x, y + radio); ctx.lineTo(pt.x, pt.y); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.fillStyle = color; ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 8;
+      ctx.arc(pt.x, y, radio, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+      ctx.fillStyle = '#fff';
+      ctx.fillText(nf(v), pt.x, y);
+    });
+    ctx.restore();
+  },
+};
+
+function dibujarHoras() {
+  if (grafica) { grafica.destroy(); grafica = null; }
+  const el = $('g-horas');
+  if (!el) return;
+  const grupos = Object.keys(D.horas).filter(g => !grupo || g === grupo).sort((a, b) => CT.ordenGrupo(a) - CT.ordenGrupo(b));
+  const hs = [...new Set(grupos.flatMap(g => Object.keys(D.horas[g]).map(Number)))].sort((a, b) => a - b)
+    .filter(h => h >= 6 && h <= 21);
+  const total = hs.map(h => grupos.reduce((s, g) => s + ((D.horas[g][h] || {}).contactos || 0), 0));
+  const agentes = hs.map(h => grupos.reduce((s, g) => s + ((D.horas[g][h] || {}).agentes || 0), 0));
+  const color = grupo ? (COLORES_GRUPO[grupo] || CT.C.s1) : CT.C.s1;
+  // Área del color de la operación (o azul Omnic), más clara abajo.
+  const alfa = (hex, x) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${x})`; };
+  // El degradado se arma con el área real de la gráfica en cada dibujo (cambia al cambiar el ancho).
+  const relleno = c => {
+    const a = c.chart.chartArea;
+    if (!a) return alfa(color, .5);
+    const g = c.chart.ctx.createLinearGradient(0, a.top, 0, a.bottom);
+    g.addColorStop(0, alfa(color, .6));
+    g.addColorStop(1, alfa(color, .08));
+    return g;
+  };
+  const fondo = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || 'white';
+  grafica = new Chart(el, {
+    data: { labels: hs.map(h => `${h}:00`), datasets: [
+      { type: 'line', label: 'Agentes con actividad', data: agentes, borderColor: CT.C.s2, backgroundColor: CT.C.s2,
+        borderWidth: 2, pointRadius: 3, pointHoverRadius: 5, pointBackgroundColor: fondo, pointBorderColor: CT.C.s2, pointBorderWidth: 2,
+        cubicInterpolationMode: 'monotone', yAxisID: 'y2', order: 0 },
+      { type: 'line', label: 'Contactos', data: total, backgroundColor: relleno, borderColor: alfa(color, .9), borderWidth: 1.5,
+        fill: 'origin', tension: .45, pointRadius: 0, pointHoverRadius: 4, pointHoverBackgroundColor: color,
+        yAxisID: 'y', order: 1 },
+    ] },
+    plugins: [globosHoras],
+    options: { responsive: true, maintainAspectRatio: false, animation: { duration: 500 },
+      interaction: { mode: 'index', intersect: false }, layout: { padding: { top: 40, left: 8 } },
+      plugins: {
+        globosHoras: { color },
+        legend: { position: 'top', align: 'end', labels: { usePointStyle: true, pointStyle: 'circle', boxWidth: 7, boxHeight: 7, padding: 16, font: { size: 11.5 } } },
+        tooltip: { padding: 12, cornerRadius: 10, boxPadding: 5, usePointStyle: true, titleFont: { weight: '700' },
+          callbacks: {
+            label: c => ` ${c.dataset.label}: ${nf(c.parsed.y)}`,
+            afterBody: items => {
+              const i = items[0].dataIndex;
+              return grupo ? [] : ['', ...grupos.map(g => [g, (D.horas[g][hs[i]] || {}).contactos || 0])
+                .filter(([, v]) => v).sort((a, b) => b[1] - a[1]).map(([g, v]) => `  ${g}: ${nf(v)}`)];
+            } } } },
+      // Sin eje de contactos: el valor va en cada globo; queda el de agentes a la derecha.
+      scales: { x: { grid: { display: false }, border: { display: true, color: CT.C.rejilla }, ticks: { font: { size: 11, weight: '600' }, color: CT.C.texto2, padding: 8 } },
+        y: { display: false, beginAtZero: true, grace: '25%' },
+        y2: { position: 'right', beginAtZero: true, grace: '10%', grid: { display: false }, border: { display: false },
+              ticks: { font: { size: 11 }, color: CT.C.s2, padding: 8, maxTicksLimit: 5 } } } },
+  });
+}
+
+// ------------------------------------------------------------------ alertas
+
+const ORDEN_ALERTA = { crit: 0, warn: 1, good: 2 };
+function alertaItem(a, conAgente = true) {
+  return `<div class="al-item ${a.nivel}"${conAgente ? ` data-agente="${esc(a.agente)}" title="Ver a ${esc(a.agente)} en la tabla de agentes"` : ''}><span class="dot"></span>
+    <div class="q">${esc(conAgente ? a.titulo : sinNombre(a.agente, a.titulo))}<span>${esc(a.seccion)}</span></div>
+    <div class="d">${esc(a.detalle)}</div>
+    ${a.que_hacer ? `<div class="h"><i class="fas fa-arrow-right"></i>${esc(a.que_hacer)}</div>` : ''}</div>`;
+}
+
+// Alertas agrupadas por persona (jtortiz 29/10/2026: una tras otra con el nombre repetido se
+// veía mal): el nombre una vez, cuántas tiene y debajo cada alerta sin el nombre; el mismo "qué
+// hacer" de una persona sale una sola vez. Primero quien tiene más críticas.
+function alertasDePersona(nombre, ls) {
+  const crit = ls.filter(a => a.nivel === 'crit').length, vistos = new Set();
+  const items = ls.map(a => {
+    const h = a.que_hacer && !vistos.has(a.que_hacer) ? a.que_hacer : '';
+    if (a.que_hacer) vistos.add(a.que_hacer);
+    return alertaItem({ ...a, que_hacer: h }, false).replace(`<span>${esc(a.seccion)}</span>`, '');
+  }).join('');
+  return `<div class="al-persona"><div class="al-persona-cab ${crit ? 'crit' : 'warn'}" data-agente="${esc(nombre)}" title="Ver a ${esc(nombre)} en la tabla de agentes">
+      <span class="dot"></span><b>${esc(nombre)}<span>${esc(ls[0].seccion)}</span></b>
+      <span class="n">${nf(ls.length)} alerta${ls.length === 1 ? '' : 's'}${crit ? ` · ${nf(crit)} crítica${crit === 1 ? '' : 's'}` : ''}</span></div>${items}</div>`;
+}
+function desplegableAlertas() {
+  const ver = hayFiltroPersonas() ? personasVisibles() : null;
+  const lista = D.alertas.filter(a => (!grupo || a.seccion === grupo) && a.nivel !== 'good' && (!ver || ver.has(a.agente)))
+    .sort((a, b) => ORDEN_ALERTA[a.nivel] - ORDEN_ALERTA[b.nivel]);
+  const crit = lista.filter(a => a.nivel === 'crit').length;
+  const porPersona = new Map();
+  lista.forEach(a => { if (!porPersona.has(a.agente)) porPersona.set(a.agente, []); porPersona.get(a.agente).push(a); });
+  const personas = [...porPersona].sort(([, x], [, y]) =>
+    y.filter(a => a.nivel === 'crit').length - x.filter(a => a.nivel === 'crit').length || y.length - x.length);
+  // Quien rinde por encima de lo que su base daba (agentes_esperado: significativo y constante).
+  const buenos = D.alertas.filter(a => a.nivel === 'good' && (!grupo || a.seccion === grupo) && (!ver || ver.has(a.agente)));
+  return `<details class="desp alerta" data-k="h-alertas"><summary><div class="ico"><i class="fas fa-bell"></i></div>
+      <div><div class="tit">Alertas${grupo ? ' · ' + esc(grupo) : ''}</div>
+      <div class="sub">${nf(lista.length)} alertas (${nf(crit)} críticas · ${nf(lista.length - crit)} de atención) · clic para ver</div></div>
+      <div class="total"><b>${nf(personas.length)}</b><small>personas</small></div>
+      <i class="fas fa-chevron-down flecha"></i></summary>
+    <div class="al-lista">${notaEsperado()}${personas.map(([n, ls]) => alertasDePersona(n, ls)).join('') || `<p class="note" style="margin:10px 0">${ver ? 'Sin alertas para las personas del filtro.' : 'Sin alertas por ahora.'}</p>`}
+    ${buenos.length ? `<div class="al-buenos"><div class="al-buenos-tit">Por encima de lo que su base daba (${nf(buenos.length)})</div>${buenos.map(a => alertaItem(a)).join('')}</div>` : ''}</div></details>`;
+}
+
+// Las alertas del embudo comparan a cada agente con lo que sus clientes daban (los demás agentes con
+// clientes iguales) en una ventana fija: no cambian con el filtro de fechas.
+function notaEsperado() {
+  const e = D.esperado, f = s => s.split('-').reverse().slice(0, 2).join('/');
+  if (!e) return '<p class="note al-nota">Calculando la comparación de cada agente frente a su base (tarda un par de minutos; recargue después).</p>';
+  return `<p class="note al-nota">Llamadas, contactos y registro: predictivo del ${f(e.corta[0])} al ${f(e.corta[1])}; acuerdos del ${f(e.larga[0])} al ${f(e.larga[1])}.
+    Cada agente frente a lo que logran los demás con clientes como los suyos (localización, teléfono, franja, saldo, intentos); solo sale cuando la diferencia es segura y se repite semana a semana. No cambia con el filtro de fechas.${e.anterior ? ` Calculado el ${esc(e.calculado)}; el de hoy se está calculando.` : ''}</p>`;
+}
+
+// ------------------------------------------------------------------ agentes
+
+function agentesVisibles() {
+  const q = $('f-buscar').value.trim().toLowerCase();
+  const conAlerta = new Set(D.alertas.filter(a => a.nivel !== 'good').map(a => a.agente));
+  return D.agentes.filter(a => (!grupo || a.grupo === grupo)
+    && (!equipoAg || (a.equipo || nombreOperacion(a.grupo)) === equipoAg)
+    && (!q || a.nombre.toLowerCase().includes(q) || (a.satelite || '').toLowerCase().includes(q)
+        || (a.estaq && a.estaq.usuarios.some(u => u.toLowerCase().includes(q))))
+    && (!$('f-alertas').checked || conAlerta.has(a.nombre)) && tieneSkill(a));
+}
+
+// Filas de EstaQ día por día, con los mismos títulos y textos que EstaQ.
+function tablaDias(dias) {
+  if (!dias || !dias.length) return '';
+  const cols = [['fecha', 'Fecha'], ['agente', 'Agente'], ['extension', 'Extension'], ['hora_entrada', 'Hora Entrada'],
+    ['hora_salida', 'Hora Salida'], ['duracion_turno', 'Duracion Turno'], ['duracion_pausas', 'Duracion Pausas'],
+    ['llamadas_salida', '# Llamada Salida'], ['ans', '# Ans'], ['tiempo_salida', 'Tiempo Llamadas Salida'],
+    ['hablado_salida', 'Hablado Salida'], ['llamadas_cola', '# Llamadas Cola de Entrada'], ['hablado_cola', 'Hablado Cola Entada'],
+    ['hablado_total', 'Tiempo Total Hablado'], ['chats', '# Chat'], ['tiempo_chat', 'Tiempo en chats'],
+    ['tiempo_muerto', 'Tiempo Muerto'], ['ocupacion', '% Ocupacion']];
+  return `<div class="tbl-wrap" style="max-height:320px;margin-top:8px"><table class="dias"><thead><tr>${cols.map(([, t]) => `<th>${t}</th>`).join('')}</tr></thead>
+    <tbody>${dias.map(f => `<tr>${cols.map(([k]) => `<td>${esc(f[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+// Detalle de un agente (al abrir su fila): tiempo del turno, actividad y resultado, top
+// operaciones; debajo sus alertas, sus días en EstaQ y el detalle técnico.
+function detalleAgente(a, al, conEstaq) {
+  const e = a.estaq;
+  const turno = !conEstaq ? '' : e ? `<div class="det-box"><h4>Tiempo del turno</h4>
+      <div class="ag2-grande">${hms(e.turno_seg)}</div>${barraTurno(e, true)}
+      <div class="ag2-partes">${PARTES.map(([k, t, c]) => `<div><b>${hms(e[k])}</b><span><i style="background:${c}"></i>${t}</span></div>`).join('')}</div></div>`
+    : `<div class="det-box"><h4>Tiempo del turno</h4><p class="note">Sin turno en EstaQ en este periodo (o su usuario de EstaQ no se pudo unir).</p></div>`;
+  const cifra = (v, t) => `<div><b>${v}</b><span>${t}</span></div>`;
+  const actividad = `<div class="det-box"><h4>Actividad y resultado</h4><div class="ag2-cifras">
+      ${cifra(e ? nf(e.llamadas_salida) : '–', `llamadas de salida${e && e.ans ? ` · ${nf(e.ans)} contestadas` : ''}`)}
+      ${cifra(e ? nf(e.llamadas_cola) : '–', 'llamadas de cola')}
+      ${cifra(nf(a.atendidas), 'atendidas del marcador')}
+      ${cifra(nf(a.ventas), `ventas${a.ventas_contacto != null ? ` · ${pct(a.ventas_contacto)} de los contactos` : ''}`)}
+      ${cifra(a.recaudo ? moneyM(a.recaudo) : '–', 'recaudo')}
+      ${cifra(e ? nf(e.chats) : '–', 'chats')}</div></div>`;
+  const ops = [...a.ops].sort((x, y) => y.gestiones - x.gestiones);
+  const top = `<div class="det-box"><h4>Top operaciones</h4>${ops.length ? `<div class="ops-lista">${ops.slice(0, 5).map(o => `<div><span>${esc(o.o || o.g)}</span><b>${nf(o.gestiones)} gest. · ${nf(o.contactos)} cont.${o.ventas ? ' · ' + nf(o.ventas) + ' ventas' : ''}</b></div>`).join('')}
+        ${ops.length > 5 ? `<div><span class="note">y ${nf(ops.length - 5)} operaciones más</span><span></span></div>` : ''}</div>` : '<p class="note">Sin gestiones por operación en estas fechas.</p>'}</div>`;
+  const alertas = al.length
+    ? `<div class="ag2-alertas">${al.sort((x, y) => ORDEN_ALERTA[x.nivel] - ORDEN_ALERTA[y.nivel]).map(x => alertaItem(x, false)).join('')}</div>`
+    : '<span class="note">Sin alertas</span>';
+  const ext = e ? [...new Set((e.dias_estaq || []).map(f => f.extension).filter(Boolean))] : [];
+  const C = a.colas || [];
+  const tecnico = `<details><summary>Ver detalle técnico (extensión, ID Salesforce, skills)</summary><div class="ag2-tecnico">
+      <div><span>Usuario EstaQ</span><b>${e ? e.usuarios.map(esc).join(', ') : '–'}</b></div>
+      <div><span>Extensión</span><b>${ext.map(esc).join(', ') || '–'}</b></div>
+      <div><span>ID Salesforce</span><b>${a.ids.map(esc).join(', ')}</b></div>
+      <div><span>Empresa en Salesforce</span><b>${esc(a.satelite || '–')}</b></div>
+      <div><span>Campaña de logueo</span><b>${esc(a.campana_logueo || '–')}</b></div>
+      <div><span>Skills (${nf(C.length)})</span><b>${C.length ? C.map(c => `${textoCola(c)} · P:${c.prioridad}`).join('<br>') : lineasColas(C)}</b></div></div></details>`;
+  return `<div class="det-grid">${turno}${actividad}${top}</div>
+    <div class="det-pie ag2-pie">${alertas}
+      ${e && e.dias_estaq && e.dias_estaq.length ? `<details><summary>Ver sus días en EstaQ (${nf(e.dias_estaq.length)})</summary>${tablaDias(e.dias_estaq)}</details>` : ''}
+      ${tecnico}</div>`;
+}
+
+// Campaña de logueo en EstaQ y sus skills (colas de EstaQ › Configuración de colas) de los
+// días del filtro (una foto por día; EstaQ no guarda historia): con varios días se dice en
+// cuántos tuvo cada uno.
+const fotosColas = () => (D.estaq || {}).colas || {};
+const diasCola = c => { const F = fotosColas(); return F.dias_con_foto > 1 && c.dias < F.dias_con_foto ? ` (${nf(c.dias)} de ${nf(F.dias_con_foto)} días)` : ''; };
+const textoCola = c => `${esc(c.cola)} - ${esc(c.nombre)}${diasCola(c)}`;
+function lineasColas(C) {
+  if (!fotosColas().dias_con_foto) return '<span class="emp note">Sin foto de skills ese día</span>';
+  if (!C.length) return '<span class="emp note">Sin skill en EstaQ</span>';
+  return C.slice(0, 3).map(c => `<span class="emp">${textoCola(c)}</span>`).join('')
+    + (C.length > 3 ? `<span class="emp note">+ ${nf(C.length - 3)} skills más</span>` : '');
+}
+const globoColas = C => C.map(c => `${textoCola(c)} | Prioridad: ${c.prioridad}`).join('\n');
+
+// ---- Filtro de skills (varias opciones, como el de operación de Inbound) ----
+// Cada skill va al grupo que dice su nombre; los que no dicen operación van a "Otros skills".
+const GRUPOS_SKILL = [['VALORO', 'Valoro'], ['MORACERO', 'MORACERO'],
+  ['SATELITE|SATÉLITE|AVALOGIC|VICBRA|QNT.?COBRO|\\bCYC\\b|\\bAYS\\b|ALVIA|HELLO|GENNIALS|EXTERNO', 'Satélites'],
+  ['RBK', 'RBK'], ['JUD|JURID|EXTRAMONTO|ABOGAD', 'Jurídico'], ['MANT', 'Mantenimiento'],
+  ['RECAUD', 'Recaudo'], ['DIGITAL|DIGI', 'Digital']];
+const grupoSkill = nombre => { const g = GRUPOS_SKILL.find(([p]) => new RegExp(p, 'i').test(nombre)); return g ? g[1] : 'Otros skills'; };
+const etiquetaSkill = c => `${c.cola} - ${c.nombre}`;
+let filtroSkill = null;
+function catalogoSkills() {
+  const skills = new Map();
+  D.agentes.forEach(a => (a.colas || []).forEach(c => {
+    const k = etiquetaSkill(c);
+    skills.set(k, (skills.get(k) || 0) + 1);
+  }));
+  const grupos = new Map();
+  [...skills].sort((x, y) => x[0].localeCompare(y[0], 'es', { numeric: true })).forEach(([k, n]) => {
+    const g = grupoSkill(k);
+    if (!grupos.has(g)) grupos.set(g, { grupo: g, llamadas: 0, operadores: [] });
+    grupos.get(g).operadores.push({ operador: k, llamadas: n });
+  });
+  // El número del grupo = agentes con algún skill del grupo (no la suma: un agente tiene varios).
+  grupos.forEach(G => { G.llamadas = D.agentes.filter(a => (a.colas || []).some(c => grupoSkill(etiquetaSkill(c)) === G.grupo)).length; });
+  const orden = GRUPOS_SKILL.map(([, g]) => g).concat('Otros skills');
+  return [...grupos.values()].sort((x, y) => orden.indexOf(x.grupo) - orden.indexOf(y.grupo));
+}
+// ¿La persona tiene alguno de los skills elegidos? (sin filtro = todas)
+function tieneSkill(x) {
+  const v = filtroSkill ? filtroSkill.valor() : '';
+  if (!v) return true;
+  const elegidos = v.split(',');
+  return (x.colas || []).some(c => elegidos.includes('O:' + etiquetaSkill(c)) || elegidos.includes('G:' + grupoSkill(etiquetaSkill(c))));
+}
+
+// Iniciales para el círculo del agente.
+const iniciales = n => String(n || '').split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]).join('').toUpperCase();
+
+function tablaAgentes() {
+  const conEstaq = !!(D.estaq && D.estaq.kpi);
+  const nCols = conEstaq ? 7 : 6;
+  // Del % efectividad (acuerdos ÷ contactos) más bajo al más alto, como "Por equipo": arriba donde
+  // concentrarse. Sin contactos primero; a igual efectividad, el de más contactos; los que no venden
+  // (Servicio al cliente, TDR) y el automático al final.
+  const clave = a => a.automatico ? [3, 0, 0] : (a.grupo === 'SAC' || a.grupo === 'TDR') ? [2, 0, -a.contactos]
+    : !a.contactos ? [0, 0, 0] : [1, a.ventas / a.contactos, -a.contactos];
+  const lista = agentesVisibles().slice().sort((x, y) => {
+    const p = clave(x), q = clave(y);
+    return p[0] - q[0] || p[1] - q[1] || p[2] - q[2];
+  });
+  const alertasDe = {};
+  D.alertas.filter(a => a.nivel !== 'good').forEach(a => (alertasDe[a.agente] = alertasDe[a.agente] || []).push(a));
+  const filas = lista.map(a => {
+    const al = alertasDe[a.nombre] || [];
+    const peor = al.some(x => x.nivel === 'crit') ? 'crit' : al.length ? 'warn' : '';
+    const abierto = abiertos.has(a.nombre);
+    const det = abierto ? `<tr class="ops"><td colspan="${nCols}">${detalleAgente(a, [...al], conEstaq)}</td></tr>` : '';
+    const color = COLORES_GRUPO[a.grupo] || CT.C.gris;
+    const C = a.colas || [];
+    const skills = !fotosColas().dias_con_foto ? 'sin foto de skills' : C.length ? `${nf(C.length)} skill${C.length === 1 ? '' : 's'}` : 'sin skill';
+    const e = a.estaq;
+    const turno = e ? `<div class="ag2-turno"><span class="mono" title="Tiempo conectado en EstaQ (turno)">${hms(e.turno_seg)}</span><span class="note" title="Del turno, hablando o en chat (ocupación de EstaQ)">${pct(e.ocupacion, 0)} hablando o en chat</span></div>${barraTurno(e)}`
+      : '<span class="note">Sin turno en EstaQ</span>';
+    const efe = a.contactos ? a.ventas / a.contactos : null;
+    return `<tr class="fila-agente ${a.automatico ? 'auto' : ''} ${abierto ? 'abierto' : ''}" data-a="${esc(a.nombre)}">
+      <td class="izq"><div class="ag2-agente"><span class="ag2-avatar" style="background:color-mix(in srgb, ${color} 16%, var(--surface));color:${color}">${esc(iniciales(a.nombre))}</span>
+        <div><b>${esc(a.nombre)}</b><span class="ag2-sub"><b style="color:${color}">${esc(a.equipo || nombreOperacion(a.grupo))}</b>${a.campana_logueo ? ' · ' + esc(a.campana_logueo) : ''} · <span title="${globoColas(C)}">${skills}</span>${a.automatico ? ' · automático, no se evalúa' : ''}${a.ocasional ? ' · no cuenta como agente: sin turno en EstaQ y menos de 10 gestiones' : ''}${textoApoyos(a)}</span></div></div></td>
+      <td class="izq">${estadoActividad(a)}</td>
+      <td class="izq ag2-efect"><span class="ag2-num">${efe != null ? pct(efe, 1) : '–'}</span><span class="ag2-dos">${nf(a.ventas)} acuerdo${a.ventas === 1 ? '' : 's'} de ${nf(a.contactos)} contacto${a.contactos === 1 ? '' : 's'}</span>${a.automatico ? '' : vsMejor(a.vs_mejor.ventas_contacto, a.nivel.ventas_contacto)}</td>
+      <td class="izq"><span class="ag2-num">${a.contactos_hora != null ? nf(a.contactos_hora, 1) : '–'}</span><span class="ag2-dos">${nf(a.gestiones)} gestiones</span>${a.automatico ? '' : vsMejor(a.vs_mejor.contactos_hora, a.nivel.contactos_hora)}</td>
+      ${conEstaq ? `<td class="izq ag2-col-turno">${turno}</td>` : ''}
+      <td><span class="ag2-alerta ${peor}">${nf(al.length)}</span></td>
+      <td class="ag2-flecha"><i class="fas fa-chevron-${abierto ? 'up' : 'down'}"></i></td></tr>${det}`;
+  }).join('');
+  // El total cuenta personas, como el KPI "Gestionando"; los usuarios automáticos (Portal Clientes) van aparte.
+  const autos = lista.filter(a => a.automatico).length;
+  const equipos = [...new Set(D.agentes.filter(a => !a.automatico).map(a => a.equipo || nombreOperacion(a.grupo)))].sort();
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-users"></i> Agentes${grupo ? ' · ' + esc(nombreOperacion(grupo)) : ''}${equipoAg ? ' · ' + esc(equipoAg) : ''} (${nf(lista.length - autos)})</h3>
+      <div class="ag2-filtros">
+        <input type="search" id="t-buscar" placeholder="Buscar agente por nombre" value="${esc($('f-buscar').value)}">
+        <select id="t-equipo"><option value="">Todas las operaciones</option>${equipos.map(q => `<option value="${esc(q)}"${q === equipoAg ? ' selected' : ''}>${esc(q)}</option>`).join('')}</select>
+      </div></div>
+    <p class="note" style="margin:-4px 4px 10px">Del % efectividad más bajo (arriba, donde concentrarse) al más alto. Clic en un agente para ver su turno, su resultado y sus alertas${autos ? ` · + ${nf(autos)} automático (Portal Clientes, no es una persona)` : ''} · el Excel trae todas las columnas.</p>
+    <div class="tbl-wrap alto" style="max-height:720px"><table id="t-agentes" class="ag2"><thead><tr>
+      <th class="izq">Agente</th><th class="izq">Estado</th>
+      <th class="izq ag2-efect" title="Acuerdos ÷ contactos: cuánto del contacto que entrega Analítica convierte el asesor en acuerdo">% efectividad</th>
+      <th class="izq" title="Clientes contactados por hora activa">Contactos / h</th>
+      ${conEstaq ? `<th class="izq" title="Turno en EstaQ y en qué se fue: hablando, chat, pausas y sin actividad">Tiempo en EstaQ</th>` : ''}
+      <th>Alertas</th><th></th>
+    </tr></thead><tbody>${filas || `<tr><td colspan="${nCols}" class="izq note">Sin agentes con este filtro.</td></tr>`}</tbody></table></div>
+    ${convenciones(conEstaq)}</div>`;
+}
+
+// Cómo leer la tabla de agentes (el usuario pidió convenciones: "uso del tiempo" no se entendía).
+function convenciones(conEstaq) {
+  const nivel = (cls, txt, d) => `<span class="nivel ${cls}">${txt}</span> ${d}`;
+  return `<div class="ag2-conv"><b>Cómo leer la tabla</b>
+    <div><b>% efectividad</b> = acuerdos ÷ contactos. Analítica entrega a quién llamar; el asesor convierte ese contacto en acuerdo. Es el indicador principal.</div>
+    <div><b>Contactos / h</b> = clientes contactados («Cliente contactado» en SalesForce) por hora con actividad.</div>
+    ${conEstaq ? `<div><b>Tiempo en EstaQ</b> = horas conectado (turno) y el % que estuvo hablando o en chat. La barra reparte el turno: ${PARTES.map(([, t, c]) => `<i style="background:${c}"></i>${t.toLowerCase()}`).join(' · ')}.</div>` : ''}
+    <div><b>Bajo / Medio / Alto</b> frente al mejor de su operación: ${nivel('alto', 'Alto', '80 % o más del mejor')} · ${nivel('medio', 'Medio', '50 a 80 %')} · ${nivel('bajo', 'Bajo', 'menos del 50 %')} · «aún sin volumen» = muy pocos contactos u horas para comparar.</div>
+    <div><b>Alertas</b> = puntos a revisar del agente (clic en la fila).</div>
+    <div><b>Estado</b> (hoy) = activo si tuvo una gestión o llamada en los últimos ${nf(D.reglas.minutos_inactivo)} min.</div></div>`;
+}
+
+// Tabla de usuarios de EstaQ dentro de un botón desplegable (mismo estilo que Lo mejor / Qué mejorar).
+function tablaDesplegable(k, cls, icono, titulo, sub, lista, cabeza, fila) {
+  if (!lista.length) return '';
+  // Lo que hicieron en EstaQ: cuenta en los totales de EstaQ, no en los resultados por agente.
+  const llam = lista.reduce((t, x) => t + (x.llamadas_salida || 0) + (x.llamadas_cola || 0), 0);
+  const turno = lista.reduce((t, x) => t + (x.turno_seg || 0), 0);
+  return `<details class="desp ${cls}" data-k="${k}" style="margin-top:16px"><summary><div class="ico"><i class="fas ${icono}"></i></div>
+      <div><div class="tit">${titulo}</div><div class="sub">${sub}</div>
+        <div class="sub"><b>En EstaQ hicieron ${nf(llam)} llamadas en ${horas(turno)} de turno</b>, que no quedan en sus resultados de SalesForce.</div></div>
+      <div class="total"><b>${nf(lista.length)}</b><small>usuarios</small></div><i class="fas fa-chevron-down flecha"></i></summary>
+    <div class="tbl-wrap" style="max-height:420px"><table><thead><tr>${cabeza}</tr></thead><tbody>${lista.map(x => {
+      const ab = abiertos.has(k + ':' + x.usuario);
+      const n = (cabeza.match(/<th/g) || []).length;
+      return `<tr class="fila-agente" data-a="${k}:${esc(x.usuario)}">${fila(x, ab)}</tr>
+        ${ab ? `<tr class="ops"><td colspan="${n}">${tablaDias(x.dias_estaq)}</td></tr>` : ''}`;
+    }).join('')}</tbody></table></div></details>`;
+}
+
+function filtroBuscar(lista) {
+  const q = $('f-buscar').value.trim().toLowerCase();
+  return (lista || []).filter(x => (!q || x.usuario.toLowerCase().includes(q) || (x.nombre_sf || '').toLowerCase().includes(q)
+    || (x.nombre_estaq || '').toLowerCase().includes(q)) && tieneSkill(x));
+}
+
+const celdaUsuario = (x, ab, extra = '') => `<td class="agente"><i class="fas fa-chevron-${ab ? 'down' : 'right'} note"></i> ${esc(x.usuario)}
+  <span class="emp">${esc(x.nombre_sf || x.nombre_estaq || '')}</span>${extra}</td>`;
+const celdasTiempo = x => `<td>${hms(x.turno_seg)}${barraTurno(x)}</td><td>${pct(x.ocupacion, 0)}</td><td>${hms(x.muerto_seg)}</td>`;
+const CABEZA_TIEMPO = '<th>Turno</th><th>Ocupación</th><th>Tiempo muerto</th>';
+
+// Sí son de SalesForce pero solo trabajaron clientes de operadores excluidos de Performance (MORACERO…).
+function tablaExcluidos() {
+  const E = D.estaq || {};
+  return tablaDesplegable('excl', 'mal', 'fa-ban', 'Con operadores excluidos',
+    'Trabajaron solo clientes que Performance no cuenta (MORACERO, GRADUADOS…) · clic para ver',
+    filtroBuscar(sinSeccion(E.con_excluidos)), `<th>Usuario EstaQ</th><th class="izq">Operadores que trabajó</th><th>Gestiones</th><th>Llamadas marcador</th>${CABEZA_TIEMPO}`,
+    (x, ab) => `${celdaUsuario(x, ab)}<td class="izq op-mejor">${x.operadores.map(esc).join(', ') || '–'}</td>
+      <td>${nf(x.gestiones_excluidas)}</td><td>${nf(x.llamadas_excluidas)}</td>${celdasTiempo(x)}`);
+}
+
+// Tienen usuario en SalesForce pero no registraron gestiones ni llamadas en estas fechas.
+function tablaSinGestion() {
+  const E = D.estaq || {};
+  return tablaDesplegable('sing', 'mal', 'fa-user-clock', 'Sin gestión',
+    'Tienen usuario en SalesForce y se conectaron a EstaQ, pero no registraron gestiones en estas fechas · clic para ver',
+    filtroBuscar(sinSeccion(E.sin_gestion)), `<th>Usuario EstaQ</th><th class="izq">Última gestión en el año</th><th>Usuario SalesForce</th>${CABEZA_TIEMPO}`,
+    (x, ab) => `${celdaUsuario(x, ab)}<td class="izq">${x.ultima_gestion ? esc(CT.fecha(x.ultima_gestion)) + '/' + x.ultima_gestion.slice(0, 4) : '<b>Ninguna en el año</b>'}</td>
+      <td>${x.activo_sf ? 'Activo' : '<span class="nivel bajo">Inactivo</span>'}</td>${celdasTiempo(x)}`);
+}
+
+// No se pudieron unir a SalesForce: sin usuario con ese nombre o usuario de EstaQ compartido.
+function tablaSinCruce() {
+  const E = D.estaq || {};
+  return tablaDesplegable('estaq', 'alerta', 'fa-unlink', 'Sin cruzar con SalesForce',
+    'No tienen usuario en SalesForce o EstaQ los comparte entre dos personas · clic para ver',
+    filtroBuscar(sinSeccion(E.sin_cruce)), `<th>Usuario EstaQ</th><th class="izq">Por qué no cruzó</th>${CABEZA_TIEMPO}<th>Llamadas salida</th>`,
+    (x, ab) => `${celdaUsuario(x, ab)}<td class="izq op-mejor">${esc(x.motivo)}</td>${celdasTiempo(x)}<td>${nf(x.llamadas_salida)}</td>`);
+}
+
+// Los logueados sin gestiones (sin usuario de SalesForce o sin gestiones) que se sabe dónde
+// están por su campaña de logueo o su pausa en EstaQ van en su propia tabla: De Valoro,
+// Capacitación o la operación de la campaña. Sin gestión / Sin cruzar quedan con el resto.
+const sinSeccion = lista => (lista || []).filter(x => !x.seccion);
+const SECCIONES_FIJAS = {
+  VALORO: ['De Valoro', 'info', 'fa-building', 'Logueados en VALORO LOGUEOS o PRBKM (programa de rebancarización): trabajan la cartera de Valoro, sus gestiones no quedan en QNT · no cuentan en Agentes · clic para ver'],
+  CAPACITACION: ['Capacitación', 'info', 'fa-chalkboard-teacher', 'En campaña de formación o en pausa Capacitación en EstaQ, por eso no gestionan · no cuentan en Agentes · clic para ver'],
+  MORACERO: ['MORACERO', 'mal', 'fa-ban', 'Logueados en la campaña de MORACERO o que solo trabajaron clientes de MORACERO (MORACERO_CD, CD2, CD3), que Performance no cuenta · no cuentan en Agentes · clic para ver'],
+  OTRO_LOGUEO: ['OTROS','mal', 'fa-headset', 'Sin una operación clara: logueados en una campaña que no dice su operación, sin campaña guardada o sin usuario de SalesForce (o usuario compartido por dos personas) · no se suman a ninguna operación del filtro · clic para ver'],
+};
+// Nombre de la operación para el título de su tabla.
+const NOMBRE_OPERACION = { EXTERNOS: 'Satélites', SAC: 'Servicio al cliente', TDR: 'TDR / Relacionamiento' };
+const nombreOperacion = g => NOMBRE_OPERACION[g] || g;
+// Todos los usuarios de EstaQ que van en una tabla propia (operación, Valoro, MORACERO…).
+const conSeccionEstaq = E => [...(E.sin_cruce || []), ...(E.sin_gestion || []), ...(E.con_excluidos || [])].filter(x => x.seccion);
+function tablasSeccion() {
+  const E = D.estaq || {};
+  const todos = conSeccionEstaq(E);
+  const secciones = [...new Set(todos.map(x => x.seccion))]
+    .sort((a, b) => (SECCIONES_FIJAS[b] ? 1 : 0) - (SECCIONES_FIJAS[a] ? 1 : 0) || a.localeCompare(b));
+  const porque = x => x.operadores
+    ? `Trabajó solo clientes de ${esc(x.operadores.join(', '))}: ${nf(x.gestiones_excluidas)} gestiones, ${nf(x.llamadas_excluidas)} llamadas`
+    : x.id_sf
+    ? `Sin gestiones en estas fechas · última ${x.ultima_gestion ? esc(CT.fecha(x.ultima_gestion)) + '/' + x.ultima_gestion.slice(0, 4) : '<b>ninguna en el año</b>'}`
+    : esc(x.motivo || 'Sin usuario en SalesForce');
+  const operaciones = new Set((D.operaciones || []).map(o => o.grupo));
+  return secciones.map(s => {
+    const [titulo, cls, icono, sub] = SECCIONES_FIJAS[s]
+      || (operaciones.has(s)
+        ? [nombreOperacion(s), 'oper', 'fa-user-clock', `Logueados en una campaña de ${nombreOperacion(s)} en EstaQ${s === 'EXTERNOS' ? ' (QNT COBRO, CyC, AyS, AVALOGIC, VICBRA…)' : ''}, sin gestiones en SalesForce en estas fechas · sí cuentan en Agentes de ${nombreOperacion(s)} · clic para ver`]
+        : [s, 'mal', 'fa-headset', `Logueados en la campaña ${s} de EstaQ, que no es de ninguna operación, sin gestiones en SalesForce en estas fechas · clic para ver`]);
+    return tablaDesplegable('sec:' + s, cls, icono, titulo, sub, filtroBuscar(todos.filter(x => x.seccion === s)),
+      `<th>Usuario EstaQ</th><th class="izq">Campaña / pausa y skill</th><th class="izq">Por qué no está en la tabla</th>${CABEZA_TIEMPO}<th>Llamadas salida</th>`,
+      (x, ab) => `${celdaUsuario(x, ab)}<td class="izq" title="${globoColas(x.colas || [])}">${esc(x.campana || (x.pausas || []).join(', ') || '–')}
+        ${lineasColas(x.colas || [])}</td>
+        <td class="izq op-mejor">${porque(x)}</td>${celdasTiempo(x)}<td>${nf(x.llamadas_salida)}</td>`);
+  }).join('');
+}
+
+// Botón pequeño: cómo cuadran los conectados de EstaQ con la tabla de agentes (sin filtros de
+// operación ni búsqueda).
+function cuadreEstaq() {
+  const E = D.estaq || {}, K = E.kpi;
+  if (!K) return '';
+  const personas = D.agentes.filter(a => !a.automatico);
+  const conEstaq = personas.filter(a => a.estaq).length;
+  const unidos = personas.filter(a => a.estaq).reduce((t, a) => t + a.estaq.usuarios.length, 0);
+  const total = K.kpi_estaq_dia ? K.kpi_estaq_dia.agentes : K.agentes;
+  const n = k => nf(sinSeccion(E[k]).length);
+  const prueba = total - K.agentes;
+  const conSeccion = conSeccionEstaq(E);
+  const cuenta = s => conSeccion.filter(x => x.seccion === s).length;
+  const enOperacion = conSeccion.length - cuenta('VALORO') - cuenta('CAPACITACION') - cuenta('MORACERO');
+  const partes = [cuenta('VALORO') && `${nf(cuenta('VALORO'))} de Valoro`,
+    cuenta('MORACERO') && `${nf(cuenta('MORACERO'))} de MORACERO`,
+    cuenta('CAPACITACION') && `${nf(cuenta('CAPACITACION'))} en capacitación`,
+    enOperacion && `${nf(enOperacion)} logueados en una operación sin gestiones`,
+    `${n('con_excluidos')} con operadores excluidos`, `${n('sin_gestion')} sin gestión`, `${n('sin_cruce')} sin cruzar`,
+    prueba > 0 && `${nf(prueba)} de prueba`].filter(Boolean);
+  return `<details class="mini-desp" data-k="cuadre"><summary><i class="fas fa-info-circle"></i> Cómo cuadran los números</summary>
+    <div class="aviso-estaq" style="border-style:solid">
+      De los <b>${nf(total)}</b> que se conectaron a EstaQ, <b>${nf(unidos)}</b> están en la tabla de agentes y los otros
+      <b>${nf(total - unidos)}</b> están en los botones de abajo (${partes.join(', ')}).<br>
+      La tabla tiene <b>${nf(personas.length)}</b> agentes: ${nf(conEstaq)} también tienen turno en EstaQ y
+      ${nf(personas.length - conEstaq)} solo tienen gestiones en SalesForce.</div></details>`;
+}
+
+const tablasEstaq = () => cuadreEstaq() + tablasSeccion() + tablaExcluidos() + tablaSinGestion() + tablaSinCruce();
+
+// Recuerda qué desplegables están abiertos para que no se cierren al volver a pintar.
+const desplegados = new Set();
+function recordarDesplegables(raiz) {
+  raiz.querySelectorAll('details[data-k]').forEach(d => {
+    if (desplegados.has(d.dataset.k)) d.open = true;
+    d.addEventListener('toggle', () => { d.open ? desplegados.add(d.dataset.k) : desplegados.delete(d.dataset.k); });
+  });
+}
+
+// Ventana "Conclusión": una tarjeta por hallazgo con su cifra grande, el detalle y qué hacer.
+function abrirConclusion() {
+  const L = D.conclusiones || [];
+  const tarjeta = c => `<div class="cc-tarjeta cc-${c.tipo}">
+      <div class="cc-cab"><span class="cc-ico"><i class="fas ${c.icono || 'fa-info-circle'}"></i></span><span class="cc-grupo">${esc(c.grupo)}</span></div>
+      <div class="cc-cifra">${esc(c.cifra)}</div><div class="cc-etiqueta">${esc(c.etiqueta)}</div>
+      ${c.partes ? `<div class="cc-barra">${c.partes.map(p => `<span class="cc-${p.c}" style="width:${Math.max(0, p.v) * 100}%" title="${esc(p.t)}"></span>`).join('')}</div>
+        <div class="cc-ley">${c.partes.map(p => `<span><i class="cc-${p.c}"></i>${esc(p.t)} <b>${nf(p.v * 10, 1)} h</b></span>`).join('')}</div>` : ''}
+      ${c.cifras ? `<div class="cc-cifras">${c.cifras.map(x => `<div><b>${esc(x.v)}</b><span>${esc(x.t)}</span></div>`).join('')}</div>` : ''}
+      ${c.partes ? '' : `<p class="cc-texto">${esc(c.texto)}</p>`}
+      ${c.que_hacer ? `<div class="cc-hacer"><i class="fas fa-arrow-right"></i>${esc(c.que_hacer)}</div>` : ''}</div>`;
+  const v = document.createElement('div');
+  v.className = 'ag-modal';
+  v.innerHTML = `<div class="ag-ventana" role="dialog" aria-modal="true" aria-label="Conclusión">
+      <div class="ag-vcab"><div class="ico"><i class="fas fa-lightbulb"></i></div>
+        <div><div class="tit">Conclusión · ${nf(L.length)} hallazgo${L.length === 1 ? '' : 's'}</div>
+        <div class="sub">${esc(D.desde === D.hasta ? CT.fecha(D.desde) : CT.fecha(D.desde) + ' a ' + CT.fecha(D.hasta))} · ${grupo ? esc(grupo) : 'todas las operaciones'}</div></div>
+        <button type="button" class="btn btn-sm btn-outline-secondary ag-cerrar" aria-label="Cerrar"><i class="fas fa-times"></i></button></div>
+      <div class="ag-vcuerpo"><div class="cc-grid">${L.map(tarjeta).join('')}</div></div></div>`;
+  const cerrar = () => { v.remove(); document.removeEventListener('keydown', esc_); };
+  const esc_ = e => { if (e.key === 'Escape') cerrar(); };
+  v.addEventListener('click', e => { if (e.target === v || e.target.closest('.ag-cerrar')) cerrar(); });
+  document.addEventListener('keydown', esc_);
+  document.body.appendChild(v);
+  v.querySelector('.ag-cerrar').focus();
+}
+
+// Lleva a la fila de un agente en la tabla (alertas y En vivo): quita filtros que lo escondan,
+// abre su detalle y lo resalta.
+function irAgente(nombre) {
+  if (!nombre || !D.agentes.some(a => a.nombre === nombre)) return;
+  const ag = D.agentes.find(a => a.nombre === nombre);
+  if (grupo && ag.grupo !== grupo) { grupo = ''; $('f-grupo').value = ''; }
+  $('f-buscar').value = ''; $('f-alertas').checked = false;
+  abiertos.add(nombre);
+  pintarAgentes();
+  const fila = [...document.querySelectorAll('tr.fila-agente')].find(tr => tr.dataset.a === nombre);
+  if (!fila) return;
+  fila.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  fila.classList.add('resaltado');
+  setTimeout(() => fila.classList.remove('resaltado'), 2500);
+}
+
+// ---------------------------------------------------------------- en vivo
+
+// Estado de cada agente en este momento (EstaQ › Información de Agentes, foto cada 2 min).
+const TONO_ESTADO = { EnPausaExcedido: 't-pausa-exc', EnLineaSinUso2: 't-sin-uso-crit', TurnoExcedido: 't-turno-exc',
+  EnPausa: 't-pausa', EnLineaSinUso: 't-sin-uso', EnLineaRing: 't-ring', EnLinea: 't-linea', offline: 't-off' };
+let filtroVivo = '';
+
+function enVivo() {
+  const V = D.en_vivo;
+  if (periodo !== 'hoy') return '';
+  if (!V) return `<details class="desp vivo" data-k="vivo"><summary><div class="ico"><i class="fas fa-broadcast-tower"></i></div>
+      <div><div class="tit">Ver en vivo</div><div class="sub">Aún no hay foto en vivo de EstaQ (se toma cada 2 min con el aplicativo encendido)</div></div>
+      <i class="fas fa-chevron-down flecha"></i></summary></details>`;
+  const R_ = V.resumen || {}, U = (D.estaq || {}).usuario_agente || {};
+  const todos = vivoDelGrupo(V);
+  const conectados = todos.filter(a => a.estado !== 'offline');
+  const estados = [...new Map(todos.map(a => [a.estado, a])).values()].sort((a, b) => a.orden - b.orden);
+  const cuenta = e => todos.filter(a => a.estado === e).length;
+  const pausas = conectados.filter(a => a.pausa);
+  const tipos = {};
+  pausas.forEach(a => { tipos[a.pausa] = tipos[a.pausa] || { n: 0, trabajo: a.pausa_trabajo }; tipos[a.pausa].n++; });
+  const lista = conectados.filter(a => !filtroVivo || a.estado === filtroVivo);
+  const chip = (e, txt, n) => `<button type="button" class="vivo-chip ${TONO_ESTADO[e] || ''} ${filtroVivo === e ? 'activo' : ''}" data-vivo="${e}"><i></i>${esc(txt)}<b>${nf(n)}</b></button>`;
+  const fila = a => {
+    const ag = U[a.usuario];
+    const que = a.pausa ? `${esc(a.pausa)}${a.pausa_trabajo ? '<span class="trabajo">trabajo</span>' : ''}` : esc(a.campana || '–');
+    const tiempo = a.pausa ? `${esc(a.pausa_duracion)} en pausa` : (a.ultima_llamada ? `última llamada hace ${esc(a.ultima_llamada)}` : '–');
+    return `<tr class="${ag ? 'ir-agente' : ''}" ${ag ? `data-ir="${esc(ag)}" title="Ver en la tabla de agentes"` : ''}>
+      <td class="agente">${esc(a.usuario)}<span class="emp">${esc(ag || 'sin cruzar con SalesForce')}</span></td>
+      <td class="izq"><span class="est ${TONO_ESTADO[a.estado] || ''}"><i></i>${esc(a.estado_txt)}</span></td>
+      <td class="izq">${que}</td><td class="izq">${tiempo}</td><td>${esc(a.conectado_desde || '–')}</td><td>${esc(a.hablado_salida || '–')}</td></tr>`;
+  };
+  return `<details class="desp vivo" data-k="vivo"><summary><div class="ico"><i class="fas fa-broadcast-tower"></i></div>
+      <div><div class="tit">Ver en vivo</div><div class="sub">Estado de cada agente en EstaQ · foto de las ${esc(horaDe(V.leido))} (cada 2 min) · clic para ver</div></div>
+      <div class="total"><b>${nf(conectados.length)}</b><small>conectados</small></div><i class="fas fa-chevron-down flecha"></i></summary>
+    <div class="vivo-cuerpo">
+      <div class="vivo-datos">
+        ${grupo ? `<div class="vivo-dato"><b>${nf(conectados.length ? (conectados.length - pausas.length) / conectados.length * 100 : 0)}%</b>sin pausa (${nf(conectados.length - pausas.length)} de ${nf(conectados.length)} conectados de ${esc(grupo)})</div>
+        <div class="vivo-dato"><b>${nf(conectados.length ? pausas.length / conectados.length * 100 : 0)}%</b>en pausa · ${nf(pausas.filter(a => a.pausa_trabajo).length)} de ellas son trabajo (WhatsApp, cargar acuerdo…)</div>`
+        : `<div class="vivo-dato"><b>${nf(R_.pct_activos)}%</b>activos (${nf(R_.activos)} de ${nf(R_.total)} agentes)</div>
+        <div class="vivo-dato"><b>${nf(R_.pct_pausa)}%</b>en pausa · ${nf(pausas.filter(a => a.pausa_trabajo).length)} de ellas son trabajo (WhatsApp, cargar acuerdo…)</div>`}
+        ${!grupo && R_.mayor_pausa ? `<div class="vivo-dato"><b>${esc(R_.mayor_pausa.tiempo)}</b>mayor pausa · ${esc(R_.mayor_pausa.agente)}</div>` : ''}
+        ${!grupo && R_.mayor_inactividad ? `<div class="vivo-dato"><b>${esc(R_.mayor_inactividad.tiempo)}</b>sin llamadas · ${esc(R_.mayor_inactividad.agente)}</div>` : ''}
+      </div>
+      <div class="vivo-chips">${chip('', 'Todos los conectados', conectados.length)}${estados.filter(e => e.estado !== 'offline')
+        .map(e => chip(e.estado, e.estado_txt, cuenta(e.estado))).join('')}<span class="note" style="align-self:center">${nf(cuenta('offline'))} desconectados</span></div>
+      ${pausas.length ? `<div class="note" style="margin-bottom:10px"><b>Pausas ahora:</b> ${Object.entries(tipos).sort((a, b) => b[1].n - a[1].n)
+        .map(([t, x]) => `${esc(t)} ${nf(x.n)}${x.trabajo ? ' (trabajo)' : ''}`).join(' · ')}</div>` : ''}
+      <div class="tbl-wrap" style="max-height:440px"><table><thead><tr><th>Agente</th><th class="izq">Estado</th>
+        <th class="izq">Campaña o pausa</th><th class="izq">Tiempo</th><th>Conectado hace</th><th>Hablado salida</th></tr></thead>
+        <tbody>${lista.map(fila).join('') || '<tr><td colspan="6" class="izq note">Nadie en este estado.</td></tr>'}</tbody></table></div>
+    </div></details>`;
+}
+
+function activarEnVivo(raiz) {
+  raiz.querySelectorAll('[data-vivo]').forEach(b => b.addEventListener('click', ev => {
+    ev.preventDefault();
+    filtroVivo = b.dataset.vivo;
+    const d = raiz.querySelector('details.vivo');
+    d.outerHTML = enVivo();
+    recordarDesplegables(raiz);
+    activarEnVivo(raiz);
+  }));
+  raiz.querySelectorAll('tr[data-ir]').forEach(tr => tr.addEventListener('click', () => irAgente(tr.dataset.ir)));
+}
+
+// ------------------------------------------------------------------ pintar
+
+function pintar() {
+  $('app').innerHTML = `<div class="page">${kpis()}<div id="sec-vivo">${enVivo()}</div><div id="sec-hallazgos">${panelHallazgos()}</div>${tablaEquipos()}${panelHoras()}
+    <div id="sec-agentes">${tablaAgentes()}${tablasEstaq()}</div></div>`;
+  recordarDesplegables($('app'));
+  activarEnVivo($('sec-vivo'));
+  document.querySelectorAll('.al-item[data-agente], .al-persona-cab[data-agente]').forEach(el => el.addEventListener('click', () => irAgente(el.dataset.agente)));
+  dibujarHoras();
+  document.querySelectorAll('tr.eq-fila').forEach(tr => tr.addEventListener('click', () => {
+    const eq = tr.dataset.eq;
+    if (eqAbiertos.has(eq)) eqAbiertos.delete(eq); else eqAbiertos.add(eq);
+    pintar();
+  }));
+  document.querySelectorAll('.eq-asesor.ir').forEach(el => el.addEventListener('click', () => irAgente(el.dataset.agente)));
+  if ($('btn-conclusion')) $('btn-conclusion').addEventListener('click', abrirConclusion);
+  activarAgentes();
+}
+
+// Vuelve a pintar Lo mejor / Alertas / Qué mejorar (al cambiar el buscador o el filtro de Skill).
+function pintarHallazgos() {
+  const sec = $('sec-hallazgos');
+  if (!sec) return;
+  sec.innerHTML = panelHallazgos();
+  recordarDesplegables(sec);
+  sec.querySelectorAll('.al-item[data-agente], .al-persona-cab[data-agente]').forEach(el => el.addEventListener('click', () => irAgente(el.dataset.agente)));
+}
+
+function pintarAgentes() {
+  const sec = $('sec-agentes'), y = window.scrollY;
+  const scrolls = [...sec.querySelectorAll('.tbl-wrap')].map(w => w.scrollTop);
+  sec.innerHTML = tablaAgentes() + tablasEstaq();
+  recordarDesplegables(sec);
+  sec.querySelectorAll('.tbl-wrap').forEach((w, i) => { if (scrolls[i] != null) w.scrollTop = scrolls[i]; });
+  window.scrollTo(0, y);
+  activarAgentes();
+}
+
+function activarAgentes() {
+  // Filtros dentro de la tabla: el buscador es el mismo de arriba (f-buscar); se repinta y el
+  // cursor vuelve al buscador.
+  const tb = $('t-buscar');
+  if (tb) tb.addEventListener('input', () => {
+    $('f-buscar').value = tb.value;
+    pintarAgentes(); pintarHallazgos();
+    const n = $('t-buscar'); n.focus(); n.setSelectionRange(n.value.length, n.value.length);
+  });
+  const te = $('t-equipo');
+  if (te) te.addEventListener('change', () => { equipoAg = te.value; pintarAgentes(); pintarHallazgos(); });
+  document.querySelectorAll('tr.fila-agente').forEach(tr => tr.addEventListener('click', () => {
+    const n = tr.dataset.a;
+    abiertos.has(n) ? abiertos.delete(n) : abiertos.add(n);
+    pintarAgentes();
+  }));
+  // Abrir "Ver sus días en EstaQ" no debe cerrar la fila del agente.
+  document.querySelectorAll('tr.ops details').forEach(d => d.addEventListener('click', ev => ev.stopPropagation()));
+}
+
+function programarAuto() {
+  clearInterval(reloj);
+  reloj = setInterval(() => { if ($('f-auto').checked && periodo === 'hoy' && !document.hidden) cargar(); }, 2 * 60 * 1000);
+}
+
+$('f-grupo').addEventListener('change', e => { grupo = e.target.value; pintar(); });
+$('f-buscar').addEventListener('input', () => D && (pintarAgentes(), pintarHallazgos()));
+filtroSkill = FiltroOperacion($('f-skill'), () => D && (pintarAgentes(), pintarHallazgos()),
+  { buscar: 'Buscar skill…', todas: 'Todos', titulo: 'Todos los skills (colas de EstaQ › Configuración de colas)', vacio: 'Ningún skill coincide.' });
+$('f-alertas').addEventListener('change', () => D && pintarAgentes());
+$('btn-refrescar').addEventListener('click', () => cargar(true));
+// "Actualizar EstaQ": la app lee EstaQ ya (POST /api/agentes/leer-estaq) y vuelve a pintar con lo nuevo.
+$('btn-estaq').addEventListener('click', async () => {
+  const b = $('btn-estaq'), txt = b.querySelector('span');
+  b.disabled = true;
+  txt.textContent = 'Leyendo EstaQ…';
+  let msg = '';
+  try {
+    const r = await fetch('/api/agentes/leer-estaq', { method: 'POST' });
+    const d = await r.json().catch(() => ({ error: 'Respuesta no válida del servidor' }));
+    if (!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status));
+    await cargar();
+    msg = `EstaQ al día · leído ${horaDe(d.leido)}`;
+  } catch (e) {
+    msg = e.message;
+    if (window.registrarAvisoPantalla) window.registrarAvisoPantalla(`Actualizar EstaQ: ${e.message}`, 'warning');
+  }
+  txt.textContent = msg;
+  b.title = msg;
+  setTimeout(() => { txt.textContent = 'Actualizar EstaQ'; b.disabled = false; }, 4000);
+});
+$('btn-excel').addEventListener('click', () => {
+  window.location.href = '/api/agentes/excel?' + new URLSearchParams({ desde: $('f-desde').value, hasta: $('f-hasta').value });
+});
+document.querySelectorAll('#f-presets .btn').forEach(b => b.addEventListener('click', () => {
+  aplicarPreset(b.dataset.preset); abiertos.clear(); D = null; cargar();
+}));
+['f-desde', 'f-hasta'].forEach(id => $(id).addEventListener('change', () => {
+  if (!$('f-desde').value || !$('f-hasta').value) return;
+  marcarPreset(''); abiertos.clear(); D = null; cargar();
+}));
+$('f-hasta').max = $('f-desde').max = iso(new Date());
+aplicarPreset('hoy');
+programarAuto();
+cargar();
+})();
+</script>
+{% endblock %}

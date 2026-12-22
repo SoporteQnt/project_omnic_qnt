@@ -1,0 +1,1732 @@
+{% extends "layouts/adminlte.html" %}
+
+{% block title %}Campaña IVR EstaQ{% endblock %}
+
+
+{% block page_title %}Campañas IVR{% endblock %}
+{% block page_subtitle %}EstaQ · Campaña y cargue de registros (Excel o consulta, opcional){% endblock %}
+
+{% block breadcrumb %}
+<li class="active">Campaña IVR</li>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+  .ivr-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(180px, 100%),1fr)); gap:12px; }
+  .ivr-step { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px;
+              border-radius:50%; background:var(--primary); color:#fff; font-size:.75rem; margin-right:6px; }
+  .ivr-map { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(220px, 100%),1fr)); gap:10px; }
+  .ivr-map label { font-size:.8rem; margin-bottom:2px; }
+  .ivr-disabled { opacity:.5; pointer-events:none; }
+  .ivr-alcance { display:flex; flex-direction:column; gap:4px; margin:0 0 12px; }
+  .ivr-alcance label { font-size:.85rem; margin:0; }
+  .ivr-alcance-fila { display:flex; flex-wrap:wrap; gap:8px; }
+  .ivr-alcance select { flex:0 1 340px; min-width:0; }
+  .ivr-alcance input { flex:0 1 260px; min-width:0; }
+  .ivr-muestra { font-size:.75rem; color:var(--text-3); }
+  .ivr-ops { width:100%; font-size:.85rem; border-collapse:collapse; }
+  .ivr-ops th { font-size:.72rem; text-transform:uppercase; letter-spacing:.03em; color:var(--text-3); text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); }
+  .ivr-ops td { padding:6px 8px; border-bottom:1px solid var(--border); vertical-align:middle; }
+  .ivr-ops select { min-width:220px; }
+  .ivr-ops .sug { font-size:.72rem; color:var(--text-3); }
+  /* Audio con voz */
+  .ivr-audios { display:flex; flex-direction:column; gap:12px; }
+  .ivr-fuente { display:flex; flex-wrap:wrap; gap:4px 18px; margin-bottom:6px; }
+  .ivr-fuente label { font-weight:normal; margin:0; font-size:var(--fs-sm); text-transform:none; letter-spacing:0; color:var(--text); }
+  .ivr-voz { border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface-2); padding:12px; display:flex; flex-direction:column; gap:8px; }
+  .ivr-voz-fila { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:10px; }
+  .ivr-voz textarea { font-size:var(--fs-sm); }
+  .ivr-voz-vars { display:flex; flex-wrap:wrap; gap:4px; align-items:center; font-size:var(--fs-xs); color:var(--text-3); }
+  .ivr-voz-vars button { border:1px solid var(--border); background:var(--surface); color:var(--primary-700); border-radius:var(--r-pill);
+                         padding:1px 9px; font-size:var(--fs-xs); cursor:pointer; }
+  .ivr-voz-vars button:hover { background:var(--primary-50); }
+  .ivr-voz-oir { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .ivr-voz-oir audio { height:32px; max-width:100%; }
+  .ivr-voz-dice { font-size:var(--fs-xs); color:var(--text-2); font-style:italic; }
+  .ivr-voz-ayuda, .ivr-voz-grupos { font-size:var(--fs-xs); color:var(--text-2); }
+  .ivr-voz-grupos ul { margin:4px 0 0; padding-left:18px; max-height:140px; overflow:auto; }
+  .ivr-voz-grupos .error { color:var(--danger-fg); }
+  @media (max-width:560px) { .ivr-voz-fila { grid-template-columns:1fr; } }
+</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/intervalo-programacion.css') }}">
+{% endblock %}
+
+{% block content %}
+
+<div id="smsToastArea"></div>
+
+<div class="sms-container">
+  <div class="sms-card">
+    <div class="sms-card-body">
+      <!-- novalidate: los campos ocultos (campaña nueva cuando se carga a una existente) no deben frenar el envío; armarFormulario revisa lo que sí aplica. -->
+      <form id="ivrForm" enctype="multipart/form-data" novalidate>
+
+        <!-- 1. CAMPAÑA -->
+        <div class="sms-auto-section" id="secCampana">
+          <div class="section-title"><span class="ivr-step">1</span> Campaña en EstaQ</div>
+
+          <div class="sms-field" style="max-width:360px;">
+            <label for="usuario">Responsable</label>
+            <input id="usuario" class="form-control form-control-sm" placeholder="Tu nombre" value="{{ session.get('user', '') }}">
+          </div>
+
+          <div class="sms-field">
+            <label>Campaña</label>
+            <div style="display:flex;flex-wrap:wrap;gap:6px 18px;">
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="nueva" checked> Crear campaña nueva</label>
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="existente"> Cargar a una campaña existente</label>
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="operacion"> <b>Varias campañas por operación</b> (una sola consulta)</label>
+            </div>
+            <div class="sms-help"><span id="ayudaModo"></span></div>
+          </div>
+
+          <div class="sms-field" id="boxExistente" style="display:none;">
+            <label>ID de la campaña en EstaQ</label>
+            <input class="form-control form-control-sm" id="campanaExistente" placeholder="Ej: 171862"
+                   list="campanasRecientes" autocomplete="off" style="max-width:360px;">
+            <datalist id="campanasRecientes"></datalist>
+            <div class="sms-help"><span>Los registros quedan con la configuración que la campaña ya tiene en EstaQ (en Predictivo, van a su skill).</span></div>
+            <label style="font-weight:normal;margin:8px 0 0;display:flex;gap:8px;align-items:flex-start;">
+              <input type="checkbox" id="reemplazarBase" style="margin-top:3px;">
+              <span><b>Reemplazar la base:</b> borrar los registros que tiene la campaña en EstaQ y cargar estos en su lugar.
+                <span class="text-muted">Si cargas clientes que ya estaban en esta campaña hoy, apaga "Excluir ya cargados hoy".</span></span>
+            </label>
+          </div>
+
+          <div id="boxNueva">
+            <div class="sms-field">
+              <label>Tipo de marcado <span class="text-danger">*</span></label>
+              <select class="form-control form-control-sm" id="tipoMarcado" style="max-width:360px;">
+                {% for clave, tipo in tipos_marcado.items() %}
+                <option value="{{ clave }}" data-remarcar="{{ tipo.remarcar | join(',') }}"
+                        data-pasadas="{{ tipo.pasadas or defaults.NroPasadas }}" data-remarcar-min="{{ tipo.remarcar_min or defaults.TiempoRemarcar }}"{% if clave == 'audio' %} selected{% endif %}>{{ tipo.etiqueta }}</option>
+                {% endfor %}
+              </select>
+              <div class="sms-help"><span id="ayudaTipo"></span></div>
+            </div>
+            <div class="sms-field">
+              <label>Nombre de la campaña <span class="text-danger">*</span></label>
+              <input class="form-control form-control-sm" data-campo="Nombre" id="nombreCampana" maxlength="45"
+                     list="sugerenciasNombre" autocomplete="off" value="{{ prefijo_nombre['audio'] }} ">
+              <datalist id="sugerenciasNombre">
+                {% for sugerencia in sugerencias_nombre %}<option value="{{ prefijo_nombre['audio'] }} {{ sugerencia }}">{% endfor %}
+              </datalist>
+              <div class="sms-help"><span>Nombre final: <strong id="nombreFinal">—</strong></span></div>
+              <div class="sms-help"><span>La app agrega la fecha <code>- DD MES</code> del día de inicio. Si el nombre ya existe en EstaQ, agrega <code>2</code>, <code>3</code>... antes de la fecha. Máximo 45 caracteres.</span></div>
+            </div>
+            <div class="ivr-grid">
+              <div class="sms-field"><label>Día inicio <span class="text-danger">*</span></label>
+                <input type="date" class="form-control form-control-sm" data-campo="DiaInicio" value="{{ defaults.DiaInicio }}" required></div>
+              <div class="sms-field"><label>Día final <span class="text-danger">*</span></label>
+                <input type="date" class="form-control form-control-sm" data-campo="DiaFinal" value="{{ defaults.DiaFinal }}" required></div>
+              <div class="sms-field"><label>Hora inicio <span class="text-danger">*</span> <small class="text-muted">(termina 19:00)</small></label>
+                <input type="time" class="form-control form-control-sm" data-campo="HoraInicio" required></div>
+              <div class="sms-field"><label>Llamadas simultáneas <span class="text-danger">*</span></label>
+                <input type="number" min="1" max="500" class="form-control form-control-sm" data-campo="Factor" value="{{ defaults.Factor }}" required></div>
+              <div class="sms-field"><label>Reintentos (pasadas a la BD) <span class="text-danger">*</span></label>
+                <input type="number" min="0" max="50" class="form-control form-control-sm" data-campo="NroPasadas" value="{{ defaults.NroPasadas }}" required></div>
+              <div class="sms-field"><label>Remarcado inmediato (min)</label>
+                <input type="number" min="0" max="30" class="form-control form-control-sm" data-campo="TiempoRemarcar" value="{{ defaults.TiempoRemarcar }}"></div>
+              <div class="sms-field"><label>Tiempo de ring (seg)</label>
+                <input type="number" min="1" max="90" class="form-control form-control-sm" data-campo="TiempoDial" value="{{ defaults.TiempoDial }}"></div>
+            </div>
+            <div class="sms-field" id="boxRemarcar" style="display:none;">
+              <label>Estados a remarcar</label>
+              <div style="display:flex;flex-wrap:wrap;gap:6px 18px;">
+                {% for num, etiqueta in [(1, 'Máquina contestadora'), (2, 'Desconectado'), (3, 'Ocupado'), (4, 'Ingreso cola'), (5, 'Contesta sin procesar'), (6, 'Efectiva primer T2S')] %}
+                <label style="font-weight:normal;margin:0;"><input type="checkbox" data-campo="EstadoRemarcar{{ num }}"> {{ etiqueta }}</label>
+                {% endfor %}
+              </div>
+              <div class="sms-help"><span>"Marcado no contestado" siempre se remarca. Vienen marcados los de doble vía, triple vía y predictivo; se pueden cambiar. Audio no remarca estados.</span></div>
+            </div>
+
+            <!-- Doble y triple vía: cola a la que pasa quien marca 1. Predictivo: skill que recibe las llamadas -->
+            <div class="ivr-grid" id="boxCola" style="display:none;">
+              <div class="sms-field"><label><span id="labelCola">Cola destino</span> <span class="text-danger">*</span></label>
+                <select class="form-control form-control-sm" data-campo="ColaDestino" id="colaDestino">
+                  <option value="">Cargando colas de EstaQ...</option>
+                </select></div>
+            </div>
+            <!-- Una campaña por operación: la base se parte por Operado_Por__c y cada operación va a su skill -->
+            <div class="sms-field" id="boxPorOperacion" style="display:none;">
+              <label style="font-weight:normal;display:flex;gap:8px;align-items:flex-start;margin:0;">
+                <input type="checkbox" id="porOperacion" style="margin-top:3px;">
+                <span><b>Una campaña por operación</b> (Digital, RBK, Jurídico, Recaudo, Mantenimiento y cada satélite).
+                  <span class="text-muted">La consulta debe traer <code>Operado_Por__c</code>. Todas las campañas llevan esta misma configuración;
+                  solo cambian el nombre (la operación va donde escribas <code>{OP}</code>, o después de <code>PREDICTIVO</code>) y la skill, que eliges por operación en el paso 3.</span></span>
+              </label>
+            </div>
+            <!-- Triple vía: WhatsApp -->
+            <div class="ivr-grid" id="boxWhatsapp" style="display:none;">
+              <div class="sms-field"><label>Celular WhatsApp <span class="text-danger">*</span></label>
+                <select class="form-control form-control-sm" data-campo="WPDesde" id="wpDesde">
+                  <option value="">Cargando celulares de EstaQ...</option>
+                </select></div>
+              <div class="sms-field"><label>Plantilla WhatsApp <span class="text-danger">*</span></label>
+                <select class="form-control form-control-sm" data-campo="WPDestino" id="wpDestino">
+                  <option value="">Elige primero el celular</option>
+                </select></div>
+            </div>
+
+            <!-- Audios: subir el .wav o generarlo con voz desde un texto con {{variables}} (voz_ivr.py) -->
+            <div class="ivr-audios">
+              <div class="sms-field ivr-audio" id="boxAudioInicial" data-audio="AudioInicial">
+                <label>Audio a reproducir <span class="text-danger">*</span></label>
+                <div class="ivr-fuente">
+                  <label><input type="radio" name="fuente_AudioInicial" value="archivo" checked> Subir .wav</label>
+                  <label><input type="radio" name="fuente_AudioInicial" value="voz"> Generar con voz</label>
+                </div>
+                <input type="file" accept=".wav,audio/*" class="form-control form-control-sm ivr-archivo" id="AudioInicial">
+                <div class="ivr-voz" hidden></div>
+              </div>
+              <div class="sms-field ivr-audio" id="boxAudioIVR" data-audio="AudioIVR" style="display:none;">
+                <label><span id="labelAudioIVR">Audio IVR</span> <span class="text-danger">*</span></label>
+                <div class="ivr-fuente">
+                  <label><input type="radio" name="fuente_AudioIVR" value="archivo" checked> Subir .wav</label>
+                  <label><input type="radio" name="fuente_AudioIVR" value="voz"> Generar con voz</label>
+                </div>
+                <input type="file" accept=".wav,audio/*" class="form-control form-control-sm ivr-archivo" id="AudioIVR">
+                <div class="ivr-voz" hidden></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. REGISTROS: en campaña nueva son opcionales (sin Excel ni consulta se crea vacía) -->
+        <div class="sms-auto-section" id="secConsulta">
+          <div class="section-title"><span class="ivr-step">2</span> Registros <small class="text-muted" id="notaConsulta">(opcional)</small></div>
+          <div class="sms-field">
+            <label>Origen de los registros</label>
+            <div style="display:flex;flex-wrap:wrap;gap:6px 18px;">
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="origen" value="excel" checked> Excel / CSV</label>
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="origen" value="sql"> Consulta SQL (BigQuery)</label>
+            </div>
+            <div class="sms-help" id="ayudaSinConsulta"><span>Sin Excel ni consulta, la campaña se crea sin registros y le cargas datos después.</span></div>
+          </div>
+          <div class="sms-field" id="boxExcel">
+            <label for="archivoBase">Archivos (.xlsx, .xls o .csv)</label>
+            <input type="file" id="archivoBase" accept=".xlsx,.xls,.csv" multiple class="form-control form-control-sm" style="max-width:460px;">
+            <div id="listaArchivos" style="margin-top:6px;"></div>
+            <div class="sms-help">
+              <span>Puedes subir varios archivos: elígelos juntos (Ctrl o Shift) o uno tras otro, cada vez se agregan a la lista. Se juntan en una sola base y un teléfono repetido entre archivos queda una vez. En "Varias campañas por operación" cada archivo lleva su operación (se adivina por el nombre: DIG, RBK, REC, JUD, MAN, VICBRA...) y crea la campaña de esa operación. Primera hoja, con los nombres de columna en la primera fila. Debe traer una columna de teléfono: <code>tel1</code>, <code>telefono</code>, <code>Telefono 1</code>, <code>celular</code>, <code>movil</code>, <code>phone</code> o <code>Telefono_A_Marcar</code> (sin importar mayúsculas). Si trae <code>Contacto__c</code>, el cargue tendrá positivos.</span>
+            </div>
+          </div>
+          <div class="sms-field" id="boxSql" style="display:none;">
+            <label for="query">Consulta SQL</label>
+            <textarea id="query" class="form-control textarea-code" rows="5"
+                      placeholder="SELECT Contacto__c, Name, tel1, Telefono_2, Telefono_3 FROM ..."></textarea>
+            <div class="sms-help">
+              <span>Incluye <code>Contacto__c</code> y una columna de teléfono: <code>tel1</code>, <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code> o <code>Telefono_A_Marcar</code> (sin importar mayúsculas).</span>
+            </div>
+          </div>
+
+          <div class="vk-validation-bar">
+            <button type="button" class="btn btn-outline-secondary" id="btnValidate">
+              <i class="fas fa-check-circle"></i> Validar registros
+            </button>
+            <span class="status-pill idle" id="validateStatus">
+              <i class="fas fa-circle" style="font-size:6px;"></i> Sin registros
+            </span>
+            <div class="vk-switch-wrap" onclick="document.getElementById('switchDuplicados').click();">
+              <label class="vk-switch" onclick="event.stopPropagation();">
+                <input type="checkbox" id="switchDuplicados" checked>
+                <span class="vk-switch-slider"></span>
+              </label>
+              <div class="vk-switch-label">
+                <span class="vk-switch-title">Excluir ya cargados hoy</span>
+                <span class="vk-switch-hint">Clientes y teléfonos que ya están hoy en el marcador (Campanas_Marcador) o en los cargues de la app; abajo eliges en qué campañas</span>
+              </div>
+            </div>
+          </div>
+          <div class="ivr-alcance" id="boxAlcanceDup">
+            <label for="alcanceDup">Quitar los que ya están hoy en</label>
+            <div class="ivr-alcance-fila">
+              <select id="alcanceDup" class="form-control form-control-sm">
+                <option value="general">Todas las campañas (general)</option>
+                <option value="predictivo">Solo campañas Predictivo</option>
+                <option value="ivr">Solo campañas IVR (Audio, doble y triple vía)</option>
+                <option value="campanas">Solo estas campañas…</option>
+              </select>
+              <input type="text" id="campanasDup" class="form-control form-control-sm" inputmode="numeric"
+                     placeholder="ID de EstaQ: 178669, 178670" aria-label="IDs de EstaQ de las campañas" style="display:none;">
+            </div>
+            <div class="sms-help"><span id="ayudaAlcanceDup"></span></div>
+          </div>
+          <div class="vk-switch-wrap" style="margin-top:10px;" onclick="document.getElementById('switchAcuerdosMes').click();">
+            <label class="vk-switch" onclick="event.stopPropagation();">
+              <input type="checkbox" id="switchAcuerdosMes">
+              <span class="vk-switch-slider"></span>
+            </label>
+            <div class="vk-switch-label">
+              <span class="vk-switch-title">Excluir con acuerdo este mes</span>
+              <span class="vk-switch-hint">Quita a quien firmó acuerdo desde el 1.º de este mes (Fecha_Acuerdo_de_Pago__c_1 del intradía). Los de acuerdos anteriores y los sin acuerdo se quedan. Necesita Contacto__c.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. MAPEO (solo con registros) -->
+        <div class="sms-auto-section ivr-disabled" id="secMapeo">
+          <div class="section-title"><span class="ivr-step">3</span> Columnas para EstaQ</div>
+          <div class="sms-help" style="margin-bottom:10px;"><span>El código del cliente es un consecutivo 1..N y los teléfonos van sin el 57.</span></div>
+          <div class="sms-help" id="avisoSinContacto" style="display:none;margin-bottom:10px;color:var(--warning);"><span>⚠️ El archivo no trae <code>Contacto__c</code>: se carga igual, pero ese cargue no tendrá positivos.</span></div>
+          <div id="boxOperaciones" style="display:none;margin-bottom:14px;">
+            <label style="font-size:.85rem;">Campañas por operación</label>
+            <div id="tablaOperaciones"></div>
+            <div class="sms-help"><span>Las operaciones sin skill no se cargan. La skill que elijas queda guardada en este navegador para la próxima vez.</span></div>
+          </div>
+          <div class="ivr-map" id="mapeo">
+            {% for destino in destinos %}
+            <div>
+              <label>{{ 'Token CRM (Adminfo)' if destino == 'Adminfo' else destino }}{% if destino == 'Telefono 1' %} <span class="text-danger">*</span>{% endif %}{% if destino == destino_contacto %} <small class="text-muted">(fijo: Contacto__c)</small>{% endif %}</label>
+              <select class="form-control form-control-sm" data-destino="{{ destino }}"{% if destino == destino_contacto %} disabled title="Siempre Contacto__c: con él se sacan los positivos del IVR"{% endif %}></select>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+
+        <!-- Bitácora de campañas EstaQ (hoja de Google): lo que se escribe aquí llega solo a la hoja,
+             con la hipótesis automática y «Quién» (jtortiz 14/12/2026). Vale al cargar ahora y al programar. -->
+        <div class="sms-auto-section" id="secBitacora">
+          <div class="section-title"><i class="fas fa-book" style="color:var(--primary-600);"></i> Para la Bitácora <small class="text-muted">(opcional)</small></div>
+          <div class="ivr-grid" style="grid-template-columns:minmax(160px,220px) minmax(0,1fr);">
+            <div class="sms-field"><label for="bitacoraObjetivo">Objetivo</label>
+              <select id="bitacoraObjetivo" class="form-control form-control-sm">
+                <option value="">Sin elegir</option>
+                <option value="CONT">Contacto</option>
+                <option value="LOC">Localización</option>
+                <option value="VENTA">Venta / acuerdo</option>
+              </select></div>
+            <div class="sms-field"><label for="bitacoraDescripcion">Descripción de la campaña</label>
+              <textarea id="bitacoraDescripcion" class="form-control form-control-sm" rows="2" maxlength="2000"
+                        placeholder="Ej.: RBK perdidos de 6 a 12 meses, teléfono recomendado, misma consulta de ayer con intensidad 4"></textarea></div>
+          </div>
+          <div class="sms-help"><span>Llega sola a la hoja <b>Bitácora campañas EstaQ</b> (en la próxima actualización, cada 2 horas). La <b>hipótesis</b> la pone Omnic con el promedio de las veces anteriores con la misma consulta, tarea o nombre, y <b>Quién</b> queda como Analítica (las de localización quedan como Comercial).</span></div>
+          <div class="sms-help" id="bitacoraDelCiclo" hidden><span><i class="fas fa-arrows-spin"></i> Esta campaña sale del <b>Ciclo de cliente</b>: a la hoja va la descripción de su tarea, no hace falta escribirla.</span></div>
+        </div>
+
+        <div id="resultBox" class="result-box">
+          <div id="resultContent" class="result-content"></div>
+        </div>
+
+        <div class="sms-actions" style="margin-top:20px;">
+          <button class="btn btn-primary" type="submit" id="btnCargar" disabled>
+            <i class="fas fa-upload"></i> Crear campaña y cargar
+          </button>
+        </div>
+
+        <!-- 4. PROGRAMAR (opcional): como el paso 3 de Robot, sin hora de terminar (EstaQ termina a las 19:00) -->
+        <div class="sms-auto-section" id="boxProgramar" style="margin-top:18px;">
+          <div class="section-title"><span class="ivr-step">4</span> Programar <small class="text-muted">(opcional, en vez de cargar ahora)</small></div>
+          <div class="ivr-grid">
+            <div class="sms-field">
+              <label for="progRepetir">Repetir</label>
+              <select class="form-control form-control-sm" id="progRepetir">
+                <option value="una">Una vez</option>
+                <option value="diaria">Todos los días (recurrente)</option>
+              </select>
+            </div>
+            <div class="sms-field prog-una">
+              <label for="progFecha">Fecha <span class="text-danger">*</span></label>
+              <input type="date" id="progFecha" class="form-control form-control-sm">
+            </div>
+            <div class="sms-field prog-una">
+              <label for="progHora">Hora de inicio <span class="text-danger">*</span></label>
+              <input type="time" id="progHora" class="form-control form-control-sm" value="08:00">
+            </div>
+            <div class="sms-field prog-diaria" style="display:none;">
+              <label for="progFechaInicio">Desde</label>
+              <input type="date" id="progFechaInicio" class="form-control form-control-sm">
+            </div>
+            <div class="sms-field prog-diaria" style="display:none;">
+              <label for="progHoraRecurrente">Hora de inicio <span class="text-danger">*</span></label>
+              <input type="time" id="progHoraRecurrente" class="form-control form-control-sm" value="08:00">
+            </div>
+            <div class="sms-field prog-diaria" style="display:none;">
+              <label for="progFechaFin">Hasta (opcional)</label>
+              <input type="date" id="progFechaFin" class="form-control form-control-sm">
+            </div>
+          </div>
+          <!-- Cada N minutos: la primera vuelta del día crea la campaña; las siguientes le suben los clientes nuevos -->
+          <div class="prog-diaria" id="intervaloIvr" style="display:none;margin-top:10px;"></div>
+          <!-- Correo resumen del líder (resumen_lideres.py): su línea en el correo del turno -->
+          <div class="sms-field" style="margin-top:10px;">
+            <label for="progDescCorreo">Descripción para el correo del líder <small class="text-muted">(opcional)</small></label>
+            <input type="text" id="progDescCorreo" class="form-control form-control-sm" maxlength="300"
+                   placeholder="Ej.: Contacto / Mejor tiempo hablado">
+            <div class="sms-help"><span>A su hora, el líder del skill recibe un solo correo con las campañas del turno (esta línea y un Excel por campaña). Vacío: va el nombre de la campaña.</span></div>
+          </div>
+          <div class="sms-actions" style="margin-top:8px;">
+            <button class="btn btn-outline-secondary" type="button" id="btnProgramar" disabled>
+              <i class="fas fa-clock"></i> Programar
+            </button>
+            <span class="text-muted small" id="progCuando" style="margin-left:10px;"></span>
+          </div>
+          <div class="sms-help" id="ayudaProgramar"><span>Solo con consulta SQL (no con Excel). A la hora de inicio se vuelve a correr la consulta, se crea la campaña con el nombre de ese día (termina a las 19:00) y se cargan los registros. En "Todos los días" se repite cada día con horario de contacto y se saltan domingos, festivos y los sábados después de las 15:00. Se ven en <a href="/ivr/programaciones">Programaciones</a>.</span></div>
+          <div class="sms-help" id="ayudaProgramarExistente" style="display:none;"><span>Solo con consulta SQL. <b>No se crea campaña:</b> a cada hora programada se vuelve a correr la consulta y a la campaña existente (el ID del paso 1, sin borrarle nada) se le agregan <b>solo los clientes que todavía no están en ella</b> (se revisa en EstaQ), así no se duplica ni ese día ni los siguientes. La campaña debe seguir vigente: si termina o se vence, la carga no se hace y lo avisa (alárgale las fechas en Campañas EstaQ › lápiz). «Reemplazar la base» no aplica al programar. Se ven en <a href="/ivr/programaciones">Programaciones</a>.</span></div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- COLUMNA DERECHA: ESTADÍSTICAS -->
+  <div class="sms-side">
+    <div class="sms-stats">
+      <div class="row"><span class="label"><i class="fas fa-users"></i> Total base</span><span class="value" id="statTotal">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-check-circle" style="color:var(--success);"></i> Válidos</span><span class="value success" id="statValidos">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-exclamation-circle" style="color:var(--danger);"></i> Inválidos</span><span class="value danger" id="statInvalidos">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-copy" style="color:var(--warning);"></i> Duplicados / ya cargados</span><span class="value warning" id="statDuplicados">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-ban" style="color:var(--danger);"></i> Lista negra</span><span class="value danger" id="statBlacklist">—</span></div>
+      <div class="row" title="Siempre se quitan: Mantenimiento y Jurídico en etapa judicial cerrada, Mantenimiento con asesor de confirmación o mora -99, y todo cliente con recaudo este mes."><span class="label"><i class="fas fa-filter" style="color:var(--warning);"></i> Filtro de cartera</span><span class="value warning" id="statCartera">—</span></div>
+      <div class="row" id="rowAcuerdosMes" hidden title="Clientes con acuerdo firmado desde el 1.º de este mes (se quitan porque prendiste «Excluir con acuerdo este mes»)."><span class="label"><i class="fas fa-handshake" style="color:var(--warning);"></i> Con acuerdo este mes</span><span class="value warning" id="statAcuerdosMes">—</span></div>
+      <div class="row" id="rowSkill" hidden title="Clientes de operadores que la skill elegida no atiende (p. ej. la 9028 solo recibe MANTENIMIENTO-ESP-QNT y MANTENIMIENTO-QNT-MORAS-ALTAS)."><span class="label"><i class="fas fa-bullseye" style="color:var(--warning);"></i> Fuera de la skill</span><span class="value warning" id="statSkill">—</span></div>
+      <div class="row" style="border-top:2px solid var(--border);padding-top:8px;margin-top:4px;">
+        <span class="label" style="font-weight:700;">📤 A cargar</span>
+        <span class="value primary" id="statAEnviar" style="font-size:1.1rem;color:var(--primary);">—</span>
+      </div>
+    </div>
+    <!-- Correo con los clientes de una campaña de Analítica (aviso_campanas): a quién se envía. -->
+    <div class="sms-stats" id="avisoAnaliticaCard" style="margin-top:12px;" hidden>
+      <div class="sms-stats-title"><i class="fas fa-envelope"></i> Correo con los clientes</div>
+      <div class="sms-help" style="margin:0 0 6px;"><span id="avisoAnaliticaEstado"></span></div>
+      <div id="avisoAnaliticaLista" style="font-size:.85rem;"></div>
+      <input class="form-control form-control-sm mt-2" id="avisoAnaliticaOtros" placeholder="Otro correo (separa con comas)">
+      <div class="sms-help" style="margin-top:6px;"><span id="avisoAnaliticaNota"></span></div>
+    </div>
+  </div>
+</div>
+
+<!-- HISTORIAL DE CARGUES -->
+<div class="sms-card" style="margin-top:16px;">
+  <div class="sms-card-body">
+    <div class="section-title" style="display:flex;justify-content:space-between;align-items:center;">
+      <span><i class="fas fa-history"></i> Últimos cargues IVR</span>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="btnRefrescarHistorial"><i class="fas fa-sync"></i></button>
+    </div>
+    <div style="overflow-x:auto;">
+      <table class="table table-sm" style="font-size:.85rem;">
+        <thead><tr><th>Fecha</th><th>Campaña</th><th>Tipo</th><th>Enviados</th><th>Estado</th><th>Responsable</th><th>Resultados</th><th>Acciones</th></tr></thead>
+        <tbody id="historialBody"><tr><td colspan="8" class="text-muted">Cargando...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
+<script>
+(function() {
+  'use strict';
+
+  const form = document.getElementById('ivrForm');
+  const queryEl = document.getElementById('query');
+  const archivoEl = document.getElementById('archivoBase');
+  // Archivos elegidos: se van sumando (cada vez que se eligen se agregan a la lista) y cada uno
+  // se puede quitar. En "Varias campañas por operación" cada archivo lleva su operación.
+  let archivos = [];   // [{file, op}]
+  const OPERACIONES_ARCHIVO = ['DIGITAL', 'RBK', 'JURIDICO', 'RECAUDO', 'MANTENIMIENTO', 'SATELITES', 'OTROS'];
+  const switchDup = document.getElementById('switchDuplicados');
+  const statusEl = document.getElementById('validateStatus');
+  const btnCargar = document.getElementById('btnCargar');
+  const resultBox = document.getElementById('resultBox');
+  const resultContent = document.getElementById('resultContent');
+
+  // Columnas sugeridas por destino (primera que exista en la consulta).
+  const SUGERENCIAS = {
+    'Nombre del Cliente': ['Name', 'customer_name', 'nombre', 'Nombre'],
+    'Telefono 2': ['Telefono_2', 'tel2'],
+    'Telefono 3': ['Telefono_3', 'tel3'],
+    'Telefono 4': ['Telefono_Whatsapp', 'tel4'],
+    'Adminfo': ['Contacto__c', 'customer_id'],
+    // Fijo: el servidor siempre manda Contacto__c a Info 1 (positivos del IVR).
+    '{{ destino_contacto }}': ['Contacto__c'],
+  };
+
+  let validado = false;
+  let consultaSinFilas = false;  // la consulta se validó pero no dejó registros
+  let consultaSinContacto = false;  // la consulta se validó pero no trae Contacto__c (no se puede cargar)
+  let enviando = false;  // mientras se crea/carga/programa no se puede enviar otra cosa
+
+  // ══════════════════════════════════════════════════════════════════
+  // TIPO DE MARCADO: Audio / Doble vía / Triple vía
+  // ══════════════════════════════════════════════════════════════════
+  const tipoMarcado = document.getElementById('tipoMarcado');
+  const AYUDA_TIPO = {
+    audio: 'El cliente escucha el audio.',
+    doble_via: 'El cliente escucha el audio y marca 1 para comunicarse con un asesor (pasa a la cola destino).',
+    triple_via: 'Como doble vía, y además puede marcar la opción de WhatsApp (se le envía la plantilla).',
+    predictivo: 'Sin audio: el marcador llama y quien contesta pasa directo a un asesor de la skill. Todo lo que cargues después a esta campaña va a esa skill.',
+  };
+  let opcionesCargadas = false;
+  let opcionesCola = [];  // [valor, etiqueta] de ColaDestino (skills y colas de EstaQ)
+
+  function llenarOpciones(select, opciones, vacio) {
+    select.innerHTML = '';
+    select.add(new Option(vacio, ''));
+    opciones.forEach(([valor, etiqueta]) => select.add(new Option(etiqueta, valor)));
+  }
+
+  async function cargarOpcionesEstaq() {
+    if (opcionesCargadas) return;
+    try {
+      const resp = await fetch('/api/ivr/opciones');
+      const data = await leerJson(resp);
+      if (!data.success) throw new Error(data.message || 'No se pudieron leer las colas de EstaQ');
+      opcionesCola = data.ColaDestino || [];
+      llenarOpciones(document.getElementById('colaDestino'), opcionesCola, vacioCola());
+      llenarOpciones(document.getElementById('wpDesde'), data.WPDesde || [], '— Elige el celular —');
+      opcionesCargadas = true;
+      pintarOperaciones();
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  }
+
+  document.getElementById('wpDesde').addEventListener('change', async (e) => {
+    const destino = document.getElementById('wpDestino');
+    if (!e.target.value) { llenarOpciones(destino, [], 'Elige primero el celular'); return; }
+    llenarOpciones(destino, [], 'Cargando plantillas...');
+    try {
+      const resp = await fetch('/api/ivr/plantillas-wp?celular=' + encodeURIComponent(e.target.value));
+      const data = await leerJson(resp);
+      if (!data.success) throw new Error(data.message || 'No se pudieron leer las plantillas');
+      llenarOpciones(destino, data.plantillas, data.plantillas.length ? '— Elige la plantilla —' : 'Ese celular no tiene plantillas');
+      // Como en EstaQ: queda seleccionada la primera plantilla del celular (se puede cambiar).
+      if (data.plantillas.length) destino.value = data.plantillas[0][0];
+    } catch (err) {
+      llenarOpciones(destino, [], 'Error leyendo plantillas');
+      showToast(err.message, 'danger');
+    }
+  });
+
+  const PREFIJOS = {{ prefijo_nombre | tojson }};
+  const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+  const nombreInput = document.getElementById('nombreCampana');
+  const diaInicio = document.querySelector('[data-campo="DiaInicio"]');
+
+  // Igual que armar_nombre_campana (el servidor además agrega " 2", " 3"... si ya existe).
+  function nombreFinal(texto) {
+    let base = (texto ?? nombreInput.value).toUpperCase().replace(/\s+/g, ' ').trim();
+    const [a, m, d] = (diaInicio.value || '').split('-');
+    if (!base || !d) return '—';
+    const mes = MESES[Number(m) - 1];
+    base = base.replace(new RegExp(`\\s*-\\s*${d}\\s+${mes}$`), '').trim();
+    const nombre = `${base} - ${d} ${mes}`;
+    return nombre.length > 45 ? `${nombre} (muy largo: ${nombre.length} de 45)` : nombre;
+  }
+  function mostrarNombreFinal() { document.getElementById('nombreFinal').textContent = nombreFinal(); }
+  nombreInput.addEventListener('input', () => { mostrarNombreFinal(); pintarNombresOperacion(); });
+  diaInicio.addEventListener('change', mostrarNombreFinal);
+
+  // Cambia el prefijo del nombre (IVR / IVR DOBLE VIA / IVR TRIPLE VIA) sin borrar lo demás.
+  function aplicarPrefijo(tipo) {
+    const actual = nombreInput.value.toUpperCase().replace(/\s+/g, ' ').trim();
+    const viejo = Object.values(PREFIJOS).sort((x, y) => y.length - x.length).find(p => actual === p || actual.startsWith(p + ' '));
+    const resto = viejo ? actual.slice(viejo.length).trim() : actual;
+    nombreInput.value = `${PREFIJOS[tipo]} ${resto}`.trimEnd() + (resto ? '' : ' ');
+    nombreInput.setAttribute('list', tipo === 'audio' ? 'sugerenciasNombre' : '');
+    mostrarNombreFinal();
+  }
+
+  // En Predictivo la "cola destino" de EstaQ es la skill.
+  function vacioCola() {
+    return tipoMarcado.value === 'predictivo' ? '— Elige la skill —' : '— Elige la cola —';
+  }
+
+  function aplicarTipoMarcado() {
+    const tipo = tipoMarcado.value;
+    aplicarPrefijo(tipo);
+    const conCola = tipo !== 'audio';
+    const conAudioIVR = tipo === 'doble_via' || tipo === 'triple_via';
+    const predictivo = tipo === 'predictivo';
+    document.getElementById('ayudaTipo').textContent = AYUDA_TIPO[tipo] || '';
+    // "Varias campañas por operación" no aplica a Audio: si eligen Audio, vuelve a "Crear campaña nueva".
+    if (!conCola && modoOperacion()) {
+      document.querySelector('input[name="modo"][value="nueva"]').checked = true;
+      document.getElementById('porOperacion').checked = false;
+      setTimeout(aplicarModo, 0);
+    }
+    document.getElementById('boxCola').style.display = conCola && !porOperacionMarcado() ? '' : 'none';
+    document.getElementById('labelCola').textContent = predictivo ? 'Skill (asesores que reciben las llamadas)' : 'Cola destino';
+    const colaDestino = document.getElementById('colaDestino');
+    if (opcionesCargadas && colaDestino.options.length && !colaDestino.options[0].value) colaDestino.options[0].text = vacioCola();
+    document.getElementById('boxAudioInicial').style.display = predictivo ? 'none' : '';
+    document.getElementById('boxAudioIVR').style.display = conAudioIVR ? '' : 'none';
+    document.getElementById('boxWhatsapp').style.display = tipo === 'triple_via' ? '' : 'none';
+    document.getElementById('boxRemarcar').style.display = conCola ? '' : 'none';
+    document.getElementById('labelAudioIVR').textContent =
+      tipo === 'triple_via' ? 'Audio IVR ("marca 1 asesor, marca 2 WhatsApp")' : 'Audio IVR ("marca 1 y comunícate")';
+    const opcionTipo = tipoMarcado.selectedOptions[0].dataset;
+    const remarcar = (opcionTipo.remarcar || '').split(',').filter(Boolean);
+    for (let i = 1; i <= 6; i++) {
+      document.querySelector(`[data-campo="EstadoRemarcar${i}"]`).checked = remarcar.includes(String(i));
+    }
+    // Vueltas y remarcado del tipo (predictivo: 4 vueltas, cada 5 min; En vivo alerta si un predictivo no va así).
+    if (opcionTipo.pasadas) document.querySelector('[data-campo="NroPasadas"]').value = opcionTipo.pasadas;
+    if (opcionTipo.remarcarMin) document.querySelector('[data-campo="TiempoRemarcar"]').value = opcionTipo.remarcarMin;
+    if (conCola) cargarOpcionesEstaq();
+    pintarOperaciones();
+    actualizarBotones();
+  }
+  tipoMarcado.addEventListener('change', aplicarTipoMarcado);
+
+  // ── Una campaña por operación ──────────────────────────────────────
+  // La base validada trae por_operacion ([{clave, etiqueta, operacion, registros}]):
+  // cada grupo es una campaña con la misma configuración, su nombre y su skill.
+  let operaciones;  // undefined = sin validar; null = la base no trae Operado_Por__c
+  const PALABRAS_SKILL = { DIGITAL: ['DIGITAL'], RBK: ['RBK'], JURIDICO: ['JUD', 'JURID'], RECAUDO: ['RECAUDO'], MANTENIMIENTO: ['MANT'] };
+  function porOperacionMarcado() { return document.getElementById('porOperacion').checked; }
+  function porOperacionActivo() { return porOperacionMarcado() && !modoExistente() && tipoMarcado.value !== 'audio' && !soloCrear(); }
+  const leerSkill = clave => { try { return localStorage.getItem('ivr_skill_' + clave) || ''; } catch (e) { return ''; } };
+  const guardarSkill = (clave, valor) => { try { localStorage.setItem('ivr_skill_' + clave, valor); } catch (e) {} };
+
+  // Igual que ivr_validacion.nombre_por_operacion.
+  function nombreOperacion(etiqueta) {
+    const base = nombreInput.value.replace(/\s+/g, ' ').trim();
+    const i = base.toUpperCase().indexOf('{OP}');
+    if (i >= 0) return (base.slice(0, i) + etiqueta + base.slice(i + 4)).replace(/\s+/g, ' ').trim();
+    const prefijo = Object.values(PREFIJOS).sort((x, y) => y.length - x.length)
+      .find(p => base.toUpperCase() === p || base.toUpperCase().startsWith(p + ' '));
+    if (prefijo) return `${base.slice(0, prefijo.length)} ${etiqueta} ${base.slice(prefijo.length)}`.replace(/\s+/g, ' ').trim();
+    return `${etiqueta} ${base}`.trim();
+  }
+
+  // Skill sugerida: la guardada en este navegador o, si no, la única cuyo nombre trae la operación/operador.
+  function skillSugerida(g) {
+    const guardada = leerSkill(g.clave);
+    if (guardada && opcionesCola.some(([v]) => v === guardada)) return [guardada, false];
+    const palabras = PALABRAS_SKILL[g.clave] || [g.clave, g.clave.replace(/_/g, ' ')];
+    const hay = opcionesCola.filter(([, et]) => palabras.some(p => et.toUpperCase().includes(p)));
+    return hay.length === 1 ? [hay[0][0], true] : ['', false];
+  }
+
+  function pintarNombresOperacion() {
+    document.querySelectorAll('#tablaOperaciones [data-nombre]').forEach(td => {
+      td.textContent = nombreFinal(nombreOperacion(td.dataset.nombre));
+    });
+  }
+
+  function pintarOperaciones() {
+    const box = document.getElementById('boxOperaciones');
+    const tabla = document.getElementById('tablaOperaciones');
+    const activo = porOperacionMarcado() && !modoExistente() && tipoMarcado.value !== 'audio';
+    box.style.display = activo ? '' : 'none';
+    if (!activo) return;
+    if (operaciones === undefined) { tabla.innerHTML = '<div class="text-muted small">Valida los registros para ver las operaciones que trae la base.</div>'; return; }
+    if (!operaciones) { tabla.innerHTML = origenExcel()
+      ? '<div class="small" style="color:var(--warning);">⚠️ Elige la operación de cada archivo (paso 2, junto al nombre del archivo).</div>'
+      : '<div class="small" style="color:var(--warning);">⚠️ La base no trae <code>Operado_Por__c</code>: agrégala a la consulta para separar por operación.</div>'; return; }
+    if (!operaciones.length) { tabla.innerHTML = '<div class="text-muted small">La base no deja registros para cargar.</div>'; return; }
+    const skill = tipoMarcado.value === 'predictivo' ? 'Skill' : 'Cola destino';
+    tabla.innerHTML = `<table class="ivr-ops"><thead><tr><th>Operación</th><th>Registros</th><th>Nombre de la campaña</th><th>${skill}</th></tr></thead><tbody>
+      ${operaciones.map((g, i) => `<tr><td><b>${escaparHtml(g.clave)}</b>${g.clave !== g.operacion ? ` <span class="sug">${escaparHtml(g.operacion)}</span>` : ''}</td>
+        <td>${Number(g.registros).toLocaleString()}</td><td data-nombre="${escaparHtml(g.etiqueta)}"></td>
+        <td><select class="form-control form-control-sm" data-grupo="${i}"></select> <span class="sug" data-sug="${i}"></span></td></tr>`).join('')}
+      </tbody></table>`;
+    tabla.querySelectorAll('select[data-grupo]').forEach(sel => {
+      const g = operaciones[Number(sel.dataset.grupo)];
+      llenarOpciones(sel, opcionesCola, opcionesCargadas ? '— No cargar —' : 'Cargando de EstaQ...');
+      const [valor, adivinada] = skillSugerida(g);
+      sel.value = valor;
+      tabla.querySelector(`[data-sug="${sel.dataset.grupo}"]`).textContent = adivinada ? 'sugerida por el nombre' : '';
+      sel.addEventListener('change', () => {
+        guardarSkill(g.clave, sel.value);
+        tabla.querySelector(`[data-sug="${sel.dataset.grupo}"]`).textContent = '';
+        actualizarBotones();
+      });
+    });
+    pintarNombresOperacion();
+  }
+
+  // {clave: skill} de las operaciones con skill.
+  function skillsElegidas() {
+    const skills = {};
+    document.querySelectorAll('#tablaOperaciones select[data-grupo]').forEach(sel => {
+      if (sel.value) skills[operaciones[Number(sel.dataset.grupo)].clave] = sel.value;
+    });
+    return skills;
+  }
+
+  document.getElementById('porOperacion').addEventListener('change', () => {
+    document.getElementById('boxCola').style.display = tipoMarcado.value !== 'audio' && !porOperacionMarcado() ? '' : 'none';
+    pintarOperaciones();
+    actualizarBotones();
+  });
+  aplicarTipoMarcado();
+
+
+  function modoExistente() {
+    return document.querySelector('input[name="modo"]:checked').value === 'existente';
+  }
+  function modoOperacion() {
+    return document.querySelector('input[name="modo"]:checked').value === 'operacion';
+  }
+  // Origen de los registros: Excel/CSV o consulta SQL.
+  function origenExcel() {
+    return document.querySelector('input[name="origen"]:checked').value === 'excel';
+  }
+  // Identifica la base actual: si cambia mientras se valida, esa respuesta ya no aplica. '' = sin registros.
+  function firmaBase() {
+    if (origenExcel()) {
+      const porOp = porOperacionMarcado();
+      return archivos.length ? 'excel:' + archivos.map(a => `${a.file.name}:${a.file.size}:${a.file.lastModified}:${porOp ? a.op : ''}`).join('|') : '';
+    }
+    const q = queryEl.value.trim();
+    return q ? 'sql:' + q : '';
+  }
+  // Campaña nueva sin Excel ni consulta: solo se crea la campaña, sin registros.
+  function soloCrear() { return !modoExistente() && !firmaBase(); }
+
+  function showToast(message, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
+    const area = document.getElementById('smsToastArea');
+    const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
+    const toast = document.createElement('div');
+    toast.className = 'sms-toast ' + (type || 'info');
+    toast.innerHTML = `<span class="icon"><i class="fas ${icons[type] || icons.info}"></i></span>
+      <div class="content"></div><button class="close-btn" onclick="this.parentElement.remove()">&times;</button>`;
+    toast.querySelector('.content').textContent = message;
+    area.appendChild(toast);
+    setTimeout(() => toast.remove(), 6000);
+  }
+
+  // Si el servidor falla con una página HTML (error 500), da un mensaje claro en vez de un error de JSON.
+  async function leerJson(resp) {
+    const texto = await resp.text();
+    try {
+      return JSON.parse(texto);
+    } catch (e) {
+      throw new Error(`Error del servidor (HTTP ${resp.status}). Revisa la consola de la app.`);
+    }
+  }
+
+  function setStatus(tipo, texto) {
+    statusEl.className = 'status-pill ' + tipo;
+    statusEl.innerHTML = '<i class="fas fa-circle" style="font-size:6px;"></i> ' + texto;
+  }
+
+  function setLoading(btn, loading) {
+    if (loading) { btn._orig = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner-sm"></span> Procesando...'; }
+    else { btn.disabled = false; btn.innerHTML = btn._orig || btn.innerHTML; }
+  }
+
+  function setStats(d) {
+    const fmt = v => (v === undefined || v === null) ? '—' : Number(v).toLocaleString();
+    document.getElementById('statTotal').textContent = fmt(d.total_consulta);
+    document.getElementById('statValidos').textContent = fmt(d.validos);
+    document.getElementById('statInvalidos').textContent = fmt(d.invalidos);
+    document.getElementById('statDuplicados').textContent = fmt(d.duplicados);
+    document.getElementById('statDuplicados').title = d.alcance_texto
+      ? `${fmt(d.duplicados_consulta)} repetidos en la base · ${fmt(d.ya_cargados_hoy)} ya están en ${d.alcance_texto}` : '';
+    document.getElementById('statBlacklist').textContent = fmt(d.lista_negra);
+    const cartera = document.getElementById('statCartera');
+    cartera.textContent = d.filtro_cartera_aplicado === false ? 'sin Contacto__c' : fmt(d.filtro_cartera);
+    cartera.title = d.filtro_cartera_texto || '';
+    // «Excluir con acuerdo este mes» (opcional): solo se muestra cuando está prendido.
+    document.getElementById('rowAcuerdosMes').hidden = !d.excluir_acuerdos_mes;
+    document.getElementById('statAcuerdosMes').textContent = d.acuerdos_mes_aplicado === false ? 'sin Contacto__c' : fmt(d.acuerdo_mes);
+    // Filtro de skill (filtro_skill.py): solo si la skill elegida tiene regla de operadores.
+    document.getElementById('rowSkill').hidden = !d.filtro_skill_aplica;
+    document.getElementById('statSkill').textContent = fmt(d.filtro_skill);
+    document.getElementById('rowSkill').title = d.filtro_skill_texto || '';
+    document.getElementById('statAEnviar').textContent = fmt(d.a_enviar);
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // AUDIO CON VOZ (voz_ivr.py): texto con {{variables}} + voz + velocidad.
+  // Sin variables: un audio. Con variables: una campaña por mensaje distinto.
+  // ══════════════════════════════════════════════════════════════════
+  const VOCES = {{ voces | tojson }};
+  const VOZ_DEFECTO = {{ voz_por_defecto | tojson }};
+  const MAX_GRUPOS_VOZ = {{ max_grupos_voz | tojson }};
+  const CAMPOS_VOZ = ['AudioInicial', 'AudioIVR'];
+  let muestraBase = null, columnasBase = [], gruposVoz = null, errorVoz = null;
+  const cajaAudio = campo => document.querySelector(`.ivr-audio[data-audio="${campo}"]`);
+  const usaVoz = campo => cajaAudio(campo).querySelector(`input[name="fuente_${campo}"]:checked`).value === 'voz';
+  const conVariables = texto => /\{\{\s*[^{}]+?\s*\}\}/.test(texto || '');
+  function configVoz(campo) {
+    const caja = cajaAudio(campo);
+    return { texto: caja.querySelector('.voz-texto').value.trim(), voz: caja.querySelector('.voz-voz').value,
+             velocidad: caja.querySelector('.voz-velocidad').value };
+  }
+  // Audios con voz de los campos que usa el tipo de marcado: {campo: config}.
+  function vocesActivas() {
+    const tipo = tipoMarcado.value, campos = [];
+    if (tipo !== 'predictivo') campos.push('AudioInicial');
+    if (tipo === 'doble_via' || tipo === 'triple_via') campos.push('AudioIVR');
+    const voces = {};
+    campos.filter(usaVoz).forEach(c => { voces[c] = configVoz(c); });
+    return voces;
+  }
+  const vocesConVariables = voces => Object.values(voces).some(c => conVariables(c.texto));
+  // Igual que services/variables.clave: sin mayúsculas, tildes, espacios ni guiones bajos.
+  const claveVar = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  function llenarTexto(texto, fila) {
+    const porClave = {};
+    Object.entries(fila || {}).forEach(([k, v]) => { porClave[claveVar(k)] = v; });
+    return texto.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_, v) => {
+      const valor = porClave[claveVar(v)];
+      return valor == null ? '' : String(valor).replace(/^(-?\d+)\.0+$/, '$1');
+    }).replace(/\s{2,}/g, ' ').trim();
+  }
+
+  function montarVoz(campo) {
+    const caja = cajaAudio(campo), panel = caja.querySelector('.ivr-voz');
+    panel.innerHTML = `
+      <div class="ivr-voz-fila">
+        <div><label class="small">Voz</label><select class="form-control form-control-sm voz-voz">
+          ${Object.entries(VOCES).map(([v, t]) => `<option value="${v}"${v === VOZ_DEFECTO ? ' selected' : ''}>${escaparHtml(t)}</option>`).join('')}
+        </select></div>
+        <div><label class="small">Velocidad</label><select class="form-control form-control-sm voz-velocidad">
+          <option value="lento">Más despacio</option><option value="normal" selected>Normal</option><option value="rapido">Más rápido</option>
+        </select></div>
+      </div>
+      <div><label class="small">Texto que dice la voz</label>
+        <textarea class="form-control voz-texto" rows="3" maxlength="1000"
+          placeholder="Estimado cliente, tiene un descuento del {{ '{{' }}descuento{{ '}}' }} por ciento si paga antes del {{ '{{' }}fecha_limite{{ '}}' }}. Para hablar con un asesor marque uno."></textarea></div>
+      <div class="ivr-voz-vars"></div>
+      <div class="ivr-voz-oir">
+        <button type="button" class="btn btn-outline-primary btn-sm voz-escuchar"><i class="fas fa-play"></i> Escuchar</button>
+        <audio controls hidden></audio>
+        <span class="ivr-voz-dice"></span>
+      </div>
+      <div class="ivr-voz-grupos"></div>
+      <div class="ivr-voz-ayuda"><i class="fas fa-info-circle"></i> Sin variables: un audio para toda la campaña.
+        Con variables (columnas de la base): una campaña por cada mensaje distinto, máximo ${MAX_GRUPOS_VOZ}; sirve para pocos
+        valores (descuento, fecha límite, banco). Los números se leen en palabras. Voz de prueba (gratis, sin clave).</div>`;
+    const texto = panel.querySelector('.voz-texto');
+    caja.querySelectorAll(`input[name="fuente_${campo}"]`).forEach(r => r.addEventListener('change', () => {
+      const voz = usaVoz(campo);
+      panel.hidden = !voz;
+      caja.querySelector('.ivr-archivo').style.display = voz ? 'none' : '';
+      pintarGruposVoz(null);
+    }));
+    texto.addEventListener('input', () => pintarGruposVoz(null));  // la cuenta de mensajes queda vencida
+    panel.querySelector('.voz-escuchar').addEventListener('click', async function () {
+      const cfg = configVoz(campo);
+      if (!cfg.texto) { showToast('Escribe el texto que dice la voz', 'warning'); return; }
+      if (conVariables(cfg.texto) && !muestraBase) {
+        showToast('Valida los registros para oírlo con los datos del primer registro; mientras, las variables salen vacías.', 'info');
+      }
+      setLoading(this, true);
+      try {
+        const resp = await fetch('/api/ivr/voz/escuchar', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                             body: JSON.stringify({ ...cfg, fila: muestraBase }) });
+        if (!resp.ok) { const d = await leerJson(resp); throw new Error(d.message || 'No se pudo generar el audio'); }
+        const reproductor = panel.querySelector('audio');
+        if (reproductor.src) URL.revokeObjectURL(reproductor.src);
+        reproductor.src = URL.createObjectURL(await resp.blob());
+        reproductor.hidden = false;
+        reproductor.play().catch(() => {});
+        panel.querySelector('.ivr-voz-dice').textContent = '«' + llenarTexto(cfg.texto, muestraBase) + '»'
+          + (muestraBase && conVariables(cfg.texto) ? ' (con los datos del primer registro)' : '');
+      } catch (err) {
+        showToast(err.message, 'danger');
+      } finally {
+        setLoading(this, false);
+      }
+    });
+  }
+
+  // Chips con las columnas de la base validada: un clic pone {{columna}} donde está el cursor.
+  function pintarVariablesVoz() {
+    CAMPOS_VOZ.forEach(campo => {
+      const panel = cajaAudio(campo).querySelector('.ivr-voz'), texto = panel.querySelector('.voz-texto');
+      const caja = panel.querySelector('.ivr-voz-vars');
+      caja.innerHTML = columnasBase.length
+        ? 'Variables de la base: ' + columnasBase.map(c => `<button type="button" data-col="${escaparHtml(c)}">${escaparHtml(c)}</button>`).join('')
+        : 'Valida los registros para ver sus columnas como variables.';
+      caja.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+        const marca = '{' + '{' + b.dataset.col + '}' + '}', ini = texto.selectionStart ?? texto.value.length;
+        texto.value = texto.value.slice(0, ini) + marca + texto.value.slice(texto.selectionEnd ?? ini);
+        texto.focus();
+        texto.selectionStart = texto.selectionEnd = ini + marca.length;
+        pintarGruposVoz(null);
+      }));
+    });
+  }
+
+  // Mensajes distintos que salen (la validación los cuenta si hay variables): uno por campaña.
+  function pintarGruposVoz(data) {
+    gruposVoz = data && data.grupos_voz ? data.grupos_voz : null;
+    errorVoz = data && data.error_voz ? data.error_voz : null;
+    const html = !data ? '' : data.error_voz ? `<span class="error"><i class="fas fa-exclamation-triangle"></i> ${escaparHtml(data.error_voz)}</span>`
+      : gruposVoz ? `<b>${gruposVoz.length} mensaje${gruposVoz.length === 1 ? '' : 's'} distinto${gruposVoz.length === 1 ? '' : 's'}</b>`
+                    + (gruposVoz.length > 1 ? ` → ${gruposVoz.length} campañas (cada una usa sus propias líneas):` : ':')
+                    + `<ul>${gruposVoz.map(g => `<li>${escaparHtml(g.etiqueta)}: ${Number(g.registros).toLocaleString()} registros</li>`).join('')}</ul>`
+      : '';
+    CAMPOS_VOZ.forEach(campo => { cajaAudio(campo).querySelector('.ivr-voz-grupos').innerHTML = usaVoz(campo) ? html : ''; });
+  }
+  CAMPOS_VOZ.forEach(montarVoz);
+  pintarVariablesVoz();
+
+  function llenarSelect(select, columnas, seleccion, conVacio) {
+    select.innerHTML = '';
+    if (conVacio) select.add(new Option('— No cargar —', ''));
+    columnas.forEach(c => select.add(new Option(c, c)));
+    select.value = seleccion || '';
+  }
+
+  function primeraExistente(columnas, candidatas) {
+    return candidatas.find(c => columnas.includes(c)) || '';
+  }
+
+  function prepararMapeo(data) {
+    const cols = data.columnas || [];
+    document.querySelectorAll('#mapeo select').forEach(sel => {
+      const destino = sel.dataset.destino;
+      const sugerida = destino === 'Telefono 1' ? data.telefono_col : primeraExistente(cols, SUGERENCIAS[destino] || []);
+      llenarSelect(sel, cols, sugerida, true);
+      const muestra = data.muestra && sel.value ? data.muestra[sel.value] : null;
+      sel.title = muestra ? 'Ej: ' + muestra : '';
+    });
+  }
+
+  // El botón principal siempre se puede pulsar: si falta la consulta o validarla, el envío dice qué hacer.
+  function actualizarBotones() {
+    if (enviando) return;
+    const existente = modoExistente();
+    const sinRegistros = soloCrear();
+    btnCargar.disabled = false;
+    const nOps = porOperacionActivo() && operaciones ? Object.keys(skillsElegidas()).length : 0;
+    btnCargar.innerHTML = existente ? '<i class="fas fa-upload"></i> Cargar registros'
+                        : sinRegistros ? '<i class="fas fa-plus"></i> Crear campaña sin registros'
+                        : porOperacionActivo() ? `<i class="fas fa-layer-group"></i> Crear ${nOps || ''} campaña${nOps === 1 ? '' : 's'} por operación y cargar`.replace('  ', ' ')
+                        : '<i class="fas fa-upload"></i> Crear campaña y cargar';
+    // Programar vuelve a correr la consulta a esa hora: solo campaña nueva con consulta SQL validada
+    // (no por operación: cada día crearía una sola campaña).
+    document.getElementById('btnProgramar').disabled = !validado || origenExcel() || !queryEl.value.trim() || porOperacionActivo();
+  }
+
+  // Por qué no se puede cargar todavía (sin registros en existente, sin validar o la base no deja registros).
+  function motivoSinValidar() {
+    const excel = origenExcel();
+    if (!firmaBase()) return excel ? 'Para cargar a una campaña existente sube el Excel y valídalo.'
+                                   : 'Para cargar a una campaña existente escribe y valida la consulta.';
+    if (consultaSinContacto) return 'La consulta no trae Contacto__c: agrégala al SELECT y valida otra vez.';
+    const base = excel ? 'El archivo' : 'La consulta';
+    const motivo = consultaSinFilas ? `${base} no deja registros para cargar.` : 'Pulsa "Validar registros" primero.';
+    const quitar = excel ? 'quita el archivo' : 'borra la consulta';
+    return modoExistente() ? motivo : `${motivo} Si no quieres cargar registros, ${quitar} y se crea la campaña sin registros.`;
+  }
+
+  function invalidar() {
+    validado = false;
+    consultaSinFilas = false;
+    consultaSinContacto = false;
+    operaciones = undefined;
+    muestraBase = null;
+    columnasBase = [];
+    pintarVariablesVoz();
+    pintarGruposVoz(null);
+    pintarOperaciones();
+    if (!firmaBase()) {
+      setStats({});
+      document.getElementById('secMapeo').classList.add('ivr-disabled');
+      document.getElementById('avisoSinContacto').style.display = 'none';
+    }
+    actualizarBotones();
+    setStatus('idle', firmaBase() ? 'Sin validar' : 'Sin registros');
+  }
+  queryEl.addEventListener('input', invalidar);
+  // Con Excel se valida apenas se elige el archivo.
+  // Operación adivinada por el nombre del archivo (los mismos códigos que el nombre de la campaña).
+  const opAdivinada = nombre => {
+    const n = nombre.replace(/\.[^.]+$/, '').replace(/[_.]+/g, ' ');
+    const hit = codigosOperacion.find(([r]) => r.test(n));
+    return hit ? hit[1] : '';
+  };
+  function pintarArchivos() {
+    const caja = document.getElementById('listaArchivos');
+    const porOp = porOperacionMarcado();
+    caja.innerHTML = archivos.map((a, i) => `<div style="display:flex;gap:8px;align-items:center;margin:3px 0;font-size:.85rem;">
+        <i class="fas fa-file-excel" style="color:var(--text-3);"></i>
+        <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:280px;" title="${escaparHtml(a.file.name)}">${escaparHtml(a.file.name)}</span>
+        ${porOp ? `<select class="form-control form-control-sm" data-op="${i}" style="width:auto;">
+          <option value="">— Operación —</option>${OPERACIONES_ARCHIVO.map(o => `<option value="${o}" ${a.op === o ? 'selected' : ''}>${o}</option>`).join('')}
+        </select>` : ''}
+        <button type="button" class="btn btn-sm btn-link" data-quitar="${i}" title="Quitar este archivo" style="padding:0 4px;">✕</button></div>`).join('');
+    caja.querySelectorAll('select[data-op]').forEach(sel => sel.addEventListener('change', () => {
+      archivos[Number(sel.dataset.op)].op = sel.value;
+      invalidar(); validar();
+    }));
+    caja.querySelectorAll('button[data-quitar]').forEach(b => b.addEventListener('click', () => {
+      archivos.splice(Number(b.dataset.quitar), 1);
+      pintarArchivos(); invalidar(); if (archivos.length) validar();
+    }));
+  }
+  function agregarArchivos(fd) {
+    archivos.forEach(a => fd.append('archivo', a.file));
+    if (porOperacionMarcado()) fd.append('operacion_archivo', JSON.stringify(archivos.map(a => a.op)));
+  }
+  archivoEl.addEventListener('change', () => {
+    const nuevos = [...archivoEl.files].filter(f => !archivos.some(a => a.file.name === f.name && a.file.size === f.size));
+    archivos.push(...nuevos.map(f => ({ file: f, op: opAdivinada(f.name) })));
+    archivoEl.value = '';   // así se puede volver a elegir y sumar más archivos
+    pintarArchivos(); invalidar(); if (archivos.length) validar();
+  });
+
+  function aplicarOrigen() {
+    const excel = origenExcel();
+    document.getElementById('boxExcel').style.display = excel ? '' : 'none';
+    document.getElementById('boxSql').style.display = excel ? 'none' : '';
+    invalidar();
+  }
+  document.querySelectorAll('input[name="origen"]').forEach(r => r.addEventListener('change', aplicarOrigen));
+
+  async function validar() {
+    const firma = firmaBase();
+    if (!firma) { showToast(origenExcel() ? 'Sube el Excel con los registros' : 'Escribe la consulta SQL', 'warning'); return; }
+    const btn = document.getElementById('btnValidate');
+    setLoading(btn, true);
+    setStatus('loading', 'Validando...');
+    try {
+      const fd = new FormData();
+      if (origenExcel()) agregarArchivos(fd);
+      else fd.append('query', queryEl.value.trim());
+      if (!agregarAlcance(fd)) { setStatus('err', 'Faltan las campañas'); return; }
+      // Skill elegida: algunas solo aceptan ciertos operadores (filtro_skill.py, 9028 = Mantenimiento).
+      const skillElegida = document.getElementById('colaDestino').value;
+      if (skillElegida && !porOperacionActivo() && !modoExistente()) fd.append('skill', skillElegida);
+      // A una campaña existente: el servidor lee su skill en EstaQ y aplica el mismo filtro.
+      const idExistente = document.getElementById('campanaExistente').value.trim();
+      if (modoExistente() && idExistente) fd.append('campana_existente', idExistente);
+      // Audio con voz y variables: la validación cuenta cuántos mensajes (campañas) salen.
+      const voces = vocesActivas();
+      if (vocesConVariables(voces)) fd.append('voces', JSON.stringify(voces));
+      const resp = await fetch('/api/ivr/validar', { method: 'POST', body: fd });
+      const data = await leerJson(resp);
+      // Si la base cambió (o se quitó) mientras se validaba, esta respuesta ya no aplica.
+      if (firmaBase() !== firma) return;
+      if (!data.success) throw new Error(data.message || 'Error validando');
+      setStats(data);
+      prepararMapeo(data);
+      muestraBase = data.muestra || null;
+      columnasBase = data.columnas || [];
+      pintarVariablesVoz();
+      pintarGruposVoz(data);
+      operaciones = data.por_operacion ?? null;
+      pintarOperaciones();
+      pintarAviso();   // marca los líderes de las operaciones que trae la base
+      document.getElementById('secMapeo').classList.remove('ivr-disabled');
+      // Una consulta sin Contacto__c no se puede cargar ni programar (el servidor la rechaza al cargar);
+      // un Excel sin él sí se carga, sin positivos.
+      consultaSinContacto = !origenExcel() && !data.con_contacto;
+      const avisoContacto = document.getElementById('avisoSinContacto');
+      avisoContacto.style.display = data.con_contacto ? 'none' : '';
+      avisoContacto.style.color = consultaSinContacto ? 'var(--danger-fg)' : 'var(--warning)';
+      avisoContacto.querySelector('span').innerHTML = consultaSinContacto
+        ? '❌ La consulta no trae <code>Contacto__c</code>: agrégala al SELECT y valida otra vez. Sin ella no se puede cargar ni programar.'
+        : '⚠️ El archivo no trae <code>Contacto__c</code>: se carga igual, pero ese cargue no tendrá positivos.';
+      validado = data.a_enviar > 0 && !consultaSinContacto;
+      consultaSinFilas = !validado && !consultaSinContacto;
+      actualizarBotones();
+      setStatus(validado ? 'ok' : 'err', validado ? `${data.a_enviar} registros a cargar`
+                : consultaSinContacto ? 'Falta Contacto__c' : 'Sin registros a cargar');
+    } catch (err) {
+      if (firmaBase() !== firma) return;
+      invalidar();
+      setStatus('err', 'Error');
+      showToast(err.message, 'danger');
+    } finally {
+      setLoading(btn, false);
+    }
+  }
+  document.getElementById('btnValidate').addEventListener('click', validar);
+  // Cambiar la skill con la base ya validada: se valida otra vez (la skill puede quitar operadores).
+  document.getElementById('colaDestino').addEventListener('change', () => { if (validado) validar(); });
+
+  // Contra qué campañas de hoy se quitan los ya cargados (ivr_validacion.alcance_duplicados).
+  // Para pasar a un Predictivo los positivos de un audio: «Solo campañas Predictivo», si no
+  // se quitan todos (ya están hoy en el audio).
+  const alcanceDup = document.getElementById('alcanceDup');
+  const campanasDup = document.getElementById('campanasDup');
+  const AYUDA_ALCANCE = {
+    general: 'Quita a quien ya esté hoy en cualquier campaña del marcador o en un cargue de la app.',
+    predictivo: 'Solo quita a quien ya esté hoy en un Predictivo. Sirve para pasar a un Predictivo los positivos de un audio: los que están en el audio sí se cargan.',
+    ivr: 'Solo quita a quien ya esté hoy en una campaña IVR (Audio, doble o triple vía); los que están en un Predictivo sí se cargan.',
+    campanas: 'Solo quita a quien ya esté hoy en esas campañas (ID de EstaQ, separadas por coma). Pon la campaña a la que vas a cargar.',
+  };
+  function aplicarAlcance() {
+    document.getElementById('boxAlcanceDup').style.display = switchDup.checked ? '' : 'none';
+    campanasDup.style.display = alcanceDup.value === 'campanas' ? '' : 'none';
+    document.getElementById('ayudaAlcanceDup').textContent = AYUDA_ALCANCE[alcanceDup.value] || '';
+  }
+  // Agrega «Excluir ya cargados hoy» y su alcance al formulario; false si faltan las IDs (ya avisó).
+  function agregarAlcance(fd) {
+    fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
+    fd.append('excluir_acuerdos_mes', document.getElementById('switchAcuerdosMes').checked ? 'true' : 'false');
+    fd.append('alcance_duplicados', alcanceDup.value);
+    fd.append('campanas_duplicados', campanasDup.value.trim());
+    if (switchDup.checked && alcanceDup.value === 'campanas' && !/\d/.test(campanasDup.value)) {
+      showToast('Escribe el ID de EstaQ de las campañas en las que quieres quitar los ya cargados hoy', 'warning');
+      campanasDup.focus();
+      return false;
+    }
+    return true;
+  }
+  function revalidarAlcance() {
+    if (!validado && !consultaSinFilas) return;
+    if (switchDup.checked && alcanceDup.value === 'campanas' && !/\d/.test(campanasDup.value)) return;
+    validar();
+  }
+  switchDup.addEventListener('change', () => { aplicarAlcance(); revalidarAlcance(); });
+  document.getElementById('switchAcuerdosMes').addEventListener('change', revalidarAlcance);
+  alcanceDup.addEventListener('change', () => {
+    aplicarAlcance();
+    if (alcanceDup.value === 'campanas' && !/\d/.test(campanasDup.value)) campanasDup.focus();
+    revalidarAlcance();
+  });
+  campanasDup.addEventListener('change', revalidarAlcance);
+  aplicarAlcance();
+
+  // Campaña nueva (los registros son opcionales) / campaña existente (los registros son obligatorios)
+  const AYUDA_MODO = {
+    nueva: 'Crea la campaña en EstaQ. Si subes un Excel (o pones una consulta), también le carga los registros; si no, queda vacía y le cargas datos después.',
+    existente: 'Carga los registros del Excel (o de la consulta) a una campaña que ya está en EstaQ.',
+    operacion: 'Pega una sola consulta con Operado_Por__c (todas las operaciones). La app crea una campaña por operación (Digital, RBK, Jurídico, Recaudo, Mantenimiento y cada satélite) con esta misma configuración; solo cambian el nombre y la skill, que eliges en el paso 3. Funciona con Predictivo, Doble vía y Triple vía. Con Excel: sube un archivo por operación (los que quieras) y elige a qué operación pertenece cada uno.',
+  };
+
+  function aplicarModo() {
+    const existente = modoExistente();
+    const porOp = modoOperacion();
+    document.getElementById('ayudaModo').textContent = AYUDA_MODO[existente ? 'existente' : porOp ? 'operacion' : 'nueva'];
+    document.getElementById('porOperacion').checked = porOp;
+    // Audio no tiene skill ni cola: en este modo se pasa a Predictivo.
+    const optAudio = tipoMarcado.querySelector('option[value="audio"]');
+    if (optAudio) optAudio.disabled = porOp;
+    if (porOp && tipoMarcado.value === 'audio') { tipoMarcado.value = 'predictivo'; tipoMarcado.dispatchEvent(new Event('change')); }
+    document.getElementById('boxCola').style.display = tipoMarcado.value !== 'audio' && !porOp ? '' : 'none';
+    document.getElementById('notaConsulta').textContent = existente ? '(obligatorio)' : '(opcional)';
+    document.getElementById('ayudaSinConsulta').style.display = existente ? 'none' : '';
+    document.getElementById('boxExistente').style.display = existente ? '' : 'none';
+    document.getElementById('boxNueva').style.display = existente ? 'none' : '';
+    // A una campaña existente también se puede programar: cada corrida le agrega los clientes nuevos (campana_fija).
+    document.getElementById('boxProgramar').style.display = '';
+    document.getElementById('ayudaProgramar').style.display = existente ? 'none' : '';
+    document.getElementById('ayudaProgramarExistente').style.display = existente ? '' : 'none';
+    pintarArchivos();   // muestra u oculta la operación de cada archivo
+    pintarOperaciones();
+    actualizarBotones();
+    if (origenExcel() && archivos.length) { invalidar(); validar(); }   // la operación de cada archivo cambia la base
+  }
+  document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', aplicarModo));
+
+  function mostrarResultado(ok, html) {
+    resultBox.className = 'result-box visible ' + (ok ? 'success' : 'error');
+    resultContent.innerHTML = html;
+  }
+
+  // Mientras un envío está en curso no se cambia de modo ni se puede crear, cargar o programar otra vez.
+  function bloquearModo(bloquear) {
+    enviando = bloquear;
+    document.querySelectorAll('input[name="modo"], input[name="origen"]').forEach(r => { r.disabled = bloquear; });
+    archivoEl.disabled = bloquear;
+    document.querySelectorAll('#listaArchivos select, #listaArchivos button').forEach(e => { e.disabled = bloquear; });
+    if (bloquear) {
+      btnCargar.disabled = true;
+      document.getElementById('btnProgramar').disabled = true;
+    } else {
+      actualizarBotones();
+    }
+  }
+
+  // Después de crear una campaña vacía: pasa a "campaña existente" con su ID para cargarle datos.
+  function usarCampanaExistente(id) {
+    if (enviando) return;
+    document.querySelector('input[name="modo"][value="existente"]').checked = true;
+    aplicarModo();
+    document.getElementById('campanaExistente').value = id;
+    (origenExcel() ? archivoEl : queryEl).focus();
+  }
+
+  // Desde Campañas EstaQ ("Cambiar registros"): /ivr/campanas?existente=ID&reemplazar=1
+  // (al terminar de cargar el script, cuando ya existen todas sus variables).
+  setTimeout(() => {
+    const p = new URLSearchParams(location.search);
+    if (p.get('ciclo')) { cargarDesdeCiclo(p.get('ciclo'), Number(p.get('parte') || 1)); return; }
+    if (p.get('tipificacion') === '1') { cargarDesdeTipificacion(p); return; }
+    if (p.get('reimpacto')) { cargarDesdeReimpacto(p); return; }
+    if (p.get('modo') === 'operacion') {   // /ivr/campanas?modo=operacion
+      document.querySelector('input[name="modo"][value="operacion"]').checked = true;
+      aplicarModo();
+      return;
+    }
+    const id = (p.get('existente') || '').replace(/\D/g, '');
+    if (!id) return;
+    usarCampanaExistente(id);
+    if (p.get('reemplazar') === '1') document.getElementById('reemplazarBase').checked = true;
+  }, 0);
+
+  // Desde Performance › Ciclo de clientes («Cargar»): /ivr/campanas?ciclo=<tarea>&parte=<k>.
+  // Pone la base de la tarea (el Excel del Ciclo, solo esa parte), el tipo, el nombre, el día y
+  // "Excluir ya cargados hoy" (apagado en la tarde); falta elegir skill o audio y cargar.
+  async function cargarDesdeCiclo(id, parte) {
+    try {
+      const r = await fetch(`/api/ciclo/tarea/${encodeURIComponent(id)}/carga`);
+      const plan = await r.json();
+      if (!r.ok || plan.error) throw new Error(plan.error || ('HTTP ' + r.status));
+      const pt = plan.partes.find(x => x.parte === parte) || plan.partes[0];
+      const rx = await fetch(`/api/ciclo/tarea/${encodeURIComponent(id)}/excel?parte=${pt.parte}`);
+      if (!rx.ok) throw new Error('no se pudo bajar la base de la tarea');
+      const blob = await rx.blob();
+      const archivo = new File([blob], `Ciclo_${pt.nombre.replace(/\s+/g, '_')}.xlsx`, { type: blob.type });
+      document.querySelector('input[name="origen"][value="excel"]').checked = true;
+      aplicarOrigen();
+      tipoMarcado.value = plan.tipo_marcado;
+      aplicarTipoMarcado();
+      if (plan.fecha_envio) {   // la campaña es del día de envío de la tarea (inicio y fin)
+        diaInicio.value = plan.fecha_envio;
+        diaInicio.dispatchEvent(new Event('change'));
+        const diaFinal = document.querySelector('[data-campo="DiaFinal"]');
+        diaFinal.value = plan.fecha_envio;
+        diaFinal.dispatchEvent(new Event('change'));
+      }
+      nombreInput.value = pt.sin_prefijo ? pt.nombre : `${PREFIJOS[plan.tipo_marcado]} ${pt.nombre}`;
+      nombreInput.dispatchEvent(new Event('input'));
+      switchDup.checked = plan.excluir_ya_cargados;
+      alcanceDup.value = 'general';   // el plan del Ciclo es contra todas las campañas de hoy
+      aplicarAlcance();
+      archivos.splice(0, archivos.length, { file: archivo, op: plan.operacion });
+      pintarArchivos();
+      invalidar();
+      if (typeof pintarAviso === 'function') pintarAviso();
+      await validar();
+      showToast(`Tarea del Ciclo «${plan.tarea}»${plan.partes.length > 1 ? ` · parte ${pt.parte} de ${plan.partes.length}` : ''}: `
+        + `${pt.registros} registros. Elige ${ ({ predictivo: 'la skill', doble_via: 'los dos audios y la cola de la operación (a donde pasa quien marca 1)' })[plan.tipo_marcado] || 'el audio' }, revisa el horario y carga.`, 'info', 10000);
+    } catch (e) {
+      showToast(`No se pudo traer la tarea del Ciclo: ${e.message}`, 'danger');
+    }
+  }
+
+  // Desde la Tipificación de una campaña (En vivo / Tablero › «Cargar en un Predictivo»):
+  // /ivr/campanas?tipificacion=1&campana=&desde=&hasta=&resultado=&estado= (o &sin=1). Pone la
+  // consulta de esos clientes (tipificacion_marcador.sql_clientes), el tipo Predictivo y un nombre,
+  // y valida; falta elegir la skill, revisar el horario y cargar.
+  async function cargarDesdeTipificacion(p) {
+    try {
+      const q = new URLSearchParams();
+      ['campana', 'campanas', 'todas', 'tipo', 'buscar', 'operacion', 'desde', 'hasta', 'resultado', 'estado', 'sin']
+        .forEach(k => { if (p.has(k)) q.set(k, p.get(k)); });
+      const r = await fetch('/api/ivr/tipificacion/consulta?' + q);
+      const d = await r.json();
+      if (!r.ok || !d.success) throw new Error(d.message || ('HTTP ' + r.status));
+      document.querySelector('input[name="origen"][value="sql"]').checked = true;
+      aplicarOrigen();
+      tipoMarcado.value = 'predictivo';
+      aplicarTipoMarcado();
+      queryEl.value = d.sql;
+      nombreInput.value = `${PREFIJOS.predictivo || 'PREDICTIVO'} ${d.nombre}`;
+      nombreInput.dispatchEvent(new Event('input'));
+      invalidar();
+      await validar();
+      showToast(`Clientes de «${d.tipificacion}» de ${d.alcance}: elige la skill, revisa el horario y carga.`, 'info', 10000);
+    } catch (e) {
+      showToast(`No se pudo traer la consulta de la tipificación: ${e.message}`, 'danger');
+    }
+  }
+
+  // Desde Seguimiento de procesos › Reimpacto (jtortiz 09/12/2026):
+  // /ivr/campanas?reimpacto=<tipo>&desde=&hasta=&campanas=&buscar=. Pone la consulta de esos clientes
+  // (seguimiento_procesos.sql_reimpacto, ya con los filtros de siempre), el tipo Predictivo y un nombre,
+  // y valida; falta elegir la skill, revisar el horario y cargar.
+  async function cargarDesdeReimpacto(p) {
+    try {
+      const q = new URLSearchParams();
+      ['desde', 'hasta', 'campanas', 'buscar'].forEach(k => { if (p.has(k)) q.set(k, p.get(k)); });
+      q.set('tipo', p.get('reimpacto'));
+      const r = await fetch('/api/ivr/seguimiento/reimpacto/consulta?' + q);
+      const d = await r.json();
+      if (!r.ok || !d.success) throw new Error(d.message || ('HTTP ' + r.status));
+      document.querySelector('input[name="origen"][value="sql"]').checked = true;
+      aplicarOrigen();
+      tipoMarcado.value = 'predictivo';
+      aplicarTipoMarcado();
+      queryEl.value = d.sql;
+      nombreInput.value = `${PREFIJOS.predictivo || 'PREDICTIVO'} ${d.nombre}`;
+      nombreInput.dispatchEvent(new Event('input'));
+      invalidar();
+      await validar();
+      showToast(`Reimpacto «${d.titulo}»: elige la skill, revisa el horario y carga.`, 'info', 10000);
+    } catch (e) {
+      showToast(`No se pudo traer la consulta del reimpacto: ${e.message}`, 'danger');
+    }
+  }
+
+  function escaparHtml(texto) {
+    const div = document.createElement('div');
+    div.textContent = texto ?? '';
+    return div.innerHTML;
+  }
+
+  // Abierta con «Cargar» del Ciclo: la descripción para la Bitácora es la de la tarea (no se escribe).
+  if (new URLSearchParams(location.search).get('ciclo')) {
+    ['bitacoraObjetivo', 'bitacoraDescripcion'].forEach(id => { document.getElementById(id).disabled = true; });
+    document.getElementById('bitacoraDescripcion').placeholder = 'Se toma la descripción de la tarea del Ciclo de cliente';
+    document.getElementById('bitacoraDelCiclo').hidden = false;
+  }
+
+  // Arma el FormData de /api/ivr/cargar y /api/ivr/programar; null si falta algo (ya avisó).
+  function armarFormulario(programar) {
+    // Programar a una campaña existente: va su ID (campana_existente) y no los datos de una campaña nueva.
+    const existente = modoExistente();
+    if (programar && existente && document.getElementById('reemplazarBase').checked) {
+      showToast('Programar no reemplaza la base: apaga «Reemplazar la base» (cada corrida agrega solo los clientes que no están en la campaña).', 'warning');
+      return null;
+    }
+    const sinRegistros = !programar && soloCrear();
+    const fd = new FormData();
+    fd.append('usuario', document.getElementById('usuario').value.trim());
+    fd.append('avisar_a', avisarA());
+    // Abierta con «Cargar» del Ciclo: el correo lleva la descripción de esa tarea (el servidor revisa que los clientes sean suyos).
+    const tareaCiclo = new URLSearchParams(location.search).get('ciclo');
+    if (tareaCiclo) fd.append('ciclo_tarea', tareaCiclo);
+    // Bitácora de campañas EstaQ: descripción y objetivo (la hipótesis y «Quién» los pone el servidor).
+    fd.append('bitacora_objetivo', document.getElementById('bitacoraObjetivo').value);
+    fd.append('bitacora_descripcion', document.getElementById('bitacoraDescripcion').value.trim());
+
+    if (sinRegistros) {
+      // Solo la campaña: sin registros ni columnas.
+      fd.append('solo_crear', 'true');
+    } else {
+      // Programar siempre es con consulta (vuelve a correrla a esa hora).
+      if (!programar && origenExcel()) agregarArchivos(fd);
+      else fd.append('query', queryEl.value.trim());
+      if (!agregarAlcance(fd)) return null;
+      const mapeo = {};
+      document.querySelectorAll('#mapeo select').forEach(sel => { if (sel.value) mapeo[sel.dataset.destino] = sel.value; });
+      if (!mapeo['Telefono 1']) { showToast('Asigna la columna de Telefono 1', 'warning'); return null; }
+      fd.append('mapeo', JSON.stringify(mapeo));
+    }
+
+    if (existente) {
+      const id = document.getElementById('campanaExistente').value.trim();
+      if (!id) { showToast('Escribe el ID de la campaña existente', 'warning'); return null; }
+      fd.append('campana_existente', id);
+      if (document.getElementById('reemplazarBase').checked) fd.append('reemplazar', 'true');
+    } else {
+      const tipo = tipoMarcado.value;
+      const campos = {};
+      // Al programar, el día y la hora los pone la fecha programada.
+      const invalido = Array.from(document.querySelectorAll('#boxNueva input[data-campo]'))
+        .filter(el => !programar || !['DiaInicio', 'DiaFinal', 'HoraInicio'].includes(el.dataset.campo))
+        .find(el => !el.checkValidity());
+      if (invalido) {
+        // Si el campo está en un paso oculto el navegador no muestra nada: se avisa con su nombre.
+        const nombreCampo = invalido.closest('.form-group, .mb-3, div')?.querySelector('label')?.textContent?.trim() || invalido.dataset.campo;
+        showToast(`Revisa el campo "${nombreCampo}": ${invalido.validationMessage || 'falta o no es válido'}`, 'warning');
+        invalido.reportValidity();
+        return null;
+      }
+      document.querySelectorAll('#boxNueva [data-campo]').forEach(el => {
+        campos[el.dataset.campo] = el.type === 'checkbox' ? (el.checked ? 'on' : '') : el.value;
+      });
+      if (!campos.Nombre.trim()) { showToast('El nombre de la campaña es obligatorio', 'warning'); return null; }
+      if (!programar && !campos.HoraInicio) { showToast('Define la hora de inicio', 'warning'); return null; }
+      const conAudio = tipo !== 'predictivo';  // Predictivo pasa directo a la skill, sin audio
+      const conAudioIVR = tipo === 'doble_via' || tipo === 'triple_via';
+      // Cada audio sale de un .wav subido o de un texto con voz (voces).
+      const voces = vocesActivas();
+      const sinTexto = Object.entries(voces).find(([, c]) => !c.texto);
+      if (sinTexto) { showToast(`Escribe el texto que dice la voz (${sinTexto[0] === 'AudioIVR' ? 'audio IVR' : 'audio a reproducir'})`, 'warning'); return null; }
+      if (vocesConVariables(voces) && (programar || porOperacionActivo())) {
+        showToast(programar ? 'Programar todavía no admite variables en el audio: usa un texto fijo o carga ahora.'
+                            : 'Una campaña por operación todavía no admite variables en el audio: usa un texto fijo.', 'warning');
+        return null;
+      }
+      const audio = document.getElementById('AudioInicial').files[0];
+      if (conAudio && !voces.AudioInicial && !audio) { showToast('Selecciona el audio a reproducir o genéralo con voz', 'warning'); return null; }
+      const audioIVR = document.getElementById('AudioIVR').files[0];
+      if (tipo !== 'audio' && porOperacionActivo() && !programar) {
+        delete campos.ColaDestino;  // cada operación lleva la suya (skills)
+        const skills = skillsElegidas();
+        if (!Object.keys(skills).length) { showToast('Elige la skill de al menos una operación (paso 3)', 'warning'); return null; }
+        fd.append('skills', JSON.stringify(skills));
+      } else if (tipo !== 'audio' && !campos.ColaDestino) {
+        showToast(tipo === 'predictivo' ? 'Elige la skill' : 'Elige la cola destino', 'warning'); return null;
+      }
+      if (conAudioIVR && !voces.AudioIVR && !audioIVR) { showToast('Selecciona el audio IVR o genéralo con voz', 'warning'); return null; }
+      if (tipo === 'triple_via' && (!campos.WPDesde || !campos.WPDestino)) {
+        showToast('Elige el celular y la plantilla de WhatsApp', 'warning'); return null;
+      }
+      fd.append('tipo_marcado', tipo);
+      fd.append('campos', JSON.stringify(campos));
+      if (conAudio && !voces.AudioInicial) fd.append('AudioInicial', audio);
+      if (conAudioIVR && !voces.AudioIVR) fd.append('AudioIVR', audioIVR);
+      if (Object.keys(voces).length) fd.append('voces', JSON.stringify(voces));
+    }
+    return fd;
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (enviando) return;
+    const existente = modoExistente();
+    const sinRegistros = soloCrear();
+    if (!sinRegistros && !validado) { showToast(motivoSinValidar(), 'warning'); return; }
+
+    const fd = armarFormulario(false);
+    if (!fd) return;
+    if (porOperacionActivo()) { await cargarPorOperacion(fd); return; }
+
+    const total = document.getElementById('statAEnviar').textContent;
+    const reemplazar = existente && document.getElementById('reemplazarBase').checked;
+    const idExistente = document.getElementById('campanaExistente').value.trim();
+    // Audio con variables: una campaña por mensaje distinto (la validación ya los contó).
+    const porMensaje = !existente && vocesConVariables(vocesActivas());
+    if (porMensaje && errorVoz) { showToast(errorVoz, 'warning'); return; }
+    // Si el texto cambió después de validar no hay cuenta: se avisa y el servidor la hace al cargar.
+    const pregunta = sinRegistros ? `¿Crear la campaña ${nombreFinal()} en EstaQ sin registros?`
+                   : reemplazar ? `¿Borrar TODOS los registros de la campaña #${idExistente} en EstaQ y cargar ${total} registros nuevos? No se puede deshacer.`
+                   : porMensaje && !gruposVoz
+                     ? `¿Crear la campaña y cargar ${total} registros en EstaQ?\n\nEl audio lleva variables: si salen mensajes distintos se crea una campaña por mensaje (máximo ${MAX_GRUPOS_VOZ}).`
+                   : porMensaje && gruposVoz.length > 1
+                     ? `¿Crear ${gruposVoz.length} campañas en EstaQ (una por mensaje) y cargar ${total} registros?\n\n`
+                       + gruposVoz.map(g => `• ${g.etiqueta}: ${Number(g.registros).toLocaleString()} registros`).join('\n')
+                       + '\n\nCada campaña usa sus propias líneas.'
+                   : `¿${existente ? 'Cargar' : 'Crear la campaña y cargar'} ${total} registros en EstaQ?`;
+    if (!confirm(pregunta)) return;
+
+    setLoading(btnCargar, true);
+    bloquearModo(true);
+    try {
+      const resp = await fetch('/api/ivr/cargar', { method: 'POST', body: fd });
+      const data = await leerJson(resp);
+      if (data.por_mensaje) {  // audio con variables: el resultado de cada campaña
+        const filas = data.resultados.map(r => `<tr><td><b>${escaparHtml(r.etiqueta)}</b><div class="sug">${escaparHtml(r.texto || '')}</div></td>
+          <td>${r.campana_id ? '#' + escaparHtml(r.campana_id) + ' · ' : ''}${escaparHtml(r.campana_nombre || '')}</td>
+          <td>${r.success ? '✅ ' + Number(r.enviados).toLocaleString() + ' enviados' + (r.total_en_campana != null ? ` (EstaQ: ${Number(r.total_en_campana).toLocaleString()})` : '')
+                          : '❌ ' + escaparHtml(r.message)}</td></tr>`).join('');
+        mostrarResultado(data.success, `<strong>${data.success ? '✅' : '❌'} ${escaparHtml(data.message)}</strong>
+          <table class="ivr-ops" style="margin-top:8px;"><thead><tr><th>Mensaje</th><th>Campaña</th><th>Resultado</th></tr></thead><tbody>${filas}</tbody></table>
+          <div style="margin-top:8px;">📋 Total base: ${data.records_fetched} · 🚫 Lista negra: ${data.records_blocked} · Inválidos: ${data.invalidos} · Duplicados: ${data.duplicados}</div>`);
+        showToast(data.message, data.success ? 'success' : 'danger');
+        return;
+      }
+      if (!data.success) throw new Error(data.message || 'Error en el cargue');
+      const div = document.createElement('div');
+      div.textContent = data.message;
+      if (data.sin_registros) {
+        mostrarResultado(true, `<strong>✅ ${div.innerHTML}</strong>
+          <div style="margin-top:10px;">Para cargarle datos usa "Cargar a una campaña existente" con el ID ${escaparHtml(data.campana_id)}.
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="btnCargarAhora" style="margin-left:8px;">
+              <i class="fas fa-upload"></i> Cargarle registros ahora</button></div>`);
+        document.getElementById('btnCargarAhora').addEventListener('click', () => usarCampanaExistente(data.campana_id));
+        showToast(data.message, 'success');
+        return;
+      }
+      mostrarResultado(true, `
+        <strong>✅ ${div.innerHTML}</strong>
+        <div style="margin-top:10px;">
+          📋 Total base: ${data.records_fetched}<br>
+          📤 Enviados: ${data.records_sent}<br>
+          🚫 Lista negra: ${data.records_blocked} · Inválidos: ${data.invalidos} · Duplicados: ${data.duplicados}<br>
+          📞 Registros en la campaña según EstaQ: ${data.total_en_campana ?? 'no disponible'}
+        </div>`);
+      showToast(data.message, 'success');
+    } catch (err) {
+      const div = document.createElement('div');
+      div.textContent = err.message;
+      mostrarResultado(false, '❌ ' + div.innerHTML);
+      showToast(err.message, 'danger');
+    } finally {
+      setLoading(btnCargar, false);
+      bloquearModo(false);
+      cargarHistorial();
+    }
+  });
+
+  // Una campaña por operación: confirma la lista y muestra el resultado de cada una.
+  async function cargarPorOperacion(fd) {
+    if (!operaciones) { showToast(origenExcel() ? 'Elige la operación de cada archivo.' : 'La base no trae Operado_Por__c: agrégala a la consulta para separar por operación.', 'warning'); return; }
+    const skills = skillsElegidas();
+    const elegidas = operaciones.filter(g => skills[g.clave]);
+    const etiquetaSkill = v => (opcionesCola.find(([x]) => x === v) || [v, v])[1];
+    const lista = elegidas.map(g => `• ${nombreFinal(nombreOperacion(g.etiqueta))}: ${Number(g.registros).toLocaleString()} registros → ${etiquetaSkill(skills[g.clave])}`).join('\n');
+    const sin = operaciones.filter(g => !skills[g.clave]).map(g => g.clave);
+    if (!confirm(`¿Crear ${elegidas.length} campaña${elegidas.length === 1 ? '' : 's'} en EstaQ y cargarlas?\n\n${lista}` +
+                 (sin.length ? `\n\nSin skill, no se cargan: ${sin.join(', ')}` : ''))) return;
+    setLoading(btnCargar, true);
+    bloquearModo(true);
+    try {
+      const resp = await fetch('/api/ivr/cargar-por-operacion', { method: 'POST', body: fd });
+      const data = await leerJson(resp);
+      if (!data.resultados) throw new Error(data.message || 'Error en el cargue');
+      const filas = data.resultados.map(r => `<tr><td><b>${escaparHtml(r.clave)}</b></td>
+        <td>${r.campana_id ? '#' + escaparHtml(r.campana_id) + ' · ' : ''}${escaparHtml(r.campana_nombre || '')}</td>
+        <td>${r.success ? '✅ ' + Number(r.enviados).toLocaleString() + ' enviados' + (r.total_en_campana != null ? ` (EstaQ: ${Number(r.total_en_campana).toLocaleString()})` : '')
+                        : '❌ ' + escaparHtml(r.message)}</td></tr>`).join('');
+      mostrarResultado(data.success, `<strong>${data.success ? '✅' : '❌'} ${escaparHtml(data.message)}</strong>
+        <table class="ivr-ops" style="margin-top:8px;"><thead><tr><th>Operación</th><th>Campaña</th><th>Resultado</th></tr></thead><tbody>${filas}</tbody></table>
+        <div style="margin-top:8px;">📋 Total base: ${data.records_fetched} · 🚫 Lista negra: ${data.records_blocked} · Inválidos: ${data.invalidos} · Duplicados: ${data.duplicados}</div>`);
+      showToast(data.message, data.success ? 'success' : 'danger');
+    } catch (err) {
+      mostrarResultado(false, '❌ ' + escaparHtml(err.message));
+      showToast(err.message, 'danger');
+    } finally {
+      setLoading(btnCargar, false);
+      bloquearModo(false);
+      cargarHistorial();
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // PROGRAMAR: una vez o todos los días (como Robot, sin hora de terminar)
+  // ══════════════════════════════════════════════════════════════════
+  const $p = id => document.getElementById(id);
+  const hoyIso = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+  const fechaCorta = iso => { const [a, m, d] = iso.split('-'); return `${d}/${m}/${a}`; };
+  const esDiaria = () => $p('progRepetir').value === 'diaria';
+  // Cada N minutos (vueltas) en "Todos los días".
+  const intervalo = IntervaloProgramacion($p('intervaloIvr'), $p('progHoraRecurrente'), { accion: 'carga', horasFijas: true });
+
+  // Texto de cuándo va a cargar (también se usa en la confirmación).
+  function textoCuando() {
+    if (esDiaria()) {
+      const hora = $p('progHoraRecurrente').value;
+      if (!hora) return '';
+      const vueltas = intervalo.valores();
+      let txt = vueltas.cada_minutos === 'horas'
+        ? `Todos los días a las ${(vueltas.horas_vueltas || '').split(',').join(', ')} (una sola campaña al día)`
+        : vueltas.cada_minutos ? `Cada ${vueltas.cada_minutos} min de ${hora} a ${vueltas.hora_fin}` : `Todos los días a las ${hora}`;
+      txt += ` desde ${fechaCorta($p('progFechaInicio').value || hoyIso())}`;
+      txt += $p('progFechaFin').value ? ` hasta ${fechaCorta($p('progFechaFin').value)}` : ' sin fecha final';
+      return txt + ' (se saltan domingos y festivos)';
+    }
+    if (!$p('progFecha').value || !$p('progHora').value) return '';
+    return `Una vez, el ${fechaCorta($p('progFecha').value)} a las ${$p('progHora').value}`;
+  }
+  function mostrarRepetir() {
+    document.querySelectorAll('.prog-una').forEach(el => { el.style.display = esDiaria() ? 'none' : ''; });
+    document.querySelectorAll('.prog-diaria').forEach(el => { el.style.display = esDiaria() ? '' : 'none'; });
+    $p('progCuando').textContent = textoCuando();
+  }
+  $p('progFecha').value = $p('progFechaInicio').value = hoyIso();
+  ['progRepetir', 'progFecha', 'progHora', 'progFechaInicio', 'progHoraRecurrente', 'progFechaFin'].forEach(id => {
+    $p(id).addEventListener('change', mostrarRepetir);
+    $p(id).addEventListener('input', mostrarRepetir);
+  });
+  $p('intervaloIvr').addEventListener('change', mostrarRepetir);
+  $p('intervaloIvr').addEventListener('input', mostrarRepetir);
+  mostrarRepetir();
+
+  const btnProgramar = document.getElementById('btnProgramar');
+  btnProgramar.addEventListener('click', async () => {
+    if (enviando) return;
+    if (origenExcel()) { showToast('Programar solo funciona con consulta SQL: el Excel se carga de una vez.', 'warning'); return; }
+    if (!validado) { showToast('Valida la consulta primero', 'warning'); return; }
+    if (esDiaria() && !$p('progHoraRecurrente').value) { showToast('Elige la hora de inicio', 'warning'); return; }
+    if (!esDiaria() && (!$p('progFecha').value || !$p('progHora').value)) { showToast('Elige la fecha y la hora de inicio', 'warning'); return; }
+    if (esDiaria() && $p('progFechaFin').value && $p('progFechaFin').value < ($p('progFechaInicio').value || hoyIso())) {
+      showToast("La fecha 'Hasta' es anterior a 'Desde'", 'warning'); return;
+    }
+    if (esDiaria() && intervalo.error()) { showToast(intervalo.error(), 'warning'); return; }
+    const fd = armarFormulario(true);
+    if (!fd) return;
+    if (esDiaria()) {
+      fd.append('repetir', 'diaria');
+      fd.append('hora_inicio', $p('progHoraRecurrente').value);
+      fd.append('fecha_inicio', $p('progFechaInicio').value || hoyIso());
+      if ($p('progFechaFin').value) fd.append('fecha_fin', $p('progFechaFin').value);
+      Object.entries(intervalo.valores()).forEach(([k, v]) => { if (v !== null && v !== '') fd.append(k, v); });
+    } else {
+      fd.append('repetir', 'una');
+      fd.append('fecha_programada', `${$p('progFecha').value}T${$p('progHora').value}`);
+    }
+    fd.append('descripcion_correo', $p('progDescCorreo').value.trim());
+    const destinoProg = modoExistente()
+      ? ` A esa hora se vuelve a correr la consulta y se agregan a la campaña existente #${document.getElementById('campanaExistente').value.trim()} solo los clientes que no están en ella (no se crea campaña).`
+      : ' A esa hora se vuelve a correr la consulta.';
+    if (!confirm(`¿Programar el cargue? ${textoCuando()}.${destinoProg}`)) return;
+    setLoading(btnProgramar, true);
+    bloquearModo(true);
+    try {
+      const data = await leerJson(await fetch('/api/ivr/programar', { method: 'POST', body: fd }));
+      if (!data.success) throw new Error(data.message || 'No se pudo programar');
+      const div = document.createElement('div');
+      div.textContent = data.message;
+      mostrarResultado(true, `<strong>🗓️ ${div.innerHTML}</strong> <a href="/ivr/programaciones">Ver programaciones</a>`);
+      showToast(data.message, 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      setLoading(btnProgramar, false);
+      bloquearModo(false);
+    }
+  });
+
+  // ══════════════════════════════════════════════════════════════════
+  // HISTORIAL DE CARGUES Y POSITIVOS
+  // ══════════════════════════════════════════════════════════════════
+  const historialBody = document.getElementById('historialBody');
+  const TIPO_TEXTO = { audio: 'Audio', doble_via: 'Doble vía', triple_via: 'Triple vía', predictivo: 'Predictivo' };
+  const ESTADO_CARGUE = {
+    cargado: ['badge badge-success', 'Cargado'],
+    creada: ['badge badge-info', 'Creada sin registros'],
+    error: ['badge badge-danger', 'Error'],
+  };
+
+  // IDs de las campañas del historial, para elegirlos en "campaña existente".
+  function llenarCampanasRecientes(cargues) {
+    const lista = document.getElementById('campanasRecientes');
+    lista.innerHTML = '';
+    const vistas = new Set();
+    cargues.forEach(c => {
+      if (!c.campana_id || c.estado === 'error' || vistas.has(c.campana_id)) return;
+      vistas.add(c.campana_id);
+      lista.appendChild(new Option(`${c.campana_nombre || ''} (${TIPO_TEXTO[c.tipo_marcado] || '—'})`, c.campana_id));
+    });
+  }
+
+  function celda(texto) {
+    const td = document.createElement('td');
+    td.textContent = texto ?? '';
+    return td;
+  }
+
+  async function cargarHistorial() {
+    try {
+      const resp = await fetch('/api/ivr/cargues?limit=20');
+      const data = await leerJson(resp);
+      if (!data.success) throw new Error(data.message || 'Error leyendo el historial');
+      historialBody.innerHTML = '';
+      llenarCampanasRecientes(data.cargues);
+      if (!data.cargues.length) {
+        historialBody.innerHTML = '<tr><td colspan="8" class="text-muted">Todavía no hay cargues.</td></tr>';
+        return;
+      }
+      data.cargues.forEach(c => {
+        const tr = document.createElement('tr');
+        tr.id = 'cargue-' + c.id;
+        if (location.hash === '#cargue-' + c.id) tr.style.background = 'var(--primary-light)';
+        tr.appendChild(celda(c.fecha));
+        tr.appendChild(celda(c.campana_id ? `#${c.campana_id}${c.campana_nombre ? ' · ' + c.campana_nombre : ''}` : '—'));
+        const tdTipo = celda(TIPO_TEXTO[c.tipo_marcado] || '—');
+        if (c.programacion_id) tdTipo.appendChild(Object.assign(document.createElement('div'),
+          { className: 'text-muted small', textContent: `Programación #${c.programacion_id}` }));
+        tr.appendChild(tdTipo);
+        tr.appendChild(celda(c.enviados));
+        const tdEstado = document.createElement('td');
+        const badge = document.createElement('span');
+        const [claseEstado, textoEstado] = ESTADO_CARGUE[c.estado] || ESTADO_CARGUE.error;
+        badge.className = claseEstado;
+        badge.textContent = textoEstado;
+        if (c.mensaje_estaq) badge.title = c.mensaje_estaq;
+        tdEstado.appendChild(badge);
+        tr.appendChild(tdEstado);
+        tr.appendChild(celda(c.usuario || '—'));
+        const tdPos = celda('—');
+        tdPos.id = 'pos-' + c.id;
+        tr.appendChild(tdPos);
+        const tdAcc = document.createElement('td');
+        if (c.estado === 'cargado') {
+          const acciones = document.createElement('div');
+          acciones.className = 'acciones-fila';
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-accion';
+          btn.innerHTML = '<i class="fas fa-search"></i> Resultados';
+          btn.addEventListener('click', () => verResultados(c.id, btn));
+          const xlsx = document.createElement('a');
+          xlsx.className = 'btn-accion';
+          xlsx.href = `/api/ivr/cargues/${c.id}/resultados?formato=xlsx`;
+          xlsx.title = 'Positivos y no positivos en Excel';
+          xlsx.innerHTML = '<i class="fas fa-file-excel"></i> Excel';
+          acciones.append(btn, xlsx);
+          tdAcc.appendChild(acciones);
+        }
+        tr.appendChild(tdAcc);
+        historialBody.appendChild(tr);
+      });
+      const marcado = location.hash && document.getElementById(location.hash.slice(1));
+      if (marcado) marcado.scrollIntoView({ block: 'center' });
+    } catch (err) {
+      historialBody.innerHTML = '';
+      const tr = document.createElement('tr');
+      const td = celda('❌ ' + err.message);
+      td.colSpan = 8;
+      tr.appendChild(td);
+      historialBody.appendChild(tr);
+    }
+  }
+
+  async function verResultados(id, btn) {
+    setLoading(btn, true);
+    try {
+      const resp = await fetch(`/api/ivr/cargues/${id}/resultados`);
+      const data = await leerJson(resp);
+      if (!data.success) throw new Error(data.message || 'Error consultando resultados');
+      document.getElementById('pos-' + id).textContent =
+        `${data.total_positivos} positivos · ${data.total_no_positivos} no positivos (de ${data.total})` +
+        (data.aviso ? ' ⚠️ puede estar incompleto' : '');
+      if (data.aviso) showToast(data.aviso, 'warning');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      setLoading(btn, false);
+    }
+  }
+
+  // ---------- Correo con los clientes (aviso de campañas de Analítica) ----------
+  // Va solo a los correos marcados; se marca solo el líder de la operación del nombre
+  // (bitacora.avisos.lideres). Si no queda nadie marcado, el servidor usa el líder de la
+  // operación y, si no tiene, bitacora.avisos.para.
+  const AVISO = {{ aviso_analitica | tojson }};
+  const patronAnalitica = new RegExp(AVISO.patron, 'i');
+  const codigosOperacion = AVISO.codigos.map(([p, op]) => [new RegExp(p, 'i'), op]);
+  const operacionDe = n => (codigosOperacion.find(([r]) => r.test(n || '')) || [null, 'OTROS'])[1];
+  const escAviso = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  let avisoTocado = false;   // si la persona marca o desmarca, la selección ya no cambia sola
+  function pintarAviso() {
+    const card = document.getElementById('avisoAnaliticaCard');
+    card.hidden = !AVISO.activo;
+    if (!AVISO.activo) return;
+    const nombre = nombreInput.value, op = operacionDe(nombre), porOp = porOperacionActivo();
+    const lista = document.getElementById('avisoAnaliticaLista');
+    const marcados = new Set([...lista.querySelectorAll('input:checked')].map(i => i.value));
+    // Se marcan solos los líderes: el de la operación del nombre o, con varias campañas por
+    // operación, los de las operaciones que trae la base validada.
+    const opsAviso = porOp ? (operaciones || []).map(g => g.operacion) : [op];
+    if (!avisoTocado) { marcados.clear(); opsAviso.forEach(o => (AVISO.lideres[o] || []).forEach(c => marcados.add(c))); }
+    document.getElementById('avisoAnaliticaEstado').innerHTML = modoExistente()
+      ? 'Se envía si la campaña es de Analítica (una palabra del nombre empieza por ANAL).'
+      : patronAnalitica.test(nombre)
+        ? `Campaña de Analítica · operación <b>${escAviso(op)}</b>. El Excel con Contacto__c y teléfonos va solo a los marcados.`
+        : 'El nombre no es de Analítica (ninguna palabra empieza por ANAL): no se envía correo.';
+    // Un renglón por correo: un líder de varias operaciones (p. ej. RBK y RECAUDO) sale una vez.
+    const porCorreo = {};
+    Object.entries(AVISO.lideres).forEach(([o, cs]) => cs.forEach(c => (porCorreo[c] = porCorreo[c] || []).push(o)));
+    const ccoDe = ops => ops.filter(o => (AVISO.cco[o] || []).length).map(o => `Cco ${AVISO.cco[o].join(', ')} (${o})`).join(' · ');
+    lista.innerHTML = Object.entries(porCorreo).map(([c, ops]) => `<label style="display:flex;gap:6px;align-items:center;margin:2px 0;font-weight:400;">
+        <input type="checkbox" value="${escAviso(c)}" ${marcados.has(c) ? 'checked' : ''}> ${escAviso(c)}
+        <span style="color:var(--text-3);">· ${escAviso(ops.join(', '))}${ccoDe(ops) ? ' · ' + escAviso(ccoDe(ops)) : ''}</span></label>`).join('')
+      || '<span style="color:var(--text-3);">Aún no hay líderes en config.json (bitacora.avisos.lideres).</span>';
+    const defecto = AVISO.por_defecto.join(', ') || 'nadie';
+    document.getElementById('avisoAnaliticaNota').textContent = porOp
+      ? `Varias campañas por operación: cada campaña le llega solo al líder marcado de su operación; un correo escrito a mano recibe todas. Operación sin líder: ${defecto}.`
+      : `Si no marcas a nadie, va al líder de la operación; si no tiene líder: ${defecto}.`;
+    if (!AVISO.enviar_a_lideres) {
+      document.getElementById('avisoAnaliticaNota').textContent =
+        `En prueba: a quien marques o escribas aquí le llega, con copia a ${defecto}. Si no marcas a nadie, llega solo a ${defecto} y dice quién sería el encargado.`;
+    }
+  }
+  function avisarA() {
+    const marcados = [...document.querySelectorAll('#avisoAnaliticaLista input:checked')].map(i => i.value);
+    const otros = document.getElementById('avisoAnaliticaOtros').value.split(/[,;\s]+/).filter(Boolean);
+    return marcados.concat(otros).join(',');
+  }
+  document.getElementById('avisoAnaliticaLista').addEventListener('change', () => { avisoTocado = true; });
+  nombreInput.addEventListener('input', pintarAviso);
+  document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', pintarAviso));
+  document.getElementById('porOperacion').addEventListener('change', pintarAviso);
+  tipoMarcado.addEventListener('change', pintarAviso);
+  pintarAviso();
+
+  document.getElementById('btnRefrescarHistorial').addEventListener('click', cargarHistorial);
+  aplicarModo();
+  aplicarOrigen();  // también invalida: el navegador puede devolver la consulta o el archivo al recargar
+  cargarHistorial();
+})();
+</script>
+{% endblock %}

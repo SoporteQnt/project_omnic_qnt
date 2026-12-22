@@ -1,20 +1,21 @@
 import csv
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import shutil
 import threading
 from collections import deque
 import requests
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from flask import Flask
+from flask import Flask, current_app
 from database import db, init_db, Campaign, ScheduledCSV, APIEndpoint, ScheduledQuery
 from auto_campaigns import check_auto_campaigns_schedule
 from werkzeug.utils import secure_filename
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
-from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.cron import CronTrigger  # 🔥 CORREGIDO: sin timedelta
 from bigquery import count_query_results, escribir_resultados_campana
 from conexion_bigquery import client, get_bigquery_client
 from general_params import (
@@ -22,7 +23,11 @@ from general_params import (
     get_console_message_interval_seconds,
     get_log_retention_hours,
 )
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
 from servers import get_server
+import registro_logs
 
 # - ScheduledCSV: Modelo para tareas CSV programadas
 # - APIEndpoint: Modelo para endpoints API configurables
@@ -97,31 +102,120 @@ def get_authorization_headers(server_name: str | None = None):
 LOG_FORMAT = "%(asctime)s - %(levelname)s - %(message)s"
 LOG_DATEFMT = "%Y-%m-%d %H:%M:%S"
 LOG_MAX_LINES = 3000
+# app_log.txt: todo lo que sale en consola; 5 MB por archivo, 10 respaldos
+# (app_log.txt.1 ... .10), ~50 MB en total.
+APP_LOG_FILE = BASE_DIR / "app_log.txt"
+APP_LOG_MAX_BYTES = 5 * 1024 * 1024
+APP_LOG_BACKUPS = 10
 ACTIVITY_LOG_MAX_LINES = 300
 _log_io_lock = threading.Lock()
 _activity_log: deque[str] = deque(maxlen=ACTIVITY_LOG_MAX_LINES)
 _activity_lock = threading.Lock()
 
 
+# ============================================================
+# NUEVO: ActivityLogHandler para capturar logs automáticamente
+# ============================================================
+class ActivityLogHandler(logging.Handler):
+    """Envía los logs al panel del dashboard mediante _activity_log."""
+
+    def emit(self, record):
+        try:
+            message = self.format(record)
+
+            with _activity_lock:
+                _activity_log.append(message)
+
+        except Exception:
+            self.handleError(record)
+
+
 def _configure_logging() -> None:
     formatter = logging.Formatter(LOG_FORMAT, datefmt=LOG_DATEFMT)
 
+    # logs/ (registro_logs.py): consola y errores en .txt. Antes del StreamHandler,
+    # para que la consola de logging también quede en logs/consola.
+    registro_logs.instalar()
+
     root = logging.getLogger()
     root.setLevel(logging.INFO)
-    if not any(isinstance(h, logging.StreamHandler) for h in root.handlers):
+
+    # -----------------------------
+    # Consola
+    # -----------------------------
+    if not any(
+        isinstance(h, logging.StreamHandler)
+        and not isinstance(h, logging.FileHandler)
+        for h in root.handlers
+    ):
         console = logging.StreamHandler()
         console.setFormatter(formatter)
         root.addHandler(console)
 
+    # -----------------------------
+    # Dashboard (NUEVO)
+    # -----------------------------
+    if not any(
+        isinstance(h, ActivityLogHandler)
+        for h in root.handlers
+    ):
+        activity_handler = ActivityLogHandler()
+        activity_handler.setFormatter(formatter)
+        root.addHandler(activity_handler)
+
+    # -----------------------------
+    # Archivo con todo lo de la consola (scanner, cargas Wolkvox, errores).
+    # El tablero solo guarda en memoria las últimas líneas (~1 hora) y se
+    # borra al reiniciar; este archivo queda como historial. Rota por tamaño.
+    # -----------------------------
+    if not any(
+        isinstance(h, RotatingFileHandler)
+        and Path(h.baseFilename).resolve() == APP_LOG_FILE.resolve()
+        for h in root.handlers
+    ):
+        app_file_handler = RotatingFileHandler(
+            str(APP_LOG_FILE),
+            maxBytes=APP_LOG_MAX_BYTES,
+            backupCount=APP_LOG_BACKUPS,
+            encoding="utf-8",
+        )
+        app_file_handler.setFormatter(formatter)
+        root.addHandler(app_file_handler)
+
+    # logs/errores: advertencias y errores de todo el código, con traceback.
+    if not any(isinstance(h, registro_logs._ManejadorErrores) for h in root.handlers):
+        root.addHandler(registro_logs.manejador_errores())
+
+    # ==================================================
+    # LOGGER EXECUTION
+    # ==================================================
     execution_logger = logging.getLogger("execution")
     execution_logger.setLevel(logging.INFO)
     execution_logger.propagate = False
-    if not any(isinstance(h, logging.FileHandler) for h in execution_logger.handlers):
-        file_handler = logging.FileHandler(str(LOG_FILE), encoding="utf-8")
+
+    if not any(
+        isinstance(h, logging.FileHandler)
+        for h in execution_logger.handlers
+    ):
+        file_handler = logging.FileHandler(
+            str(LOG_FILE),
+            encoding="utf-8"
+        )
+
         file_handler.setFormatter(formatter)
         execution_logger.addHandler(file_handler)
 
-    for noisy in ("apscheduler", "apscheduler.scheduler", "werkzeug"):
+    if not any(isinstance(h, registro_logs._ManejadorErrores) for h in execution_logger.handlers):
+        execution_logger.addHandler(registro_logs.manejador_errores())
+
+    # ==================================================
+    # LOGGERS RUIDOSOS
+    # ==================================================
+    for noisy in (
+        "apscheduler",
+        "apscheduler.scheduler",
+        "werkzeug"
+    ):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
@@ -189,19 +283,55 @@ def _attach_execution_log_handler():
     execution_logger.addHandler(handler)
 
 
+def _clave_sesiones():
+    """
+    Clave para firmar las sesiones (login): variable de entorno SECRET_KEY o
+    "secret_key" de config.json. Si no hay, se genera una al azar y cada
+    reinicio cierra las sesiones abiertas.
+    """
+    clave = os.environ.get("SECRET_KEY", "").strip()
+    if not clave:
+        try:
+            with CONFIG_FILE.open("r", encoding="utf-8") as f:
+                clave = str(json.load(f).get("secret_key") or "").strip()
+        except Exception:
+            clave = ""
+    if not clave:
+        import secrets
+        clave = secrets.token_hex(32)
+        logger.warning("⚠️ Sin secret_key en config.json ni SECRET_KEY: se usa una clave al azar "
+                       "y las sesiones se cierran en cada reinicio.")
+    return clave
+
+
 app = Flask(__name__)
 app.config["JSON_SORT_KEYS"] = False
-app.config["SECRET_KEY"] = "change-this-secret-key"
+app.config["SECRET_KEY"] = _clave_sesiones()
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+# Sin tiempo de sesión en la práctica (bcrodriguez 23/11/2026: «me toca estar iniciando sesión»):
+# la cookie se renueva en cada petición, así que solo se cierra con Salir, un año sin entrar, un
+# cambio de secret_key o si el usuario queda inactivo.
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=365)
 app.config["UPLOAD_FOLDER"] = str(UPLOAD_FOLDER)
 app.config["DOWNLOAD_FOLDER"] = str(DOWNLOAD_FOLDER)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{BASE_DIR / 'app.db'}"
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+import pytz
 
 init_db(app)
 scheduler = BackgroundScheduler()
-scheduler.start()
+COLOMBIA_TZ = pytz.timezone("America/Bogota")
 
+scheduler = BackgroundScheduler(
+    timezone=COLOMBIA_TZ
+)
+scheduler.start()
+for job in scheduler.get_jobs():
+    if job.id.startswith('wolkvox_'):
+        scheduler.remove_job(job.id)
+        print(f"🗑️ Job viejo eliminado: {job.id}")
 UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
 DOWNLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
 load_config()
@@ -462,7 +592,7 @@ def cleanup_old_log_files() -> list[str]:
     return deleted
 
 
-def read_recent_log_lines(limit: int = 20) -> list[str]:
+def read_recent_log_lines(limit: int = 200) -> list[str]:
     """Últimas líneas de actividad para el tablero."""
     with _activity_lock:
         if not _activity_log:
@@ -516,24 +646,24 @@ def execute_scheduled_query(query_id: int):
             filepath = DOWNLOAD_FOLDER / filename
             with filepath.open("w", encoding="utf-8") as f:
                 f.write(response.text)
-            query.last_run = datetime.utcnow()
+            query.last_run = datetime.now(timezone.utc).replace(tzinfo=None)
             query.last_status = "EXEC"
             query.last_error = None
-            query.last_execution_time = datetime.utcnow()
+            query.last_execution_time = datetime.now(timezone.utc).replace(tzinfo=None)
             db.session.commit()
             log_task(f"[EXEC] Query a {query.api_url}: Éxito, guardado en {filename}")
         else:
             error_msg = f"HTTP {response.status_code}"
             query.last_status = "FAILED"
             query.last_error = error_msg
-            query.last_execution_time = datetime.utcnow()
+            query.last_execution_time = datetime.now(timezone.utc).replace(tzinfo=None)
             db.session.commit()
             log_task(f"[EXEC] Query a {query.api_url}: Error {response.status_code}", level="WARNING")
     except Exception as e:
         error_msg = str(e)
         query.last_status = "FAILED"
         query.last_error = error_msg
-        query.last_execution_time = datetime.utcnow()
+        query.last_execution_time = datetime.now(timezone.utc).replace(tzinfo=None)
         db.session.commit()
         log_task(f"[EXEC] Error ejecutando query a {query.api_url}: {e}", level="ERROR")
 
@@ -595,6 +725,422 @@ def execute_pending_tasks():
             db.session.rollback()
 
 
+# =============Elimina datos de las campñas============================
+# Servidores activos (los blasters están inactivos temporalmente).
+SERVIDORES_LIMPIEZA_DIARIA = [
+    "operacion-interna",
+    "qnt_digital",
+]
+
+
+def limpiar_campanas_wolkvox_diario():
+    """
+    Cierre diario (20:00): detiene las campañas en play y limpia todas las
+    campañas de los servidores activos, para liberar los cupos y no dejar
+    registros de un día para otro. Si detener falla, igual se intenta limpiar.
+    """
+    from auto_campaign_executor import _get_base_url_wolkvox
+
+    servidores = SERVIDORES_LIMPIEZA_DIARIA
+
+    total_limpiadas = 0
+    total_detenidas = 0
+
+    from modo_prueba import motivo_bloqueo_servidor
+
+    with app.app_context():
+        for servidor in servidores:
+            # Copia de prueba: ninguno de estos servidores es 'prueba' → se omiten.
+            motivo_copia = motivo_bloqueo_servidor(servidor)
+            if motivo_copia:
+                logger.warning(f"🧪 Limpieza diaria omitida para {servidor}: {motivo_copia}")
+                continue
+            try:
+                token = _obtener_token_servidor(servidor)
+                if not token:
+                    logger.warning(f"⚠️ Sin token para {servidor}")
+                    continue
+
+                base_url = _get_base_url_wolkvox(servidor)
+                url = f"{base_url}/api/v2/information.php?api=campaigns"
+
+                resp = requests.get(url, headers={"wolkvox-token": token}, timeout=60)
+
+                if not resp.ok:
+                    logger.warning(f"⚠️ {servidor}: HTTP {resp.status_code}")
+                    continue
+
+                campanas = resp.json().get("data", [])
+
+                for camp in campanas:
+                    campaign_id = str(camp.get("campaign_id", "")).strip()
+                    status = str(camp.get("status", "")).strip().lower()
+                    records = str(camp.get("records", "0")).strip()
+                    type_campaign = str(camp.get("type_campaign", "predictive")).strip()
+
+                    # En play: detener primero (misma acción que el botón "Detener").
+                    if status != "stopped":
+                        stop_resp = requests.put(
+                            f"{base_url}/api/v2/campaign.php",
+                            params={"api": "stop", "campaign_id": campaign_id},
+                            headers={"wolkvox-token": token},
+                            timeout=60,
+                        )
+                        if stop_resp.ok:
+                            total_detenidas += 1
+                            logger.info(f"⏹️ {camp.get('campaign_name')} (ID={campaign_id}) detenida (estado '{status}')")
+                        else:
+                            logger.warning(
+                                f"⏹️ No se pudo detener {campaign_id} (estado '{status}'): "
+                                f"HTTP {stop_resp.status_code}; se intenta limpiar igual"
+                            )
+
+                    logger.info(f"🧹 Limpiando {camp.get('campaign_name')} (ID={campaign_id})")
+
+                    clear_url = f"{base_url}/api/v2/campaign.php"
+                    clear_params = {
+                        "api": "clear_campaign",
+                        "type_campaign": type_campaign,
+                        "campaign_id": campaign_id,
+                    }
+
+                    clear_resp = requests.delete(
+                        clear_url,
+                        params=clear_params,
+                        headers={"wolkvox-token": token},
+                        timeout=60,
+                    )
+
+                    if clear_resp.ok:
+                        total_limpiadas += 1
+                        logger.info(f"✅ {camp.get('campaign_name')} limpiada")
+                    else:
+                        logger.warning(f"❌ No se pudo limpiar {campaign_id}: HTTP {clear_resp.status_code}")
+
+            except Exception as e:
+                logger.warning(f"❌ Error en {servidor}: {e}")
+
+        logger.info(
+            f"🏁 Limpieza diaria Wolkvox finalizada. Detenidas: {total_detenidas}, "
+            f"limpiadas: {total_limpiadas}"
+        )
+
+
+servidores = [
+        "operacion-interna",
+        "qnt_digital",
+        "qnt_juridico_blaster",
+        "qnt_cobro_blaster",
+        "Qnt_RBK_blaster",
+        "Qnt_recaudo_blaster",
+    ]
+def _fetch_servidor(servidor, app):
+    """Trae las campañas de UN servidor. Corre en un hilo del pool."""
+    from auto_campaign_executor import _get_base_url_wolkvox
+    from modo_prueba import (
+        CAMPANAS_PERMITIDAS, es_copia_prueba, id_de_campana_wolkvox,
+        motivo_bloqueo_destino, motivo_bloqueo_servidor,
+    )
+
+    # Copia de prueba: solo el servidor 'prueba' (además del filtro de total_campañas_hoy).
+    motivo_copia = motivo_bloqueo_servidor(servidor)
+    if motivo_copia:
+        logger.warning(f"🧪 Tablero: {motivo_copia}")
+        return servidor, []
+
+    with app.app_context():
+        try:
+            base_url = _get_base_url_wolkvox(servidor)
+            # Copia de prueba: el host debe ser el de 'prueba' (wv0016).
+            motivo_copia = motivo_bloqueo_destino(base_url)
+            if motivo_copia:
+                logger.warning(f"🧪 Tablero: {motivo_copia}")
+                return servidor, []
+
+            token = _obtener_token_servidor(servidor)
+            if not token:
+                logger.warning(f"⚠️ Sin token para {servidor}")
+                return servidor, []
+
+            url = f"{base_url}/api/v2/real_time.php?api=campaigns"
+            resp = requests.get(url, headers={"wolkvox-token": token}, timeout=20)
+
+            if not resp.ok:
+                logger.warning(f"⚠️ {servidor}: HTTP {resp.status_code}")
+                return servidor, []
+
+            campanas = resp.json().get("data", [])
+            # Copia de prueba: el Tablero solo muestra la campaña permitida
+            # (sin botones sobre otras campañas de la misma instancia).
+            if es_copia_prueba():
+                campanas = [c for c in campanas if id_de_campana_wolkvox(c) in CAMPANAS_PERMITIDAS]
+            for c in campanas:
+                c["servidor"] = servidor
+            logger.info(f"✅ {servidor}: {len(campanas)} campañas")
+            return servidor, campanas
+        except Exception as e:
+            logger.warning(f"❌ Error en {servidor}: {e}")
+            return servidor, []
+
+
+def limpiar_campana_wolkvox_por_id(server_name, campaign_id, token=None):
+    """
+    Limpia TODOS los registros de una campaña específica en Wolkvox.
+    Requiere el server_name y campaign_id. Si no se pasa token, lo obtiene
+    con _obtener_token_servidor (definido en este mismo módulo).
+    """
+    from auto_campaign_executor import _get_base_url_wolkvox
+
+    campaign_id = str(campaign_id).strip()
+    if not campaign_id:
+        logger.warning("⚠️ limpiar_campana_wolkvox_por_id: campaign_id vacío")
+        return False
+
+    # Copia de prueba: solo el servidor 'prueba', la campaña permitida y el
+    # host de 'prueba' (wv0016).
+    from modo_prueba import es_copia_prueba, motivo_bloqueo_objetivo
+    motivo_copia = motivo_bloqueo_objetivo(
+        server_name, campaign_id,
+        url=_get_base_url_wolkvox(server_name) if es_copia_prueba() else None,
+    )
+    if motivo_copia:
+        logger.warning(f"🧪 clear_campaign campaña={campaign_id} rechazado: {motivo_copia}")
+        return False
+
+    if not token:
+        token = _obtener_token_servidor(server_name)   # 👈 esta función ya está en backend.py
+    if not token:
+        logger.warning(f"⚠️ Sin token para limpiar campaña {campaign_id} en {server_name}")
+        return False
+
+    # Registro de cada limpieza: código HTTP y texto de la respuesta, sin
+    # token (se reemplaza por ***), sin números largos (se enmascaran),
+    # sin URL completa ni cabeceras. Las excepciones se registran solo por
+    # su tipo, porque su mensaje puede incluir la URL.
+    from wolkvox_filtros import resumen_respuesta_segura, respuesta_campana_ya_vacia
+
+    etiqueta = f"clear_campaign campaña={campaign_id} servidor={server_name}"
+
+    try:
+        base_url = _get_base_url_wolkvox(server_name)
+        clear_url = f"{base_url}/api/v2/campaign.php"
+
+        # Detectar tipo de campaña consultando la info de la campaña
+        type_campaign = "predictive"  # default
+        origen_tipo = "por defecto"
+        # True solo si la consulta de campañas confirmó que este ID existe.
+        # Se usa también para aceptar el 404 de "campaña ya vacía".
+        encontrada = False
+        try:
+            info_url = f"{base_url}/api/v2/information.php?api=campaigns"
+            info_resp = requests.get(
+                info_url,
+                headers={"wolkvox-token": token},
+                timeout=30,
+            )
+            if info_resp.ok:
+                for camp in info_resp.json().get("data", []):
+                    if str(camp.get("campaign_id", "")).strip() == campaign_id:
+                        type_campaign = str(camp.get("type_campaign", "predictive")).strip()
+                        origen_tipo = "detectado"
+                        encontrada = True
+                        break
+            logger.info(
+                f"🧹 {etiqueta} detección de tipo → HTTP {info_resp.status_code}, "
+                f"campaña {'encontrada' if encontrada else 'no encontrada'}"
+            )
+        except Exception as e:
+            logger.warning(
+                f"⚠️ {etiqueta} no se pudo detectar el tipo ({type(e).__name__}); "
+                f"se usa '{type_campaign}'"
+            )
+
+        clear_params = {
+            "api": "clear_campaign",
+            "type_campaign": type_campaign,
+            "campaign_id": campaign_id,
+        }
+
+        clear_resp = requests.delete(
+            clear_url,
+            params=clear_params,
+            headers={"wolkvox-token": token},
+            timeout=60,
+        )
+
+        linea = (
+            f"🧹 {etiqueta} type_campaign={type_campaign} ({origen_tipo}) → "
+            f"HTTP {clear_resp.status_code} | respuesta: "
+            f"{resumen_respuesta_segura(clear_resp.text, token)}"
+        )
+
+        if clear_resp.ok:
+            logger.info(linea)
+            logger.info(f"🧹 Campaña {campaign_id} ({server_name}) limpiada antes del cargue")
+            return True
+
+        # Campaña ya vacía: Wolkvox responde 404 "have not been deleted". Ya
+        # está en el estado deseado, así que cuenta como limpieza exitosa, pero
+        # SOLO si la consulta previa confirmó que la campaña existe: ese mensaje
+        # es genérico y también podría salir con un ID o tipo incorrectos.
+        if respuesta_campana_ya_vacia(clear_resp.status_code, clear_resp.text):
+            if encontrada:
+                logger.info(linea)
+                logger.info(
+                    f"🧹 Campaña {campaign_id} ({server_name}) ya estaba vacía "
+                    f"(HTTP 404 'have not been deleted'): se considera limpia"
+                )
+                return True
+            logger.warning(linea)
+            logger.warning(
+                f"❌ Campaña {campaign_id} ({server_name}): Wolkvox respondió 404 "
+                f"'have not been deleted', pero no se confirmó que la campaña exista "
+                f"(no encontrada o no se pudo consultar): se cuenta como fallo"
+            )
+            return False
+
+        logger.warning(linea)
+        logger.warning(f"❌ No se pudo limpiar campaña {campaign_id} en {server_name}")
+        return False
+
+    except Exception as e:
+        logger.error(f"❌ {etiqueta} error al limpiar ({type(e).__name__})")
+        return False
+
+
+def liberar_campanas_terminadas(server_name, campaign_id_a_cargar, token=None):
+    """
+    Antes de una carga: detiene y limpia las campañas del mismo servidor que
+    ya terminaron (en play con 0 registros; regla en
+    wolkvox_filtros.campanas_terminadas), para liberar su cupo de "en play".
+    Aplica a todas las campañas del servidor, también a las prendidas a mano.
+
+    Nunca toca la campaña que se va a cargar ni las que tienen una carga en
+    curso. No lanza excepciones: si algo falla se registra y la carga sigue.
+    En la copia de prueba no hace nada.
+    Devuelve la lista de IDs detenidos y limpiados.
+    """
+    from auto_campaign_executor import _get_base_url_wolkvox
+    from wolkvox_filtros import campanas_terminadas, resumen_respuesta_segura
+
+    if es_copia_prueba():
+        return []
+
+    contexto = f"Antes de cargar la campaña {campaign_id_a_cargar} en {server_name}"
+    liberadas = []
+    try:
+        token = token or _obtener_token_servidor(server_name)
+        if not token:
+            logger.warning(f"🔎 {contexto}: sin token, no se revisan campañas terminadas")
+            return []
+
+        base_url = _get_base_url_wolkvox(server_name)
+        resp = requests.get(
+            f"{base_url}/api/v2/information.php?api=campaigns",
+            headers={"wolkvox-token": token},
+            timeout=30,
+        )
+        if not resp.ok:
+            logger.warning(
+                f"🔎 {contexto}: no se pudo consultar las campañas (HTTP {resp.status_code}); "
+                f"no se revisan campañas terminadas"
+            )
+            return []
+
+        terminadas = campanas_terminadas(
+            resp.json().get("data", []), server_name, excluir_ids=[campaign_id_a_cargar]
+        )
+        if not terminadas:
+            logger.info(f"🔎 {contexto}: ninguna campaña terminada en el servidor")
+            return []
+
+        for camp in terminadas:
+            campaign_id = str(camp.get("campaign_id")).strip()
+            nombre = camp.get("campaign_name") or campaign_id
+            logger.info(
+                f"🔎 {contexto}: {nombre} (ID={campaign_id}) terminó "
+                f"(estado '{camp.get('status')}', 0 registros) → detener y limpiar"
+            )
+            try:
+                stop_resp = requests.put(
+                    f"{base_url}/api/v2/campaign.php",
+                    params={"api": "stop", "campaign_id": campaign_id},
+                    headers={"wolkvox-token": token},
+                    timeout=60,
+                )
+                detenida = stop_resp.ok
+                if not detenida:
+                    logger.warning(
+                        f"⏹️ No se pudo detener {campaign_id}: HTTP {stop_resp.status_code} | "
+                        f"{resumen_respuesta_segura(stop_resp.text, token)}; se intenta limpiar igual"
+                    )
+            except Exception as exc:
+                detenida = False
+                logger.warning(f"⏹️ Error al detener {campaign_id} ({type(exc).__name__}); se intenta limpiar igual")
+
+            limpia = limpiar_campana_wolkvox_por_id(server_name, campaign_id, token=token)
+            logger.info(
+                f"⏹️🧹 Campaña terminada {nombre} (ID={campaign_id}) en {server_name} → "
+                f"detenida={detenida}, limpia={limpia}"
+            )
+            if detenida:
+                liberadas.append(campaign_id)
+    except Exception as exc:
+        logger.warning(f"🔎 {contexto}: error revisando campañas terminadas ({type(exc).__name__})")
+    return liberadas
+
+
+def total_campañas_hoy(app=None):
+    """Versión CONCURRENTE: consulta SOLO los servidores específicos."""
+    app = app or current_app._get_current_object()
+    
+    servidores = [
+        "operacion-interna",
+        "qnt_digital_2_dashboard",
+        "qnt_juridico_blaster",
+        "qnt_cobro_blaster",
+        "Qnt_RBK_blaster",
+        "Qnt_recaudo_blaster",
+    ]
+
+    # Copia de prueba: el Tablero solo consulta el servidor 'prueba', para no
+    # mostrar (ni ofrecer botones sobre) campañas de servidores reales.
+    from modo_prueba import es_copia_prueba, SERVIDOR_PRUEBA
+    if es_copia_prueba():
+        servidores = [SERVIDOR_PRUEBA]
+
+    todas_las_campañas = []
+    servidores_activos = []
+
+    with ThreadPoolExecutor(max_workers=len(servidores)) as executor:
+        futures = {executor.submit(_fetch_servidor, s, app): s for s in servidores}
+        for future in as_completed(futures):
+            servidor, campanas = future.result()
+            if campanas:
+                todas_las_campañas.extend(campanas)
+                servidores_activos.append(servidor)
+
+    logger.info(f"📊 Total campañas: {len(todas_las_campañas)}")
+    return {
+        "campañas": todas_las_campañas,
+        "servidores": servidores_activos,
+        "total": len(todas_las_campañas),
+    }
+
+
+# ============Toker de wokvox
+def _obtener_token_servidor(server_name):
+    """Obtiene el token Wolkvox de un servidor específico."""
+    try:
+        srv = get_server(server_name)
+        if srv:
+            token = srv.get("token") or ""
+            return token.strip() or None
+    except Exception:
+        pass
+    return None
+
+
 # ========== EJECUTAR BIGQUERY_PROCESSOR ==========
 def ejecutar_bigquery_processor(fecha: str = None):
     """
@@ -614,19 +1160,35 @@ def ejecutar_bigquery_processor(fecha: str = None):
             return False
         
         log_task(f"🔄 Ejecutando bigquery_processor.py para {fecha}...")
-        
+
+        # Se captura la salida para que quede en app_log.txt y, si falla, la
+        # causa llegue a execution_log.txt (antes solo se veía el código).
+        # PYTHONIOENCODING: en Windows la salida por tubería usa cp1252 y los
+        # emojis del log del script darían UnicodeEncodeError.
         resultado = subprocess.run(
             [sys.executable, "bigquery_processor.py", fecha],
-            capture_output=False,
+            capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             timeout=3600  # 1 hora máximo
         )
-        
+
+        lineas = (resultado.stdout + resultado.stderr).splitlines()
+        for linea in lineas:
+            logger.info(f"[bigquery_processor] {linea}")
+
         if resultado.returncode == 0:
             log_task(f"✅ bigquery_processor.py completado exitosamente para {fecha}")
             return True
+        elif resultado.returncode == 2:  # CODIGO_SALIDA_SIN_CDR
+            log_task(f"⚠️ bigquery_processor.py: sin archivos CDR para {fecha}, no se procesó", level="WARNING")
+            return False
         else:
             log_task(f"❌ bigquery_processor.py falló con código {resultado.returncode}", level="ERROR")
+            for linea in lineas[-15:]:
+                log_task(f"   {linea}", level="ERROR")
             return False
             
     except subprocess.TimeoutExpired:
@@ -635,6 +1197,30 @@ def ejecutar_bigquery_processor(fecha: str = None):
     except Exception as e:
         log_task(f"❌ Error ejecutando bigquery_processor.py: {e}", level="ERROR")
         return False
+
+
+def reprocesar_dia_anterior():
+    """
+    Vuelve a bajar los CDR completos del día anterior y reprocesa
+    Embudos_Robot_Advanced para ese día. Sin esto, las ventas hechas después
+    de la última corrida (o un día cuya corrida de la tarde falló) nunca
+    quedaban marcadas. Si ayer fue domingo (sin llamadas) toma el sábado.
+    """
+    anterior = datetime.now() - timedelta(days=1)
+    if anterior.weekday() == 6:
+        anterior -= timedelta(days=1)
+    fecha = anterior.strftime("%Y-%m-%d")
+    log_task(f"🔁 Reproceso del embudo del día anterior ({fecha})...")
+
+    try:
+        from download_auto import descargar_todos_los_reportes
+        descargar_todos_los_reportes(fecha, procesar=False)
+    except Exception as e:
+        log_task(f"⚠️ No se pudieron volver a bajar los CDR de {fecha}: {e}", level="WARNING")
+    # Los AMD no se vuelven a bajar (solo dan nombres de campaña y gastan
+    # consultas de la API): se usan los guardados en la descarga de las 18:00.
+
+    return ejecutar_bigquery_processor(fecha)
 
 
 def programar_bigquery_processor():
@@ -675,7 +1261,15 @@ def programar_bigquery_processor():
             args=[None]  # fecha=None = hoy
         )
         logger.info(f"   ✅ bigquery_processor programado a las {hora_str} (después de descarga a las {horario})")
-    
+
+    scheduler.add_job(
+        reprocesar_dia_anterior,
+        trigger=CronTrigger(day_of_week="mon-sat", hour=6, minute=30),
+        id="bigquery_processor_dia_anterior",
+        replace_existing=True,
+    )
+    logger.info("   ✅ Reproceso del día anterior programado a las 06:30 (lun-sáb)")
+
     logger.info("="*60)
 
 
@@ -699,7 +1293,7 @@ def init_auto_download_on_startup():
         # ===== PROGRAMAR BIGQUERY_PROCESSOR =====
         programar_bigquery_processor()
         
-        # 🔥 INICIAR CDR
+        #  INICIAR CDR
         if DESCARGAR_CDR:
             spec = importlib.util.find_spec("download_auto")
             if spec is not None:
@@ -715,14 +1309,14 @@ def init_auto_download_on_startup():
         else:
             logger.info("⏭️ Descargas CDR desactivadas en config.py")
         
-        # 🔥 INICIAR AMD - ESTA ES LA PARTE QUE FALLA
+        #  INICIAR AMD - ESTA ES LA PARTE QUE FALLA
         if DESCARGAR_AMD:
             spec = importlib.util.find_spec("download_campaign_detail")
             if spec is not None:
                 from download_campaign_detail import iniciar_scheduler_amd, estado_scheduler_amd
                 logger.info("🔄 Activando descargas automáticas AMD...")
                 
-                # 🔥 EJECUTAR EL SCHEDULER
+                #  EJECUTAR EL SCHEDULER
                 resultado = iniciar_scheduler_amd()  # ← ESTO DEBE CORRER
                 
                 if resultado:
@@ -741,6 +1335,77 @@ def init_auto_download_on_startup():
         import traceback
         traceback.print_exc()
 
+
+# ==================================================
+# 🔄 POLLING DE ESTADOS SMS (CORREGIDO)
+# ==================================================
+
+def polling_estados_sms():
+    """
+    Consulta el estado de los SMS pendientes y actualiza BigQuery.
+    Se ejecuta cada 10 minutos.
+    """
+    try:
+        logger.info("="*60)
+        logger.info("🔄 POLLING DE ESTADOS SMS")
+        logger.info("="*60)
+        
+        # Obtener configuración de Infobip
+        config = load_config()
+        infobip_config = config.get("infobip", {})
+        api_key = infobip_config.get("api_key", "").strip()
+        base_url = infobip_config.get("base_url", "").strip()
+        
+        if not api_key or not base_url:
+            logger.error("❌ Configuración de Infobip incompleta")
+            return
+        
+        # Obtener cliente de BigQuery
+        from conexion_bigquery import get_bigquery_client
+        client = get_bigquery_client()
+        
+        if not client:
+            logger.error("❌ No se pudo conectar a BigQuery")
+            return
+        
+        # 🔥 Importar la función CORRECTA desde sms_service
+        from services.sms_service import actualizar_estados_pendientes
+        
+        # Ejecutar polling
+        resultado = actualizar_estados_pendientes(
+            api_key=api_key,
+            base_url=base_url,
+            client=client
+        )
+        
+        logger.info(f"📊 Resultado del polling: {resultado}")
+        logger.info("="*60)
+        
+    except Exception as e:
+        logger.exception(f"❌ Error en polling de estados: {e}")
+
+
+# ==================================================
+#  POLLING DE ESTADOS SMS - CADA 10 MINUTOS
+# ==================================================
+
+# En una copia de prueba (WOLKVOX_COPIA_PRUEBA=1) no se programa: el polling
+# actualiza en BigQuery los estados de los SMS de producción.
+from modo_prueba import es_copia_prueba
+
+if es_copia_prueba():
+    logger.warning("🧪 WOLKVOX_COPIA_PRUEBA=1: no se programa el polling de estados SMS.")
+else:
+    scheduler.add_job(
+        polling_estados_sms,
+        trigger=IntervalTrigger(minutes=10),
+        id="sms_polling_estados",
+        replace_existing=True,
+        next_run_time=datetime.now() + timedelta(seconds=60)  # Primera en 60s
+    )
+    logger.info("✅ Polling de estados SMS programado cada 10 minutos")
+
+
 # ========== INICIALIZAR SCHEDULER ==========
 _initial_interval = get_campaign_check_interval_seconds()
 _console_interval = get_console_message_interval_seconds()
@@ -758,6 +1423,16 @@ scheduler.add_job(
     replace_existing=True,
     next_run_time=_now,
 )
+scheduler.add_job(
+    limpiar_campanas_wolkvox_diario,
+    trigger=CronTrigger(hour=20, minute=0),
+    id="limpiar_campanas_wolkvox_diario",
+    replace_existing=True,
+)
+# Cierre del horario de contacto (horario_contacto.py): job cierre_horario_contacto
+# en app.py, cada minuto, al cierre del horario de ese día (ajustable en
+# Programaciones › Horarios): detiene y limpia Wolkvox y pausa EstaQ. La limpieza
+# de las 20:00 queda de respaldo.
 logger.info(
     f"Scheduler de campañas iniciado: cada {_initial_interval} segundos"
 )
@@ -768,4 +1443,21 @@ log_activity("Aplicación iniciada; monitoreo de campañas activo")
 console_message_heartbeat()
 
 # ========== INICIAR DESCARGAS AUTOMÁTICAS ==========
-init_auto_download_on_startup()
+# En una copia de prueba (WOLKVOX_COPIA_PRUEBA=1) no se inician: las descargas
+# CDR/AMD y el bigquery_processor programado escriben en Embudos_Robot_Advanced
+# de producción.
+from modo_prueba import es_copia_prueba
+
+if es_copia_prueba():
+    logger.warning(
+        "🧪 WOLKVOX_COPIA_PRUEBA=1: copia de prueba. No se inician las descargas "
+        "CDR/AMD ni el bigquery_processor programado."
+    )
+elif not (load_config().get("descargas_wolkvox") or {}).get("activo", True):
+    # Interruptor por copia (config.json no va a git): sin la clave siguen activas, como antes.
+    logger.warning(
+        "⏭️ descargas_wolkvox.activo = false en config.json: no se inician las descargas "
+        "CDR/AMD ni el bigquery_processor programado en esta copia."
+    )
+else:
+    init_auto_download_on_startup()

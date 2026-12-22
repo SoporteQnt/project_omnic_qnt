@@ -1,0 +1,418 @@
+{% extends "layouts/adminlte.html" %}
+{# Historial de programaciones SMS y email en una tabla (traído de Valoro, bcrodriguez
+   22/10/2026): filtros, ver el mensaje, si se ejecutó, cancelar y, en SMS, reintentar
+   y eliminar. Usa las APIs de cada canal: /api/sms/programaciones, /api/email/programaciones
+   (las de una vez, en BigQuery) y /api/email/programaciones-recurrentes (app.db). #}
+
+{% block title %}Historial de programaciones{% endblock %}
+
+{% block page_title %}Historial de programaciones{% endblock %}
+{% block page_subtitle %}Todas las programaciones de SMS y email: qué mensaje llevan, si ya se ejecutaron y su resultado. Hora de Colombia.{% endblock %}
+
+{% block extra_css %}
+<style>
+  .hp-card { overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
+  .hp-cab { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--border); }
+  .hp-cab h3 { margin: 0; font-size: var(--fs-lg); }
+  .hp-filtros { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .hp-filtros select, .hp-filtros input {
+    border: 1px solid var(--border); border-radius: var(--r-sm); padding: 6px 12px;
+    font-size: var(--fs-sm); background: var(--surface); color: var(--text); height: 34px;
+  }
+  .hp-filtros input { min-width: 200px; }
+  .hp-resumen { padding: 12px 20px 0; display: flex; gap: 6px; flex-wrap: wrap; }
+  .hp-chip { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: var(--r-pill);
+             padding: 4px 12px; font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
+  .hp-chip .num { color: var(--text-3); margin-left: 4px; }
+  .hp-chip.activo { border-color: var(--acento, var(--primary-600)); color: var(--acento, var(--primary-600)); background: var(--primary-50); }
+
+  .hp-tabla-wrap { overflow-x: auto; }
+  .hp-tabla { width: 100%; min-width: 1100px; font-size: var(--fs-sm); margin: 0; }
+  .hp-tabla th { white-space: nowrap; text-transform: uppercase; font-size: var(--fs-xs); letter-spacing: 0.04em; color: var(--text-2); background: var(--surface-2); }
+  .hp-tabla td { vertical-align: middle; }
+  .hp-id { color: var(--primary-700); background: var(--primary-50); padding: 2px 8px; border-radius: 4px; font-size: var(--fs-xs); font-weight: 700; }
+  .hp-nombre strong { display: block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hp-nombre small { color: var(--text-3); font-size: var(--fs-xs); }
+  .hp-mensaje {
+    max-width: 280px; color: var(--text-2); cursor: pointer;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .hp-mensaje:hover { color: var(--link); }
+  .hp-cuando { max-width: 240px; }
+  .hp-cuando small, .hp-ejec small { display: block; color: var(--text-3); font-size: var(--fs-xs); }
+  .hp-ejec { white-space: nowrap; font-size: var(--fs-sm); }
+  .hp-ejec .si { color: var(--success-fg); font-weight: 700; }
+  .hp-ejec .no { color: var(--text-3); font-weight: 600; }
+  .hp-error { margin-top: 4px; max-width: 220px; font-size: var(--fs-xs); color: var(--danger-fg); white-space: normal; word-break: break-word; }
+  .hp-canal-sms { background: var(--primary-50); color: var(--ch-sms); }
+  .hp-canal-email { background: var(--primary-50); color: var(--ch-email); }
+  .hp-acciones { display: inline-flex; gap: 4px; flex-wrap: nowrap; }
+  .hp-acciones .btn { padding: 4px 9px; }
+  .hp-vacio { text-align: center; padding: 56px 20px; color: var(--text-2); }
+  .hp-vacio i { font-size: 2.6rem; display: block; margin-bottom: 12px; opacity: 0.3; }
+  .hp-footer {
+    padding: 12px 20px; border-top: 1px solid var(--border); display: flex;
+    justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: var(--fs-sm); color: var(--text-2);
+  }
+  .hp-footer .total { font-weight: 700; color: var(--text); }
+
+  /* Ver programación */
+  #verModal .modal-box { max-width: 720px; }
+  .hp-detalle { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; margin-bottom: 16px; }
+  .hp-detalle div { font-size: var(--fs-sm); }
+  .hp-detalle span { display: block; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-3); font-weight: 700; }
+  .hp-bloque-titulo { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-3); font-weight: 700; margin: 14px 0 6px; }
+  .hp-texto {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-sm);
+    padding: 10px 12px; font-size: var(--fs-sm); white-space: pre-wrap; word-break: break-word;
+  }
+  .hp-texto.error { color: var(--danger-fg); }
+  .hp-sql { font-family: var(--font-mono); font-size: var(--fs-xs); max-height: 180px; overflow: auto; }
+  .hp-html { width: 100%; height: 320px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
+  @media (max-width: 768px) {
+    .hp-detalle { grid-template-columns: 1fr; }
+    .hp-filtros input { min-width: 0; flex: 1; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+{% if request.args.get('canal') == 'sms' %}{% with grupo='programaciones', activa='historial' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}{% endif %}
+<div id="smsToastArea"></div>
+
+<!-- VER PROGRAMACIÓN -->
+<div class="modal-overlay" id="verModal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3><i class="fas fa-eye"></i> <span id="verTitulo">Programación</span></h3>
+      <button class="modal-close" data-cerrar="verModal" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="modal-body" id="verCuerpo"></div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" data-cerrar="verModal">Cerrar</button>
+      <a class="btn btn-primary acciones-fila" id="verEditar" href="#"><i class="fas fa-edit"></i> Editar en Programaciones</a>
+    </div>
+  </div>
+</div>
+
+<div class="hp-card">
+  <div class="hp-cab">
+    <h3><i class="fas fa-clock-rotate-left"></i> Todas las programaciones</h3>
+    <div class="hp-filtros">
+      <input type="search" id="fBuscar" placeholder="Buscar campaña, mensaje o ID..." aria-label="Buscar">
+      <select id="fCanal" aria-label="Canal">
+        <option value="">Todos los canales</option>
+        <option value="sms">SMS</option>
+        <option value="email">Email</option>
+      </select>
+      <select id="fTipo" aria-label="Tipo">
+        <option value="">Todos los tipos</option>
+        <option value="simple">Una vez</option>
+        <option value="recurrente">Recurrente</option>
+      </select>
+      <select id="fEjecucion" aria-label="Ejecución">
+        <option value="">Ejecutadas y no</option>
+        <option value="si">Ya se ejecutó</option>
+        <option value="no">No se ha ejecutado</option>
+      </select>
+      <button class="btn btn-outline-secondary btn-sm" id="btnRefrescar"><i class="fas fa-sync-alt"></i> Refrescar</button>
+    </div>
+  </div>
+  <div class="hp-resumen" id="hpResumen"></div>
+  <div class="hp-tabla-wrap" id="hpLista">
+    <div class="hp-vacio"><i class="fas fa-spinner fa-spin"></i><p>Cargando programaciones...</p></div>
+  </div>
+  <div class="hp-footer" id="hpFooter" style="display:none;">
+    <span><i class="fas fa-info-circle"></i> Mostrando <span class="total" id="hpTotal">0</span> de <span id="hpTodas">0</span> programaciones</span>
+    <span><i class="fas fa-calendar-alt"></i> Actualizado: <span id="hpHora">—</span></span>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function() {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  let estadoFiltro = '';
+
+  function esc(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
+  }
+
+  function toast(msg, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(msg, type);
+    const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
+    const t = document.createElement('div');
+    t.className = 'sms-toast ' + (type || 'info');
+    t.innerHTML = `<span class="icon"><i class="fas ${icons[type] || icons.info}"></i></span><div class="content"></div>
+      <button class="close-btn">&times;</button>`;
+    t.querySelector('.content').textContent = msg;
+    t.querySelector('.close-btn').addEventListener('click', () => t.remove());
+    $('smsToastArea').appendChild(t);
+    setTimeout(() => t.remove(), 5000);
+  }
+
+  // ========== FECHAS ==========
+  // Hora de Colombia sin zona ('AAAA-MM-DD HH:MM[:SS]' o con T): se muestra tal cual.
+  function fmtColombia(texto) {
+    if (!texto) return '—';
+    const m = String(texto).match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+    return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : String(texto);
+  }
+  // Fecha guardada en UTC sin zona (fecha_ejecucion y fecha_creacion de SMS) → hora de Colombia.
+  function fmtUtc(texto) {
+    if (!texto) return '—';
+    const d = new Date(String(texto).replace(' ', 'T').slice(0, 19) + 'Z');
+    if (isNaN(d)) return String(texto);
+    return d.toLocaleString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+  const msColombia = texto => texto ? Date.parse(String(texto).replace(' ', 'T').slice(0, 19) + '-05:00') || 0 : 0;
+  const msUtc = texto => texto ? Date.parse(String(texto).replace(' ', 'T').slice(0, 19) + 'Z') || 0 : 0;
+
+  const ESTADOS = {
+    pendiente:  ['Pendiente',  'fa-hourglass-half', 'warning'],
+    enviando:   ['Enviando',   'fa-spinner',        'info'],
+    enviado:    ['Enviado',    'fa-check-circle',   'success'],
+    completado: ['Completado', 'fa-check-double',   'success'],
+    fallido:    ['Fallido',    'fa-times-circle',   'danger'],
+    cancelado:  ['Cancelado',  'fa-ban',            'secondary']
+  };
+  function badgeEstado(estado) {
+    const [txt, icono, color] = ESTADOS[estado] || [estado || '?', 'fa-question', 'secondary'];
+    return `<span class="badge badge-${color}"><i class="fas ${icono}"></i> ${esc(txt)}</span>`;
+  }
+
+  // ========== DATOS: los tres orígenes al mismo formato ==========
+  function desdeSms(p) {
+    const recurrente = p.tipo_programacion === 'recurrente';
+    const agotada = recurrente && p.estado === 'pendiente' && p.ultimo_error && (p.intentos_hoy || 0) >= 2;
+    return {
+      canal: 'sms', id: String(p.id), etiquetaId: '#' + p.id, clave: 'sms:' + p.id,
+      campana: p.campana || '', usuario: p.usuario || '', tipo: recurrente ? 'recurrente' : 'simple',
+      mensaje: p.plantilla || '', asunto: '',
+      cuando: recurrente ? (p.intervalo || `Todos los días ${p.hora_inicio || ''}`) : fmtColombia(p.fecha_programada),
+      cuandoDetalle: recurrente ? (p.fecha_fin ? 'Hasta el ' + p.fecha_fin : 'Sin fecha de fin') : 'Una sola vez',
+      hoy: p.hoy || '',
+      estado: p.estado, error: p.ultimo_error || '',
+      ejecutada: !!p.fecha_ejecucion, ejecucion: fmtUtc(p.fecha_ejecucion), enviados: p.total_destinatarios,
+      consulta: p.origen === 'excel' ? '' : (p.consulta_sql || ''), origen: p.origen,
+      reenvio: !!p.confirmar_reenvio,
+      orden: msUtc(p.fecha_creacion),
+      editar: '/api/sms/ver_programaciones',
+      cancelar: p.estado === 'pendiente' ? `/api/sms/programaciones/${p.id}/cancelar` : null,
+      reintentar: p.estado === 'fallido' || agotada ? `/api/sms/programaciones/${p.id}/reejecutar` : null,
+      eliminar: ['pendiente', 'completado', 'fallido', 'cancelado'].includes(p.estado) ? `/api/sms/programaciones/${p.id}` : null
+    };
+  }
+  // Email de una vez (BigQuery): fecha_programada en hora de Colombia, fecha_creacion en UTC.
+  function desdeEmail(p) {
+    return {
+      canal: 'email', id: String(p.id), etiquetaId: String(p.id).slice(0, 8), clave: 'email:' + p.id,
+      campana: p.campana || '', usuario: p.usuario || '', tipo: 'simple',
+      mensaje: p.plantilla || '', asunto: p.asunto || '',
+      cuando: fmtColombia(p.fecha_programada), cuandoDetalle: 'Una sola vez', hoy: '',
+      estado: p.estado, error: '',
+      ejecutada: p.estado === 'enviado', ejecucion: p.estado === 'enviado' ? fmtUtc(p.fecha_actualizacion) : '',
+      enviados: null, consulta: p.consulta_sql || '', origen: 'consulta', reenvio: false,
+      orden: msUtc(p.fecha_creacion),
+      editar: null,
+      cancelar: p.estado === 'pendiente' ? `/api/email/cancelar/${encodeURIComponent(p.id)}` : null,
+      reintentar: null, eliminar: null
+    };
+  }
+  // Email recurrente (app.db): fechas en hora de Colombia.
+  function desdeEmailRecurrente(p) {
+    return {
+      canal: 'email', id: 'R' + p.id, etiquetaId: 'R' + p.id, clave: 'email:R' + p.id,
+      campana: p.campana || '', usuario: p.usuario || '', tipo: 'recurrente',
+      mensaje: '', asunto: p.asunto || '',
+      cuando: p.intervalo || `Todos los días ${p.hora_inicio}`,
+      cuandoDetalle: [p.fecha_inicio && 'Desde el ' + p.fecha_inicio, p.fecha_fin ? 'Hasta el ' + p.fecha_fin : 'Sin fecha de fin'].filter(Boolean).join(' · '),
+      hoy: p.hoy || '',
+      estado: p.estado, error: p.ultimo_error || '',
+      ejecutada: !!p.fecha_ejecucion, ejecucion: fmtColombia(p.fecha_ejecucion), enviados: p.total_destinatarios,
+      consulta: p.consulta_sql || '', origen: 'consulta', reenvio: !!p.confirmar_reenvio,
+      orden: msColombia(p.fecha_creacion),
+      editar: null,
+      cancelar: p.estado === 'pendiente' ? `/api/email/programaciones-recurrentes/${p.id}/cancelar` : null,
+      reintentar: null, eliminar: null
+    };
+  }
+
+  let TODAS = [];
+
+  async function cargar() {
+    $('hpLista').innerHTML = '<div class="hp-vacio"><i class="fas fa-spinner fa-spin"></i><p>Cargando programaciones...</p></div>';
+    $('hpFooter').style.display = 'none';
+    const leer = url => fetch(url).then(r => r.json()).then(d => { if (d.success === false) throw new Error(d.message || 'Error'); return d; });
+    const [sms, email, recurrentes] = await Promise.allSettled([
+      leer('/api/sms/programaciones'), leer('/api/email/programaciones'), leer('/api/email/programaciones-recurrentes')
+    ]);
+    const filas = [];
+    if (sms.status === 'fulfilled') filas.push(...(sms.value.data || []).map(desdeSms));
+    else toast('No se pudieron cargar las programaciones SMS: ' + sms.reason.message, 'danger');
+    if (email.status === 'fulfilled') filas.push(...(email.value.items || []).map(desdeEmail));
+    else toast('No se pudieron cargar las programaciones de email (BigQuery): ' + email.reason.message, 'danger');
+    if (recurrentes.status === 'fulfilled') filas.push(...(recurrentes.value.items || []).map(desdeEmailRecurrente));
+    else toast('No se pudieron cargar los emails recurrentes: ' + recurrentes.reason.message, 'danger');
+    TODAS = filas.sort((a, b) => b.orden - a.orden);
+    $('hpHora').textContent = new Date().toLocaleString('es-CO');
+    pintar();
+  }
+
+  function filtradas(sinEstado) {
+    const canal = $('fCanal').value, tipo = $('fTipo').value, ejec = $('fEjecucion').value;
+    const q = $('fBuscar').value.trim().toLowerCase();
+    return TODAS.filter(p =>
+      (!canal || p.canal === canal) && (sinEstado || !estadoFiltro || p.estado === estadoFiltro) &&
+      (!tipo || p.tipo === tipo) && (!ejec || (ejec === 'si') === p.ejecutada) &&
+      (!q || `${p.id} ${p.campana} ${p.mensaje} ${p.asunto} ${p.usuario}`.toLowerCase().includes(q)));
+  }
+
+  // Chips por estado (con los demás filtros aplicados): al hacer clic filtran.
+  function pintarResumen() {
+    const base = filtradas(true), conteo = {};
+    base.forEach(p => { conteo[p.estado] = (conteo[p.estado] || 0) + 1; });
+    const chip = (valor, texto, n) =>
+      `<button type="button" class="hp-chip ${estadoFiltro === valor ? 'activo' : ''}" data-estado="${valor}">${texto}<span class="num">${n}</span></button>`;
+    $('hpResumen').innerHTML = chip('', 'Todas', base.length) +
+      Object.keys(ESTADOS).filter(e => conteo[e]).map(e => chip(e, ESTADOS[e][0], conteo[e])).join('');
+    $('hpResumen').querySelectorAll('.hp-chip').forEach(b => b.addEventListener('click', () => {
+      estadoFiltro = b.dataset.estado; pintar();
+    }));
+  }
+
+  const textoMensaje = p => p.canal === 'email' ? (p.asunto ? 'Asunto: ' + p.asunto : '(sin asunto)') : p.mensaje;
+
+  function celdaEjecucion(p) {
+    if (!p.ejecutada) {
+      return `<span class="no">No</span><small>${p.estado === 'cancelado' ? 'Cancelada' : 'Aún no se ejecuta'}</small>`;
+    }
+    return `<span class="si"><i class="fas fa-check"></i> Sí</span><small>${esc(p.ejecucion)}</small>` +
+      (p.enviados != null ? `<small>${p.enviados} ${p.tipo === 'recurrente' && p.hoy ? 'hoy' : 'destinatarios'}</small>` : '');
+  }
+
+  function pintar() {
+    pintarResumen();
+    const filas = filtradas(false);
+    $('hpTotal').textContent = filas.length;
+    $('hpTodas').textContent = TODAS.length;
+    $('hpFooter').style.display = TODAS.length ? 'flex' : 'none';
+    if (!filas.length) {
+      $('hpLista').innerHTML = `<div class="hp-vacio"><i class="fas fa-inbox"></i>
+        <p>${TODAS.length ? 'Ninguna programación con esos filtros.' : 'No hay programaciones registradas.'}</p></div>`;
+      return;
+    }
+    $('hpLista').innerHTML = `
+      <table class="table hp-tabla">
+        <thead><tr>
+          <th>ID</th><th>Canal</th><th>Campaña</th><th>Mensaje</th><th>Tipo</th>
+          <th>Cuándo</th><th>¿Se ejecutó?</th><th>Estado</th><th style="text-align:center;">Acciones</th>
+        </tr></thead>
+        <tbody>${filas.map(p => `
+          <tr>
+            <td><code class="hp-id" title="${esc(p.id)}">${esc(p.etiquetaId)}</code></td>
+            <td><span class="badge hp-canal-${p.canal}"><i class="fas ${p.canal === 'sms' ? 'fa-sms' : 'fa-envelope'}"></i> ${p.canal === 'sms' ? 'SMS' : 'Email'}</span></td>
+            <td class="hp-nombre">
+              <strong title="${esc(p.campana)}">${esc(p.campana) || 'Sin nombre'}</strong>
+              <small>${esc(p.usuario) || 'Sin responsable'}</small>
+            </td>
+            <td><div class="hp-mensaje" data-ver="${esc(p.clave)}" title="Ver el mensaje completo">${esc(textoMensaje(p)) || '—'}</div></td>
+            <td>${p.tipo === 'recurrente'
+                ? '<span class="badge badge-info"><i class="fas fa-sync-alt"></i> Recurrente</span>'
+                : '<span class="badge badge-primary"><i class="fas fa-clock"></i> Una vez</span>'}</td>
+            <td class="hp-cuando">${esc(p.cuando)}<small>${esc(p.cuandoDetalle)}</small>${p.hoy ? `<small>${esc(p.hoy)}</small>` : ''}</td>
+            <td class="hp-ejec">${celdaEjecucion(p)}</td>
+            <td>${badgeEstado(p.estado)}${p.error ? `<div class="hp-error" title="${esc(p.error)}">${esc(p.error.length > 120 ? p.error.slice(0, 120) + '…' : p.error)}</div>` : ''}</td>
+            <td style="text-align:center;">
+              <div class="hp-acciones">
+                <button class="btn btn-outline-secondary btn-sm" data-ver="${esc(p.clave)}" title="Ver"><i class="fas fa-eye"></i></button>
+                <span class="acciones-fila">
+                ${p.cancelar ? `<button class="btn btn-outline-warning btn-sm" data-accion="cancelar" data-clave="${esc(p.clave)}" title="Cancelar"><i class="fas fa-ban"></i></button>` : ''}
+                ${p.reintentar ? `<button class="btn btn-outline-success btn-sm" data-accion="reintentar" data-clave="${esc(p.clave)}" title="Reintentar"><i class="fas fa-redo-alt"></i></button>` : ''}
+                ${p.eliminar ? `<button class="btn btn-outline-danger btn-sm" data-accion="eliminar" data-clave="${esc(p.clave)}" title="Eliminar"><i class="fas fa-trash"></i></button>` : ''}
+                </span>
+              </div>
+            </td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+    const lista = $('hpLista');
+    lista.querySelectorAll('[data-ver]').forEach(b => b.addEventListener('click', () => abrirVer(buscar(b.dataset.ver))));
+    lista.querySelectorAll('[data-accion]').forEach(b => b.addEventListener('click', () => accion(buscar(b.dataset.clave), b.dataset.accion)));
+  }
+
+  const buscar = clave => TODAS.find(p => p.clave === clave);
+
+  async function accion(p, que) {
+    if (!p) return;
+    const nombre = `${p.canal === 'sms' ? 'SMS' : 'email'} ${p.etiquetaId} (${p.campana || 'sin nombre'})`;
+    const preguntas = {
+      cancelar: `¿Cancelar la programación ${nombre}? No se enviará${p.tipo === 'recurrente' ? ' más' : ''}.`,
+      reintentar: `¿Reintentar la programación ${nombre}? Queda pendiente y se ejecuta de nuevo.`,
+      eliminar: `¿Eliminar permanentemente la programación ${nombre}? No se puede recuperar.`
+    };
+    if (!confirm(preguntas[que])) return;
+    try {
+      const resp = await fetch(p[que], { method: que === 'eliminar' ? 'DELETE' : 'POST',
+                                         headers: { 'Content-Type': 'application/json' }, body: que === 'eliminar' ? undefined : '{}' });
+      let data = {};
+      try { data = await resp.json(); } catch (e) { /* sin JSON */ }
+      if (!resp.ok || data.success === false) throw new Error(data.message || data.error || `Error HTTP ${resp.status}`);
+      toast({ cancelar: 'Programación cancelada', reintentar: 'Reintento programado', eliminar: 'Programación eliminada' }[que], 'success');
+      cargar();
+    } catch (e) { toast(e.message, 'danger'); }
+  }
+
+  // ========== VER ==========
+  function abrirVer(p) {
+    if (!p) return;
+    $('verTitulo').textContent = `${p.canal === 'sms' ? 'SMS' : 'Email'} ${p.etiquetaId} · ${p.campana || 'Sin nombre'}`;
+    const dato = (titulo, valor) => `<div><span>${titulo}</span>${valor}</div>`;
+    let html = `<div class="hp-detalle">
+      ${dato('Estado', badgeEstado(p.estado))}
+      ${dato('Tipo', p.tipo === 'recurrente' ? 'Recurrente' : 'Una vez')}
+      ${dato('Cuándo', `${esc(p.cuando)} · ${esc(p.cuandoDetalle)}`)}
+      ${dato('Responsable', esc(p.usuario) || '—')}
+      ${dato('¿Se ejecutó?', p.ejecutada ? `Sí, ${esc(p.ejecucion)}` : 'No')}
+      ${p.hoy ? dato('Hoy', esc(p.hoy)) : ''}
+      ${p.reenvio ? dato('Reenvío', 'Confirmado (no excluye duplicados del día)') : ''}
+    </div>`;
+    if (p.error) html += `<div class="hp-bloque-titulo">Error de la última ejecución</div><div class="hp-texto error">${esc(p.error)}</div>`;
+    if (p.canal === 'sms') {
+      html += `<div class="hp-bloque-titulo">Mensaje</div><div class="hp-texto">${esc(p.mensaje)}</div>`;
+    } else {
+      html += `<div class="hp-bloque-titulo">Asunto</div><div class="hp-texto">${esc(p.asunto) || '—'}</div>`;
+      if (p.mensaje) html += `<div class="hp-bloque-titulo">Mensaje</div><iframe class="hp-html" sandbox="" id="verHtml" title="Mensaje"></iframe>`;
+    }
+    html += `<div class="hp-bloque-titulo">Base</div>` + (p.origen === 'excel'
+      ? '<div class="hp-texto"><i class="fas fa-file-excel"></i> Excel</div>'
+      : `<div class="hp-texto hp-sql">${esc(p.consulta) || '—'}</div>`);
+    $('verCuerpo').innerHTML = html;
+    // El HTML del email se muestra aislado (iframe sin scripts).
+    if ($('verHtml')) $('verHtml').srcdoc = p.mensaje;
+    $('verEditar').style.display = p.editar ? '' : 'none';
+    if (p.editar) $('verEditar').href = p.editar;
+    $('verModal').classList.add('active');
+  }
+
+  // ========== MODAL Y FILTROS ==========
+  function cerrar(id) { $(id).classList.remove('active'); }
+  document.querySelectorAll('[data-cerrar]').forEach(b => b.addEventListener('click', () => cerrar(b.dataset.cerrar)));
+  $('verModal').addEventListener('click', e => { if (e.target.id === 'verModal') cerrar('verModal'); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrar('verModal'); });
+
+  ['fCanal', 'fTipo', 'fEjecucion'].forEach(id => $(id).addEventListener('change', pintar));
+  $('fBuscar').addEventListener('input', pintar);
+  $('btnRefrescar').addEventListener('click', cargar);
+
+  // /programaciones?canal=sms|email (menú de cada canal) deja ese canal elegido.
+  const canalPedido = new URLSearchParams(location.search).get('canal');
+  if (['sms', 'email'].includes(canalPedido)) $('fCanal').value = canalPedido;
+  cargar();
+})();
+</script>
+{% endblock %}

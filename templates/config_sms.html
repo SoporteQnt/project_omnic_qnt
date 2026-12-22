@@ -1,184 +1,164 @@
 {% extends "layouts/adminlte.html" %}
 
-{% block title %}Campañas SMS{% endblock %}
+{% block title %}Enviar SMS{% endblock %}
 
 {% block page_title %}
-  <div class="d-flex align-items-center">
-    <div class="mr-3" style="font-size:2rem; color: #3452E1;">
-      <i class="fas fa-comment-sms"></i>
-    </div>
-    <div>
-      <h1 class="m-0" style="font-weight:700;">Campañas SMS</h1>
-      <small class="text-muted">Destinatarios desde BigQuery · Envío vía Infobip</small>
-    </div>
+<div class="d-flex align-items-center">
+  <div class="mr-3" style="font-size:2rem; color: var(--primary);">
+    <i class="fas fa-comment-sms"></i>
   </div>
+  <div>
+    <h1 class="m-0" style="font-weight:700;">Envío por consulta</h1>
+    <small class="text-muted">Para lo que no pasa por la parrilla: destinatarios desde una consulta de BigQuery o un Excel, por COCOM (Infobip) o Raptor. Lo del día va en Parrilla de hoy y Subir apoyo.</small>
+  </div>
+</div>
 {% endblock %}
 
 {% block breadcrumb %}
 <li class="breadcrumb-item"><a href="/">Inicio</a></li>
-<li class="breadcrumb-item active">SMS</li>
+<li class="breadcrumb-item active">Envío por consulta</li>
 {% endblock %}
 
 {% block extra_css %}
 <style>
-  :root {
-    --sms-primary: #3452E1;
-    --sms-primary-dark: #2438B0;
-    --sms-primary-light: #EEF1FD;
-    --sms-accent: #7B6EF6;
-    --sms-success: #17A673;
-    --sms-success-bg: #E7F8F1;
-    --sms-danger: #E24C4B;
-    --sms-danger-bg: #FCEAEA;
-    --sms-warning: #B8790A;
-    --sms-warning-bg: #FDF2E1;
-    --sms-info: #00B4D8;
-    --sms-info-bg: #E3F6FC;
-    --sms-text: #1C2333;
-    --sms-muted: #6B7280;
-    --sms-border: #E4E7F0;
-    --sms-bg: #F5F6FA;
-    --sms-radius: 16px;
-    --sms-shadow: 0 8px 30px rgba(31, 41, 102, 0.08);
-    --sms-transition: all 0.25s ease;
-  }
-
-  .content-wrapper { background: var(--sms-bg); }
+  .content-wrapper { background: var(--bg-body); }
 
   .sms-container { display: grid; grid-template-columns: 1fr 380px; gap: 24px; align-items: start; }
   @media (max-width: 1199px) { .sms-container { grid-template-columns: 1fr; } }
 
   .sms-card {
-    background: #ffffff; border: 1px solid var(--sms-border);
-    border-radius: var(--sms-radius); box-shadow: var(--sms-shadow);
-    overflow: hidden; transition: var(--sms-transition);
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: var(--shadow);
+    overflow: hidden; transition: var(--transition);
   }
-  .sms-card:hover { box-shadow: 0 12px 40px rgba(31, 41, 102, 0.12); }
+  .sms-card:hover { box-shadow: var(--shadow-lg); }
   .sms-card-body { padding: 24px 26px 26px; }
 
-  .sms-tabs {
-    display: flex; gap: 2px; background: #F0F2F8;
-    border-radius: 10px; padding: 4px; margin-bottom: 22px;
+  /* Origen de la base: consulta o Excel (issue #39) */
+  .sms-origen {
+    display: inline-flex; gap: 2px; background: var(--border-light);
+    border-radius: 8px; padding: 3px; margin-bottom: 10px;
   }
-  .sms-tabs .tab {
-    flex: 1; padding: 8px 14px; border: none; border-radius: 8px;
-    background: transparent; font-weight: 600; font-size: 0.82rem;
-    color: var(--sms-muted); cursor: pointer; transition: var(--sms-transition); text-align: center;
+  .sms-origen button {
+    padding: 5px 14px; border: none; border-radius: 6px; background: transparent;
+    font-weight: 600; font-size: 0.78rem; color: var(--text-secondary); cursor: pointer;
   }
-  .sms-tabs .tab:hover { color: var(--sms-text); background: rgba(255,255,255,0.5); }
-  .sms-tabs .tab.active { background: #ffffff; color: var(--sms-primary); box-shadow: 0 2px 8px rgba(31, 41, 102, 0.06); }
+  .sms-origen button.active { background: var(--bg-card); color: var(--primary); box-shadow: var(--shadow-sm); }
+  .sms-excel-resumen { font-size: 0.78rem; color: var(--text-secondary); margin-top: 8px; line-height: 1.5; }
+  /* Plataforma de envío: COCOM (Infobip) o Raptor */
+  .sms-proveedor-nota { font-size: 0.76rem; color: var(--text-secondary); margin: -4px 0 14px; line-height: 1.5; }
+  .raptor-avance { height: 10px; background: var(--border-light); border-radius: 6px; overflow: hidden; margin: 10px 0 8px; }
+  .raptor-avance > div { height: 100%; background: var(--primary); width: 0; transition: width .4s ease; }
+  .sms-excel-resumen code { font-size: 0.72rem; }
+  /* Variables del Excel: botones para insertarlas y revisión de la plantilla mientras se escribe */
+  .sms-vars { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .sms-var {
+    border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary);
+    border-radius: var(--r-md); padding: 1px 8px; font-size: 0.72rem; cursor: pointer;
+    font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+  }
+  .sms-var:hover { border-color: var(--primary); color: var(--primary); }
+  .sms-var.sin-dato { color: var(--text-secondary); border-style: dashed; }
+  .sms-var small { color: var(--text-secondary); font-family: inherit; }
+  .sms-revision { font-size: 0.76rem; margin-top: 6px; line-height: 1.6; }
+  .sms-revision:empty { display: none; }
+  .sms-revision .ok { color: var(--success-fg); }
+  .sms-revision .mal { color: var(--danger-fg); }
+  .sms-revision .aviso { color: var(--warning-fg); }
+  .sms-id-mensaje { font-size: 0.74rem; color: var(--text-secondary); margin-top: 4px; }
+  .sms-id-mensaje:empty { display: none; }
+  .sms-id-mensaje button { border: none; background: none; color: var(--danger-fg); cursor: pointer; padding: 0 4px; }
   .sms-tab-panel { display: none; animation: fadeIn 0.3s ease; }
   .sms-tab-panel.active { display: block; }
-  @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 
   .sms-field { margin-bottom: 18px; }
   .sms-field label {
-    font-weight: 600; font-size: 0.85rem; color: var(--sms-text);
+    font-weight: 600; font-size: 0.85rem; color: var(--text-primary);
     margin-bottom: 5px; display: flex; align-items: center; gap: 6px;
   }
   .sms-field label .badge-required {
-    background: var(--sms-danger); color: #fff; font-size: 0.6rem;
-    padding: 1px 8px; border-radius: 20px;
+    background: var(--danger); color: #fff; font-size: 0.6rem;
+    padding: 1px 8px; border-radius: var(--r-md);
   }
   .sms-help {
-    font-size: 0.76rem; color: var(--sms-muted); margin-top: 5px;
+    font-size: 0.76rem; color: var(--text-secondary); margin-top: 5px;
     display: flex; justify-content: space-between; align-items: center;
   }
 
   .form-control {
-    border: 1.5px solid var(--sms-border); border-radius: 10px;
-    font-size: 0.9rem; color: var(--sms-text); transition: var(--sms-transition);
+    border: 1.5px solid var(--border); border-radius: var(--r-md);
+    font-size: 0.9rem; color: var(--text-primary); transition: var(--transition);
   }
-  .form-control:focus { border-color: var(--sms-primary); box-shadow: 0 0 0 4px rgba(52, 82, 225, 0.12); }
+  .form-control:focus { border-color: var(--primary); box-shadow: 0 0 0 4px rgba(0, 127, 188, .15); }
   textarea.textarea-code {
     min-height: 120px; font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-    font-size: 0.82rem; line-height: 1.6; background: #FBFBFE; tab-size: 2;
+    font-size: 0.82rem; line-height: 1.6; background: var(--bg-code); tab-size: 2;
   }
 
   .sms-auto-section {
-    background: #FAFAFD; border: 1.5px dashed var(--sms-border);
-    border-radius: 12px; padding: 14px 18px; margin-bottom: 16px;
+    background: var(--bg-code); border: 1.5px dashed var(--border);
+    border-radius: var(--r-md); padding: 14px 18px; margin-bottom: 16px;
   }
   .sms-auto-section .section-title {
-    font-weight: 700; font-size: 0.85rem; color: var(--sms-primary);
+    font-weight: 700; font-size: 0.85rem; color: var(--primary);
     margin-bottom: 10px; display: flex; align-items: center; gap: 8px;
   }
 
   .sms-schedule-row {
     display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;
-    background: #FAFAFD; border: 1.5px dashed var(--sms-border);
-    border-radius: 12px; padding: 16px 18px; margin-bottom: 20px;
+    background: var(--bg-code); border: 1.5px dashed var(--border);
+    border-radius: var(--r-md); padding: 16px 18px; margin-bottom: 20px;
   }
   .sms-schedule-row .form-group { margin-bottom: 0; flex: 1; min-width: 180px; }
   .sms-schedule-row .form-group label {
-    font-weight: 600; font-size: 0.78rem; color: var(--sms-muted);
+    font-weight: 600; font-size: 0.78rem; color: var(--text-secondary);
     text-transform: uppercase; letter-spacing: 0.04em;
   }
-  .sms-schedule-row input[type="datetime-local"] { padding: 6px 10px; }
   .sms-schedule-row .btn-schedule {
-    background: transparent; border: 1.5px solid var(--sms-border);
-    border-radius: 10px; padding: 8px 18px; font-weight: 600;
-    font-size: 0.82rem; color: var(--sms-muted); transition: var(--sms-transition);
+    background: transparent; border: 1.5px solid var(--border);
+    border-radius: var(--r-md); padding: 8px 18px; font-weight: 600;
+    font-size: 0.82rem; color: var(--text-secondary); transition: var(--transition);
     cursor: pointer; white-space: nowrap;
   }
   .sms-schedule-row .btn-schedule:hover {
-    border-color: var(--sms-primary); color: var(--sms-primary);
-    background: var(--sms-primary-light);
+    border-color: var(--primary); color: var(--primary);
+    background: var(--primary-light);
   }
 
   .sms-flag {
     display: flex; gap: 10px; align-items: flex-start;
-    background: var(--sms-warning-bg); border: 1.5px solid #F3DFAE;
-    border-radius: 10px; padding: 12px 16px; font-size: 0.82rem;
-    color: #8A5A00; margin-bottom: 20px; transition: var(--sms-transition);
+    background: var(--warning-bg); border: 1.5px solid var(--warning-border);
+    border-radius: var(--r-md); padding: 12px 16px; font-size: 0.82rem;
+    color: var(--text); margin-bottom: 20px; transition: var(--transition);
   }
-  .sms-flag.warning { background: var(--sms-danger-bg); border-color: #F5C6CB; color: #721C24; }
-  .sms-flag.success { background: var(--sms-success-bg); border-color: #C3E6CB; color: #155724; }
+  .sms-flag.warning { background: var(--danger-bg); border-color: var(--danger-border); color: var(--text); }
+  .sms-flag.success { background: var(--success-bg); border-color: var(--success-border); color: var(--text); }
   .sms-flag input { margin-top: 2px; flex-shrink: 0; }
 
   .sms-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
-  .btn {
-    border-radius: 10px; font-weight: 600; font-size: 0.86rem;
-    padding: 0.55rem 1.2rem; transition: var(--sms-transition);
-    border: none; display: inline-flex; align-items: center; gap: 8px;
-  }
-  .btn:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0,0,0,0.08); }
-  .btn:active { transform: translateY(0); }
-  .btn-outline-primary { background: #fff; color: var(--sms-primary); border: 1.5px solid var(--sms-primary); }
-  .btn-outline-primary:hover { background: var(--sms-primary-light); color: var(--sms-primary-dark); }
-  .btn-success { background: var(--sms-success); color: #fff; box-shadow: 0 6px 16px rgba(23, 166, 115, 0.28); }
-  .btn-success:hover { background: #13895D; }
-  .btn-success:disabled { background: #B9C0CC; box-shadow: none; cursor: not-allowed; transform: none; }
-  .btn-primary { background: var(--sms-primary); color: #fff; }
-  .btn-primary:hover { background: var(--sms-primary-dark); }
-  .btn-outline-secondary { background: #fff; color: var(--sms-muted); border: 1.5px solid var(--sms-border); }
-  .btn-outline-secondary:hover { background: #F0F2F8; color: var(--sms-text); }
-  .btn-danger { background: var(--sms-danger); color: #fff; box-shadow: 0 6px 16px rgba(226, 76, 75, 0.25); }
-  .btn-danger:hover { background: #C0392B; }
-  .btn-sm { padding: 0.35rem 0.8rem; font-size: 0.78rem; }
 
   .sms-side { position: sticky; top: 20px; display: flex; flex-direction: column; gap: 16px; }
 
   .sms-phone {
-    background: linear-gradient(180deg, #1B1F3B, #262B52);
+    background: linear-gradient(180deg, var(--text), var(--text));
     border-radius: 28px; padding: 18px 16px 22px;
-    box-shadow: 0 16px 48px rgba(27, 31, 59, 0.25);
+    box-shadow: var(--shadow-xl);
   }
   .sms-phone .notch { width: 80px; height: 6px; background: rgba(255,255,255,0.2); border-radius: 4px; margin: 0 auto 14px; }
   .sms-phone .screen {
-    background: #F3F4F9; border-radius: 16px; min-height: 200px;
+    background: var(--surface-2); border-radius: var(--r-md); min-height: 200px;
     padding: 16px 14px; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px;
   }
   .sms-phone .bubble {
-    background: linear-gradient(135deg, var(--sms-primary), var(--sms-accent));
-    color: #fff; padding: 10px 14px; border-radius: 16px 16px 4px 16px;
+    background: linear-gradient(135deg, var(--primary), var(--accent));
+    color: #fff; padding: 10px 14px; border-radius: var(--r-md) 16px 4px 16px;
     font-size: 0.82rem; line-height: 1.4; max-width: 92%; align-self: flex-end;
     white-space: pre-wrap; word-break: break-word;
-    box-shadow: 0 4px 12px rgba(52, 82, 225, 0.25); transition: var(--sms-transition);
+    box-shadow: 0 4px 12px var(--primary-100); transition: var(--transition);
   }
   .sms-phone .bubble.is-placeholder {
-    background: #E2E4EE; color: #8A90A6; font-style: italic;
-    align-self: center; text-align: center; border-radius: 16px;
+    background: var(--border); color: var(--text-3); font-style: italic;
+    align-self: center; text-align: center; border-radius: var(--r-md);
   }
   .sms-phone .meta {
     display: flex; justify-content: space-between; color: rgba(255,255,255,0.6);
@@ -186,128 +166,124 @@
   }
 
   .sms-stats {
-    background: #fff; border: 1px solid var(--sms-border);
-    border-radius: var(--sms-radius); padding: 16px 18px; box-shadow: var(--sms-shadow);
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow);
   }
   .sms-stats .row { display: flex; justify-content: space-between; font-size: 0.82rem; padding: 5px 0; }
-  .sms-stats .row + .row { border-top: 1px dashed var(--sms-border); }
-  .sms-stats .label { color: var(--sms-muted); }
-  .sms-stats .value { font-weight: 700; color: var(--sms-text); }
+  .sms-stats .row + .row { border-top: 1px dashed var(--border); }
+  .sms-stats .label { color: var(--text-secondary); }
+  .sms-stats .value { font-weight: 700; color: var(--text-primary); }
 
   .sms-result { margin-top: 20px; display: none; }
   .sms-result.visible { display: block; animation: fadeIn 0.3s ease; }
 
   .sms-preview-item {
-    border: 1px solid var(--sms-border); border-radius: 10px;
-    padding: 10px 14px; margin-bottom: 8px; background: #FAFAFD;
+    border: 1px solid var(--border); border-radius: var(--r-md);
+    padding: 10px 14px; margin-bottom: 8px; background: var(--bg-code);
   }
-  .sms-preview-item .phone { font-weight: 700; font-size: 0.84rem; color: var(--sms-text); }
-  .sms-preview-item .meta { font-size: 0.72rem; color: var(--sms-muted); }
+  .sms-preview-item .phone { font-weight: 700; font-size: 0.84rem; color: var(--text-primary); }
+  .sms-preview-item .meta { font-size: 0.72rem; color: var(--text-secondary); }
   .sms-preview-item .msg {
-    white-space: pre-wrap; font-size: 0.82rem; color: var(--sms-text);
-    background: #fff; border-radius: 6px; padding: 6px 10px; margin-top: 4px;
-    border: 1px solid var(--sms-border);
+    white-space: pre-wrap; font-size: 0.82rem; color: var(--text-primary);
+    background: var(--bg-card); border-radius: 6px; padding: 6px 10px; margin-top: 4px;
+    border: 1px solid var(--border);
   }
 
   #smsToastArea {
     position: fixed; top: 0.6rem; right: 0.6rem; z-index: 9999;
-    display: flex; flex-direction: column; gap: 1px; max-width: 220px; width: 100%;
+    display: flex; flex-direction: column; gap: 8px; max-width: 320px; width: 100%;
   }
   .sms-toast {
-    background: #fff; border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,0.12);
-    padding: 10px 12px; border-left: 5px solid var(--sms-primary);
-    animation: slideIn 0.3s ease; display: flex; align-items: flex-start; gap: 12px;
+    background: var(--bg-card); border-radius: var(--r-md);
+    box-shadow: var(--shadow-xl); padding: 10px 12px;
+    border-left: 5px solid var(--primary);
+    animation: slideIn 0.3s ease; display: flex; align-items: flex-start; gap: 10px;
+    font-size: 0.85rem; color: var(--text-primary);
   }
-  .sms-toast.success { border-left-color: var(--sms-success); }
-  .sms-toast.danger { border-left-color: var(--sms-danger); }
-  .sms-toast.warning { border-left-color: var(--sms-warning); }
-  .sms-toast.info { border-left-color: var(--sms-info); }
-  .sms-toast .icon { font-size: 1.3rem; flex-shrink: 0; margin-top: 2px; }
-  .sms-toast .content { flex: 1; font-size: 0.88rem; color: var(--sms-text); }
+  .sms-toast.success { border-left-color: var(--success); }
+  .sms-toast.danger { border-left-color: var(--danger); }
+  .sms-toast.warning { border-left-color: var(--warning); }
+  .sms-toast.info { border-left-color: var(--info); }
+  .sms-toast .icon { font-size: 1.2rem; flex-shrink: 0; margin-top: 2px; }
+  .sms-toast .content { flex: 1; }
   .sms-toast .close-btn {
-    background: none; border: none; font-size: 1.2rem;
-    color: var(--sms-muted); cursor: pointer; padding: 0 4px;
+    background: none; border: none; font-size: 1.1rem;
+    color: var(--text-secondary); cursor: pointer; padding: 0 4px;
   }
-  .sms-toast .close-btn:hover { color: var(--sms-text); }
-
-  @keyframes slideIn {
-    from { opacity: 0; transform: translateX(30px); }
-    to { opacity: 1; transform: translateX(0); }
-  }
+  .sms-toast .close-btn:hover { color: var(--text-primary); }
 
   .spinner-sm {
     display: inline-block; width: 18px; height: 18px;
     border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff;
     border-radius: 50%; animation: spin 0.7s linear infinite;
   }
-  @keyframes spin { to { transform: rotate(360deg); } }
 
-  /* Switch toggle */
   .switch-sm {
     position: relative; display: inline-block; width: 44px; height: 24px;
   }
   .switch-sm input { opacity: 0; width: 0; height: 0; }
   .slider-sm {
     position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0;
-    background-color: #ccc; transition: 0.3s; border-radius: 24px;
+    background-color: var(--n-300); transition: 0.3s; border-radius: var(--r-md);
   }
   .slider-sm:before {
     position: absolute; content: ""; height: 18px; width: 18px;
-    left: 3px; bottom: 3px; background-color: white; transition: 0.3s; border-radius: 50%;
+    left: 3px; bottom: 3px; background-color: var(--surface); transition: 0.3s; border-radius: 50%;
   }
-  input:checked + .slider-sm { background-color: var(--sms-primary); }
+  input:checked + .slider-sm { background-color: var(--primary); }
   input:checked + .slider-sm:before { transform: translateX(20px); }
 
-  /* Multi-select */
   .multi-select-container { position: relative; width: 100%; }
   .multi-select-trigger {
-    border: 1.5px solid var(--sms-border); border-radius: 10px;
-    padding: 6px 10px; font-size: 0.9rem; cursor: pointer; background: #fff;
-    min-height: 40px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
-    transition: var(--sms-transition);
+    border: 1.5px solid var(--border); border-radius: var(--r-md);
+    padding: 6px 10px; font-size: 0.9rem; cursor: pointer; background: var(--bg-card);
+    min-height: 30px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
+    transition: var(--transition);
   }
-  .multi-select-trigger:hover { border-color: var(--sms-primary); }
-  .multi-select-trigger:focus-within { border-color: var(--sms-primary); box-shadow: 0 0 0 4px rgba(52,82,225,0.12); }
+  .multi-select-trigger:hover { border-color: var(--primary); }
+  .multi-select-trigger:focus-within { border-color: var(--primary); box-shadow: 0 0 0 4px rgba(0, 127, 188, .15); }
   .multi-select-chip {
-    background: var(--sms-primary-light); color: var(--sms-primary-dark);
-    border: 1px solid #C7D2FE; padding: 2px 8px; border-radius: 50px;
+    background: var(--primary-light); color: var(--primary);
+    border: 1px solid var(--primary-100); padding: 2px 8px; border-radius: 50px;
     font-size: 0.75rem; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;
   }
-  .multi-select-chip .remove-chip { cursor: pointer; font-size: 0.9rem; color: var(--sms-primary); line-height: 1; }
-  .multi-select-chip .remove-chip:hover { color: var(--sms-danger); }
-  .multi-select-placeholder { color: #94a3b8; font-size: 0.85rem; }
+  .multi-select-chip .remove-chip { cursor: pointer; font-size: 0.9rem; color: var(--primary); line-height: 1; }
+  .multi-select-chip .remove-chip:hover { color: var(--danger); }
+  .multi-select-placeholder { color: var(--text-3); font-size: 0.85rem; }
   .multi-select-dropdown {
-    position: absolute; top: 100%; left: 0; right: 0; background: #fff;
-    border: 1px solid var(--sms-border); border-radius: 10px;
+    position: absolute; top: 100%; left: 0; right: 0; background: var(--bg-card);
+    border: 1px solid var(--border); border-radius: var(--r-md);
     box-shadow: 0 8px 24px rgba(0,0,0,0.1); z-index: 100; max-height: 260px;
     display: none; margin-top: 4px; overflow: hidden; flex-direction: column;
   }
   .multi-select-dropdown.open { display: flex; }
-  .multi-select-search { padding: 8px 12px; border-bottom: 1px solid var(--sms-border); flex-shrink: 0; }
+  .multi-select-search { padding: 8px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
   .multi-select-search input {
-    width: 100%; border: 1px solid var(--sms-border); border-radius: 6px;
+    width: 100%; border: 1px solid var(--border); border-radius: 6px;
     padding: 6px 10px; font-size: 0.82rem; outline: none; transition: border 0.2s;
   }
-  .multi-select-search input:focus { border-color: var(--sms-primary); box-shadow: 0 0 0 3px rgba(52,82,225,0.15); }
+  .multi-select-search input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(0, 127, 188, .15); }
   .multi-select-options { flex: 1; overflow-y: auto; padding: 4px 0; }
   .multi-select-options label {
     display: flex; align-items: center; gap: 8px; padding: 6px 12px;
     cursor: pointer; font-size: 0.82rem; font-weight: 500; transition: background 0.15s;
   }
-  .multi-select-options label:hover { background: #f1f5f9; }
-  .multi-select-options input[type="checkbox"] { accent-color: var(--sms-primary); }
-  .multi-select-actions { display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--sms-border); flex-shrink: 0; }
+  .multi-select-options label:hover { background: var(--surface-2); }
+  .multi-select-options input[type="checkbox"] { accent-color: var(--primary); }
+  .multi-select-actions { display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); flex-shrink: 0; }
   .multi-select-actions button {
     flex: 1; font-size: 0.72rem; padding: 5px 10px; border-radius: 6px;
-    border: 1px solid var(--sms-border); background: #fff; cursor: pointer; font-weight: 600;
+    border: 1px solid var(--border); background: var(--bg-card); cursor: pointer; font-weight: 600;
   }
-  .multi-select-actions .btn-aplicar { background: var(--sms-primary); color: #fff; border-color: var(--sms-primary); }
+  .multi-select-actions .btn-aplicar { background: var(--primary); color: #fff; border-color: var(--primary); }
 
   @media (max-width: 768px) {
     .sms-card-body { padding: 16px; }
     .sms-schedule-row { flex-direction: column; align-items: stretch; }
+    .sms-container { grid-template-columns: 1fr; }
   }
 </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/intervalo-programacion.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -319,66 +295,88 @@
   <div class="sms-card">
     <div class="sms-card-body">
 
-      <div class="sms-tabs" id="smsTabs">
-        <button class="tab active" data-tab="send"><i class="fas fa-paper-plane"></i> Enviar</button>
-        <button class="tab" data-tab="history"><i class="fas fa-history"></i> Historial</button>
-        <button class="tab" data-tab="scheduled"><i class="fas fa-clock"></i> Programados</button>
-      </div>
-
       <!-- PANEL ENVIAR -->
       <div class="sms-tab-panel active" id="panel-send">
 
-        <!-- CONSTRUCTOR DE MENSAJE -->
+        <!-- CONSTRUCTOR DE MENSAJE (igual a Valoro): plantilla por momento del cliente y etapa, con IDs y link -->
         <div class="sms-auto-section">
           <div class="section-title">
-            <i class="fas fa-puzzle-piece"></i> Constructor de Mensaje
-            <span class="badge" style="background:#E2E4EE;color:var(--sms-muted);font-size:0.7rem;">Opcional</span>
+            <i class="fas fa-puzzle-piece"></i> Constructor de mensaje
+            <span class="badge" style="background:var(--surface-2);color:var(--text-2);font-size:0.7rem;">Opcional</span>
+            <a href="/config-mensajes" style="margin-left:auto;font-size:0.75rem;font-weight:600;">Plantillas SMS <i class="fas fa-arrow-right"></i></a>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
-            <div style="flex:1;min-width:150px;">
-              <label style="font-size:0.72rem;font-weight:600;color:var(--sms-muted);">Operador(es)</label>
-              <div class="multi-select-container" id="msOperadorContainer">
-                <div class="multi-select-trigger" id="msOperadorTrigger">
-                  <span class="multi-select-placeholder">-- Selecciona --</span>
-                </div>
-                <div class="multi-select-dropdown" id="msOperadorDropdown"></div>
-              </div>
-            </div>
-            <div style="flex:1;min-width:130px;">
-              <label style="font-size:0.72rem;font-weight:600;color:var(--sms-muted);">Categoría</label>
-              <select id="maFiltroCategoria" class="form-control form-control-sm">
-                <option value="">-- Categoría --</option>
+            <div style="flex:1;min-width:180px;">
+              <label for="maMomento" style="font-size:0.72rem;font-weight:600;color:var(--text-2);">Momento del cliente</label>
+              <select id="maMomento" class="form-control form-control-sm">
+                <option value="">-- Todos --</option>
               </select>
             </div>
-            <div style="flex:1;min-width:130px;">
-              <label style="font-size:0.72rem;font-weight:600;color:var(--sms-muted);">Tipo</label>
-              <select id="maFiltroIntensidad" class="form-control form-control-sm">
-                <option value="">Tipo</option>
+            <div style="flex:0 0 130px;">
+              <label for="maEtapa" style="font-size:0.72rem;font-weight:600;color:var(--text-2);">Etapa</label>
+              <select id="maEtapa" class="form-control form-control-sm">
+                <option value="">-- Todas --</option>
+                <option value="1">Etapa 1</option>
+                <option value="2">Etapa 2</option>
+                <option value="3">Etapa 3</option>
+                <option value="4">Etapa 4</option>
               </select>
             </div>
-            <div style="flex:2;min-width:200px;">
-              <label style="font-size:0.72rem;font-weight:600;color:var(--sms-muted);">Mensaje</label>
+            <div style="flex:2;min-width:240px;">
+              <label for="maMensajeSelect" style="font-size:0.72rem;font-weight:600;color:var(--text-2);">Mensaje</label>
               <select id="maMensajeSelect" class="form-control form-control-sm">
                 <option value="">-- Selecciona mensaje --</option>
               </select>
             </div>
           </div>
-          <div style="margin-top:6px;font-size:0.7rem;color:var(--sms-muted);">
-            <i class="fas fa-info-circle"></i> 
-            Selecciona combinación de Operador(es), Categoría y/o Tipo para cargar una plantilla.
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <div style="flex:1;min-width:160px;">
+              <label for="idMensaje" style="font-size:0.72rem;font-weight:600;color:var(--text-2);">ID del mensaje</label>
+              <input id="idMensaje" class="form-control form-control-sm" placeholder="Ej: MC01" maxlength="100" autocomplete="off">
+            </div>
+            <div style="flex:1;min-width:160px;">
+              <label for="idCampana" style="font-size:0.72rem;font-weight:600;color:var(--text-2);">ID de la campaña</label>
+              <input id="idCampana" class="form-control form-control-sm" placeholder="Ej: CAMP-2026-12" maxlength="100" autocomplete="off">
+            </div>
+            <div style="flex:2;min-width:240px;">
+              <label for="linkMensaje" style="font-size:0.72rem;font-weight:600;color:var(--text-2);">Link <span style="font-weight:400;">(va en {{ '{{' }}Link{{ '}}' }})</span></label>
+              <input id="linkMensaje" type="url" class="form-control form-control-sm" placeholder="https://..." autocomplete="off">
+            </div>
+          </div>
+          <div style="margin-top:6px;font-size:0.72rem;color:var(--text-2);">
+            <i class="fas fa-info-circle"></i>
+            Elige el momento del cliente, la etapa y una plantilla: se copia abajo y puedes ajustarla.
+            Los IDs y el link vienen de la plantilla (puedes cambiarlos) y van en el envío a Infobip (callbackData y campaignReferenceId).
+            El link reemplaza {{ '{{' }}Link{{ '}}' }} para todos (la consulta no necesita traerlo) e Infobip lo acorta.
           </div>
         </div>
 
+        <!-- ORIGEN DE LA BASE -->
+        <div class="sms-origen" id="smsOrigen">
+          <button type="button" class="active" data-origen="consulta"><i class="fas fa-database"></i> Consulta BigQuery</button>
+          <button type="button" data-origen="excel"><i class="fas fa-file-excel"></i> Excel</button>
+        </div>
+
+        <!-- EXCEL -->
+        <div class="sms-field" id="excelField" style="display:none;">
+          <label for="excelFile">Base en Excel <span class="badge-required">requerido</span></label>
+          <input id="excelFile" type="file" accept=".xlsx,.xls" class="form-control">
+          <div class="sms-help">
+            <span>Columnas con el nombre de la variable (<code>Celular</code>, <code>Id Cliente</code>, <code>Fecha de Pago</code>…;
+              mayúsculas, tildes y <code>_</code> dan igual, y puede haber un título arriba de la tabla).
+              Con <code>Id Cliente</code> lo que falte sale del intradía.</span>
+            <a href="/api/sms/excel/plantilla"><i class="fas fa-download"></i> Plantilla</a>
+          </div>
+          <div class="sms-excel-resumen" id="excelResumen"></div>
+        </div>
+
         <!-- CONSULTA SQL -->
-        <div class="sms-field">
+        <div class="sms-field" id="queryField">
           <label for="query">Consulta SQL <span class="badge-required">requerido</span></label>
-          <textarea id="query" class="form-control textarea-code" placeholder="SELECT celular, nombre, monto FROM ..." rows="4">SELECT 
-  '3001234567' AS telefono,
-  'Juan Pérez' AS nombre,
-  '100000' AS monto</textarea>
+          <textarea id="query" class="form-control textarea-code" placeholder="SELECT celular, nombre, monto FROM ..." rows="4">SELECT * FROM `capable-arbor-209819.Temporal.sms_prueba_python`</textarea>
           <div class="sms-help">
             <span>Incluye columna de teléfono: <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code>.</span>
-            <span id="rowCount" style="font-weight:600;color:var(--sms-primary);">0 filas</span>
+            <span id="rowCount" style="font-weight:600;color:var(--primary);">0 filas</span>
           </div>
         </div>
 
@@ -387,9 +385,11 @@
           <label for="plantilla">Plantilla del mensaje <span class="badge-required">requerido</span></label>
           <textarea id="plantilla" class="form-control" rows="4" placeholder="Hola {{nombre}}, tienes un pago de ${{monto}}...">Hola {{nombre}}, tienes un pago de ${{monto}}. Ingresa a: https://miempresa.com/pagos</textarea>
           <div class="sms-help">
-            <span>Usa <code>{{'{{'}}nombre_columna{{'}}'}}</code> para personalizar.</span>
+            <span>Usa <code>{{'{{'}}nombre_columna{{'}}'}}</code> para personalizar (mayúsculas, tildes y <code>_</code> dan igual).</span>
             <span id="charCounter">0 caracteres · 1 segmento</span>
           </div>
+          <div class="sms-id-mensaje" id="idMensajeInfo"></div>
+          <div class="sms-revision" id="plantillaRevision"></div>
         </div>
 
         <!-- CAMPAÑA / USUARIO -->
@@ -404,7 +404,39 @@
           </div>
         </div>
 
-        <input type="hidden" id="idMensajeHidden" value="">
+        <!-- LINK WHATSAPP (issue #37) -->
+        <div class="sms-field">
+          <label for="linkWhatsapp"><i class="fab fa-whatsapp"></i> Link WhatsApp <span class="badge" style="background:#E2E4EE;color:var(--text-secondary);font-size:0.7rem;">Opcional</span></label>
+          <input id="linkWhatsapp" class="form-control" placeholder="Link del día para los mensajes WS" value="">
+          <div class="sms-help">
+            <span>Cambia cada día. Va en <code>{{'{{'}}Link{{'}}'}}</code> de los clientes con Id Mensaje <code>WS</code> que no traen link.
+              Con Excel es mejor ponerlo en la columna <code>Link WhatsApp</code> (una sola fila basta); el del Excel tiene prioridad.
+              Las recurrentes no lo guardan: sin link esos clientes se excluyen.</span>
+          </div>
+        </div>
+
+
+        <!-- PLATAFORMA DE ENVÍO -->
+        <div class="sms-field" style="margin-bottom:6px;">
+          <label>Enviar por</label>
+          <div class="sms-origen" id="smsProveedor" style="margin-bottom:6px;">
+            <button type="button" class="active" data-proveedor="cocom"><i class="fas fa-tower-broadcast"></i> COCOM (Infobip)</button>
+            <button type="button" data-proveedor="raptor"><i class="fas fa-bolt"></i> Raptor</button>
+          </div>
+        </div>
+        <div class="sms-proveedor-nota" id="notaProveedor">
+          Sale por Infobip en lotes de 500, como siempre.
+        </div>
+
+        <!-- TIPO DE MENSAJE: normal o flash (Raptor is_flash = 1; COCOM "flash": true) -->
+        <div class="sms-field" id="cajaTipoRaptor" style="margin-bottom:6px;">
+          <label>Tipo de mensaje</label>
+          <div class="sms-origen" id="smsTipoRaptor" style="margin-bottom:6px;">
+            <button type="button" class="active" data-flash="0"><i class="fas fa-comment-sms"></i> Normal</button>
+            <button type="button" data-flash="1"><i class="fas fa-bolt-lightning"></i> Flash</button>
+          </div>
+        </div>
+        <div class="sms-proveedor-nota" id="notaTipoRaptor">Mensaje normal: llega a la bandeja de mensajes.</div>
 
         <!-- FLAG DUPLICADOS -->
         <div class="sms-flag" id="duplicateFlag">
@@ -420,13 +452,17 @@
         <!-- PROGRAMAR SIMPLE -->
         <div class="sms-schedule-row">
           <div class="form-group">
-            <label for="fechaProgramada"><i class="far fa-calendar-alt"></i> Programar para</label>
-            <input id="fechaProgramada" type="datetime-local" class="form-control">
+              <label for="fechaProgramada"><i class="far fa-calendar-alt"></i> Fecha</label>
+              <input id="fechaProgramada" type="date" class="form-control">
           </div>
-          <button id="scheduleBtn" class="btn-schedule"><i class="fas fa-clock"></i> Programar envío</button>
+          <div class="form-group">
+              <label for="horaProgramada"><i class="far fa-clock"></i> Hora</label>
+              <input id="horaProgramada" type="time" class="form-control" value="08:00">
+          </div>
+          <button id="scheduleBtn" class="btn-schedule"><i class="fas fa-clock"></i>  Programar envío</button>
         </div>
 
-        <!-- 🆕 PROGRAMACIÓN RECURRENTE -->
+        <!-- PROGRAMACIÓN RECURRENTE -->
         <div class="sms-auto-section" style="margin-bottom:16px;">
           <div class="section-title">
             <i class="fas fa-sync-alt"></i> Programación Recurrente
@@ -439,31 +475,19 @@
           <div id="recurrenciaOpciones" style="display:none;">
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px;">
               <div class="sms-field" style="margin-bottom:0;">
-                <label style="font-size:0.72rem;">Frecuencia</label>
-                <select id="frecuenciaTipo" class="form-control form-control-sm">
-                  <option value="diario">Diario</option>
-                  <option value="semanal">Semanal</option>
-                  <option value="mensual">Mensual</option>
-                </select>
+                <label style="font-size:0.72rem;">⏰ Hora de envío (o de inicio)</label>
+                <input type="time" id="horaRecurrente" class="form-control form-control-sm" value="08:00">
               </div>
               <div class="sms-field" style="margin-bottom:0;">
-                <label style="font-size:0.72rem;">⏰ Hora de envío</label>
-                <input type="time" id="horaRecurrente" class="form-control form-control-sm" value="07:00">
-              </div>
-            </div>
-            
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px;">
-              <div class="sms-field" style="margin-bottom:0;">
-                <label style="font-size:0.72rem;">📅 Fecha límite (opcional)</label>
+                <label style="font-size:0.72rem;">📅 Fecha fin (opcional)</label>
                 <input type="date" id="fechaLimite" class="form-control form-control-sm">
               </div>
-              <div class="sms-field" style="margin-bottom:0;">
-                <label style="font-size:0.72rem;">🔢 Máx. repeticiones (opcional)</label>
-                <input type="number" id="repeticionesMax" class="form-control form-control-sm" placeholder="Sin límite" min="1" max="999">
-              </div>
             </div>
-            <div style="font-size:0.7rem;color:var(--sms-muted);margin-top:8px;">
-              <i class="fas fa-info-circle"></i> Define al menos un límite (fecha o repeticiones).
+            <div id="intervaloSms" style="margin-top:12px;"></div>
+            <div style="font-size:0.7rem;color:var(--text-secondary);margin-top:8px;">
+              <i class="fas fa-info-circle"></i> Una vez al día: sale todos los días a la hora indicada hasta la fecha fin.
+              Cada N minutos: cada vuelta vuelve a correr la consulta y envía solo a quien hoy no ha recibido esta
+              programación. "Confirmo el reenvío" decide si entran los que recibieron otro SMS hoy.
             </div>
           </div>
         </div>
@@ -479,26 +503,6 @@
         <div id="smsResult" class="sms-result"></div>
       </div>
 
-      <!-- PANEL HISTORIAL -->
-      <div class="sms-tab-panel" id="panel-history">
-        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
-          <input id="histFiltroFecha" type="date" class="form-control" style="width:auto;flex:1;min-width:140px;">
-          <input id="histFiltroCampana" class="form-control" style="width:auto;flex:1;min-width:140px;" placeholder="Campaña">
-          <input id="histFiltroTelefono" class="form-control" style="width:auto;flex:1;min-width:140px;" placeholder="Teléfono">
-          <button id="histFiltrarBtn" class="btn btn-outline-primary"><i class="fas fa-search"></i> Filtrar</button>
-        </div>
-        <div id="histResult" style="max-height:400px;overflow-y:auto;">
-          <div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin"></i> Cargando historial...</div>
-        </div>
-      </div>
-
-      <!-- PANEL PROGRAMADOS -->
-      <div class="sms-tab-panel" id="panel-scheduled">
-        <div id="scheduledResult">
-          <div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin"></i> Cargando programaciones...</div>
-        </div>
-      </div>
-
     </div>
   </div>
 
@@ -510,40 +514,41 @@
         <div id="phoneBubble" class="bubble is-placeholder">Escribe tu plantilla para ver una vista previa aquí…</div>
       </div>
       <div class="meta">
-        <span><i class="fas fa-sim-card"></i> Infobip · SMS</span>
+        <span><i class="fas fa-sim-card"></i "> Previsualizacion · SMS</span>
         <span id="phoneMetaCount">0 caracteres</span>
       </div>
     </div>
 
     <div class="sms-stats">
       <div class="row"><span class="label"><i class="fas fa-users"></i> Total destinatarios</span><span class="value" id="statTotal">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-check-circle" style="color:var(--sms-success);"></i> Válidos</span><span class="value" id="statValidos">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-exclamation-circle" style="color:var(--sms-danger);"></i> Inválidos</span><span class="value" id="statInvalidos">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-copy" style="color:var(--sms-warning);"></i> Duplicados (hoy)</span><span class="value" id="statDuplicados">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-ban" style="color:var(--sms-danger);"></i> Lista negra</span><span class="value" id="statBlacklist">—</span></div>
-      <div class="row" style="border-top:2px solid var(--sms-border);padding-top:8px;margin-top:4px;">
+      <div class="row"><span class="label"><i class="fas fa-check-circle" style="color:var(--success);"></i> Válidos</span><span class="value" id="statValidos">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-exclamation-circle" style="color:var(--danger);"></i> Inválidos</span><span class="value" id="statInvalidos">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-copy" style="color:var(--warning);"></i> Duplicados (hoy)</span><span class="value" id="statDuplicados">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-ban" style="color:var(--danger);"></i> Lista negra</span><span class="value" id="statBlacklist">—</span></div>
+      <div class="row" style="border-top:2px solid var(--border);padding-top:8px;margin-top:4px;">
         <span class="label" style="font-weight:700;">📤 A enviar</span>
-        <span class="value" id="statAEnviar" style="font-size:1.1rem;color:var(--sms-primary);">—</span>
+        <span class="value" id="statAEnviar" style="font-size:1.1rem;color:var(--primary);">—</span>
       </div>
     </div>
 
     <div class="sms-stats" id="validationDetail" style="display:none;">
-      <div style="font-weight:700;font-size:0.9rem;margin-bottom:10px;color:var(--sms-primary);">
+      <div style="font-weight:700;font-size:0.9rem;margin-bottom:10px;color:var(--primary);">
         <i class="fas fa-shield-alt"></i> Detalle de validación
       </div>
       <div class="row"><span class="label">📊 Total consulta</span><span class="value" id="valTotalConsulta">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-check-circle" style="color:var(--sms-success);"></i> Válidos</span><span class="value" id="valValidos">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-times-circle" style="color:var(--sms-danger);"></i> Inválidos</span><span class="value" id="valInvalidos">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-copy" style="color:var(--sms-warning);"></i> Duplicados hoy</span><span class="value" id="valDuplicados">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-ban" style="color:var(--sms-danger);"></i> Lista negra</span><span class="value" id="valBlacklist">—</span></div>
-      <div class="row" style="border-top:2px solid var(--sms-primary);padding-top:8px;margin-top:4px;">
+      <div class="row"><span class="label"><i class="fas fa-check-circle" style="color:var(--success);"></i> Válidos</span><span class="value" id="valValidos">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-times-circle" style="color:var(--danger);"></i> Inválidos</span><span class="value" id="valInvalidos">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-copy" style="color:var(--warning);"></i> Duplicados hoy</span><span class="value" id="valDuplicados">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-ban" style="color:var(--danger);"></i> Lista negra</span><span class="value" id="valBlacklist">—</span></div>
+      <div id="valExclusiones"></div>
+      <div class="row" style="border-top:2px solid var(--primary);padding-top:8px;margin-top:4px;">
         <span class="label" style="font-weight:700;font-size:0.9rem;">📤 A ENVIAR</span>
-        <span class="value" id="valAEnviar" style="font-size:1.2rem;color:var(--sms-primary);font-weight:700;">—</span>
+        <span class="value" id="valAEnviar" style="font-size:1.2rem;color:var(--primary);font-weight:700;">—</span>
       </div>
     </div>
 
     <div class="sms-stats" id="previewDetail" style="display:none;">
-      <div style="font-weight:700;font-size:0.9rem;margin-bottom:10px;color:var(--sms-primary);">
+      <div style="font-weight:700;font-size:0.9rem;margin-bottom:10px;color:var(--primary);">
         <i class="fas fa-eye"></i> Vista previa (primeros 3)
       </div>
       <div id="previewMessages"></div>
@@ -554,6 +559,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
 <script>
 (function() {
   'use strict';
@@ -565,6 +571,13 @@
   const usuarioEl = document.getElementById('usuario');
   const confirmarReenvioEl = document.getElementById('confirmarReenvio');
   const fechaProgramadaEl = document.getElementById('fechaProgramada');
+  const horaProgramadaEl = document.getElementById('horaProgramada');
+  const esRecurrenteEl = document.getElementById('esRecurrente');
+  const recurrenciaOpciones = document.getElementById('recurrenciaOpciones');
+  const horaRecurrenteEl = document.getElementById('horaRecurrente');
+  const fechaLimiteEl = document.getElementById('fechaLimite');
+  // Cada N minutos (vueltas): frecuencia, hasta las y descanso.
+  const intervalo = IntervaloProgramacion(document.getElementById('intervaloSms'), horaRecurrenteEl);
   const previewBtn = document.getElementById('previewBtn');
   const sendBtn = document.getElementById('sendBtn');
   const scheduleBtn = document.getElementById('scheduleBtn');
@@ -575,15 +588,6 @@
   const phoneMetaCount = document.getElementById('phoneMetaCount');
   const charCounter = document.getElementById('charCounter');
   const rowCount = document.getElementById('rowCount');
-
-  // 🆕 Recurrencia
-  const esRecurrenteEl = document.getElementById('esRecurrente');
-  const recurrenciaOpciones = document.getElementById('recurrenciaOpciones');
-  const frecuenciaTipoEl = document.getElementById('frecuenciaTipo');
-  const horaRecurrenteEl = document.getElementById('horaRecurrente');
-  const fechaLimiteEl = document.getElementById('fechaLimite');
-  const repeticionesMaxEl = document.getElementById('repeticionesMax');
-
   const statTotal = document.getElementById('statTotal');
   const statValidos = document.getElementById('statValidos');
   const statInvalidos = document.getElementById('statInvalidos');
@@ -591,16 +595,208 @@
   const statBlacklist = document.getElementById('statBlacklist');
   const statAEnviar = document.getElementById('statAEnviar');
 
-  const tabs = document.querySelectorAll('.sms-tabs .tab');
-  const panels = {
-    send: document.getElementById('panel-send'),
-    history: document.getElementById('panel-history'),
-    scheduled: document.getElementById('panel-scheduled')
-  };
-
   let previewData = null;
   let totalAEnviar = 0;
-  let msOperador = null;
+
+  // ========== ORIGEN: CONSULTA O EXCEL (issue #39) ==========
+  const excelFileEl = document.getElementById('excelFile');
+  const excelResumenEl = document.getElementById('excelResumen');
+  const recurrenteSection = esRecurrenteEl.closest('.sms-auto-section');
+  let origen = 'consulta';
+  let excelId = null;
+
+  function tieneBase() {
+    return origen === 'excel' ? !!excelId : !!queryEl.value.trim();
+  }
+
+  function avisarSinBase() {
+    if (origen === 'excel') { showToast('⚠️ Sube el Excel con la base', 'warning'); excelFileEl.focus(); }
+    else { showToast('⚠️ Escribe una consulta SQL', 'warning'); queryEl.focus(); }
+  }
+
+  function limpiarExcel() {
+    excelId = null;
+    excelInfo = null;
+    excelFileEl.value = '';
+    excelResumenEl.innerHTML = '';
+    actualizarMockup();
+  }
+
+  // ========== VARIABLES DEL EXCEL ==========
+  {% raw %}
+  // Mismas reglas que services/sms_variables.py: sin mayúsculas, tildes, espacios,
+  // puntos ni guiones bajos ({{nombre_cliente}} = «Nombre Cliente»); los alias ya
+  // vienen resueltos en excelInfo.claves ({{nombre}} → «Nombre Cliente»).
+  let excelInfo = null;   // {claves, ejemplo, columnas_info, links_id_mensaje, total}
+  const RX_VARIABLE = /{{\s*([^{}]+?)\s*}}/g;
+
+  function claveVariable(texto) {
+    return String(texto || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+  function sinTildes(texto) {   // como remover_tildes del servidor: el SMS sale sin tildes
+    return String(texto || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  }
+  const llaves = (nombre) => '{{' + nombre + '}}';
+  function variablesDePlantilla(texto) {
+    const vistas = [];
+    for (const m of String(texto || '').matchAll(RX_VARIABLE)) {
+      if (!vistas.includes(m[1].trim())) vistas.push(m[1].trim());
+    }
+    return vistas;
+  }
+  function columnaDeVariable(variable) {
+    return excelInfo ? excelInfo.claves[claveVariable(variable)] : undefined;
+  }
+  // Link como lo completa el servidor al enviar: WS → Link WhatsApp de pantalla; PBX, PAG, LAND → fijo.
+  function linkDelEjemplo(fila) {
+    const linkConstructor = document.getElementById('linkMensaje').value.trim();
+    if (linkConstructor) return linkConstructor;
+    const idMensaje = String(fila['Id Mensaje'] || document.getElementById('idMensaje').value || '').toUpperCase();
+    if (idMensaje.includes('WS')) return document.getElementById('linkWhatsapp').value.trim();
+    const par = (excelInfo.links_id_mensaje || []).find(([marca]) => idMensaje.includes(marca));
+    return par ? par[1] : '';
+  }
+  function mensajeDelEjemplo(texto) {
+    const fila = excelInfo.ejemplo || {};
+    return sinTildes(texto.replace(RX_VARIABLE, (todo, variable) => {
+      const col = columnaDeVariable(variable);
+      if (col === undefined) return todo;
+      let valor = String(fila[col] ?? '').trim();
+      if (!valor && claveVariable(col) === 'link') valor = linkDelEjemplo(fila);
+      return valor || `[${variable.trim()} vacío]`;
+    }));
+  }
+
+  // Revisión de la plantilla contra las columnas del Excel, mientras se escribe.
+  function revisarPlantilla() {
+    const caja = document.getElementById('plantillaRevision');
+    if (origen !== 'excel' || !excelInfo) { caja.innerHTML = ''; return; }
+    const texto = plantillaEl.value;
+    const partes = [];
+    const conDato = Object.fromEntries((excelInfo.columnas_info || []).map(c => [c.nombre, c.con_dato]));
+    variablesDePlantilla(texto).forEach(variable => {
+      const col = columnaDeVariable(variable);
+      const v = escapeHtml(`{{${variable}}}`);
+      if (col === undefined) {
+        const k = claveVariable(variable);
+        const sugerida = (excelInfo.columnas_info || []).map(c => c.nombre)
+          .find(n => k && (claveVariable(n).includes(k) || k.includes(claveVariable(n))) && claveVariable(n).length > 2);
+        partes.push(`<span class="mal">✖ ${v} no está en el Excel` +
+          (sugerida ? ` — ¿quisiste decir <code>${escapeHtml('{{' + sugerida + '}}')}</code>?` : '') + '</span>');
+        return;
+      }
+      const sin = excelInfo.total - (conDato[col] ?? excelInfo.total);
+      const esLink = claveVariable(col) === 'link';
+      const nota = col !== variable ? ` → «${escapeHtml(col)}»` : '';
+      if (sin > 0 && !esLink) {
+        partes.push(`<span class="aviso">⚠ ${v}${nota}: ${sin.toLocaleString('es-CO')} de ${excelInfo.total.toLocaleString('es-CO')} filas sin dato</span>`);
+      } else {
+        partes.push(`<span class="ok">✔ ${v}${nota}</span>`);
+      }
+    });
+    // {nombre} con una sola llave sale tal cual en el SMS.
+    const sueltas = [...texto.replace(RX_VARIABLE, '').matchAll(/{\s*([^{}]+?)\s*}/g)].map(m => m[0]);
+    if (sueltas.length) {
+      partes.push(`<span class="mal">✖ ${sueltas.map(s => `<code>${escapeHtml(s)}</code>`).join(' ')}: usa doble llave, p. ej. <code>${escapeHtml('{{Nombre Cliente}}')}</code></span>`);
+    }
+    caja.innerHTML = partes.join(' · ');
+  }
+
+  function insertarVariable(nombre) {
+    const texto = `{{${nombre}}}`;
+    const ini = plantillaEl.selectionStart ?? plantillaEl.value.length;
+    const fin = plantillaEl.selectionEnd ?? ini;
+    plantillaEl.value = plantillaEl.value.slice(0, ini) + texto + plantillaEl.value.slice(fin);
+    plantillaEl.focus();
+    plantillaEl.selectionStart = plantillaEl.selectionEnd = ini + texto.length;
+    actualizarMockup();
+  }
+
+  function pintarIdMensaje() {
+    const id = document.getElementById('idMensaje').value;
+    const caja = document.getElementById('idMensajeInfo');
+    caja.innerHTML = id ? `Id Mensaje del mensaje elegido: <code>${escapeHtml(id)}</code> (con Excel va en las filas que no lo traen y define el Link)` +
+      `<button type="button" title="Quitar" id="quitarIdMensaje">&times;</button>` : '';
+    const quitar = document.getElementById('quitarIdMensaje');
+    if (quitar) quitar.addEventListener('click', () => {
+      document.getElementById('idMensaje').value = '';
+      pintarIdMensaje(); actualizarMockup();
+    });
+  }
+
+  // Botones de las variables del Excel (clic = insertar en la plantilla).
+  function pintarVariablesExcel() {
+    if (!excelInfo) return '';
+    const botones = (excelInfo.columnas_info || []).map(c => {
+      const titulo = c.con_dato ? `${c.con_dato.toLocaleString('es-CO')} de ${excelInfo.total.toLocaleString('es-CO')} filas con dato`
+                                : 'Ninguna fila trae este dato';
+      const atributo = (t) => escapeHtml(t).replace(/"/g, '&quot;');   // un encabezado con comillas no rompe el botón
+      return `<button type="button" class="sms-var${c.con_dato ? '' : ' sin-dato'}" data-var="${atributo(c.nombre)}" title="${atributo(titulo)}">` +
+             `${escapeHtml(llaves(c.nombre))}${c.con_dato < excelInfo.total ? ` <small>${c.con_dato}</small>` : ''}</button>`;
+    }).join('');
+    return `<br>Variables para la plantilla (clic para insertar; el número = filas con dato si no todas lo traen):` +
+           `<div class="sms-vars">${botones}</div>`;
+  }
+  excelResumenEl.addEventListener('click', (e) => {
+    const boton = e.target.closest('.sms-var');
+    if (boton) insertarVariable(boton.dataset.var);
+  });
+  {% endraw %}
+
+  document.querySelectorAll('#smsOrigen button').forEach(btn => btn.addEventListener('click', () => {
+    origen = btn.dataset.origen;
+    document.querySelectorAll('#smsOrigen button').forEach(b => b.classList.toggle('active', b === btn));
+    document.getElementById('excelField').style.display = origen === 'excel' ? 'block' : 'none';
+    document.getElementById('queryField').style.display = origen === 'excel' ? 'none' : 'block';
+    // Con Excel solo se programa una vez: la base no cambia de un día a otro.
+    if (origen === 'excel' && esRecurrenteEl.checked) {
+      esRecurrenteEl.checked = false;
+      esRecurrenteEl.dispatchEvent(new Event('change'));
+    }
+    recurrenteSection.style.display = origen === 'excel' ? 'none' : '';
+    clearResult();
+    actualizarMockup();
+  }));
+
+  excelFileEl.addEventListener('change', async () => {
+    excelId = null;
+    excelInfo = null;
+    actualizarMockup();
+    excelResumenEl.innerHTML = '';
+    clearResult();
+    const archivo = excelFileEl.files[0];
+    if (!archivo) return;
+    const form = new FormData();
+    form.append('file', archivo);
+    excelResumenEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Leyendo el Excel y completando desde el intradía...';
+    try {
+      const resp = await fetch('/api/sms/excel', { method: 'POST', body: form });
+      let data;
+      try { data = await resp.json(); } catch (e) { data = { message: `Error HTTP ${resp.status}` }; }
+      if (!resp.ok || !data.success) throw new Error(data.message || `Error HTTP ${resp.status}`);
+      excelId = data.excel_id;
+      excelInfo = {
+        claves: data.claves || {}, ejemplo: data.ejemplo || {}, columnas_info: data.columnas_info || [],
+        links_id_mensaje: data.links_id_mensaje || [], total: data.total_filas || 0
+      };
+      const completados = Object.entries(data.completados || {})
+        .map(([k, n]) => `${escapeHtml(k)} (${n})`).join(', ');
+      excelResumenEl.innerHTML =
+        `<strong>✅ ${escapeHtml(data.archivo)}</strong>: ${data.total_filas} filas` +
+        (data.sin_celular ? ` · <span style="color:var(--danger);">${data.sin_celular} sin celular</span>` : '') +
+        (data.no_encontrados_intradia ? ` · ${data.no_encontrados_intradia} Id Cliente no están en el intradía` : '') +
+        (completados ? `<br>Completado desde el intradía: ${completados}` : '') +
+        (data.con_link_whatsapp ? `<br>Link WhatsApp del Excel en ${data.con_link_whatsapp} registros WS` : '') +
+        (data.ws_sin_link ? `<br><span style="color:var(--warning);">${data.ws_sin_link} registros WS sin link: escríbalo en la columna Link WhatsApp o abajo en Link WhatsApp</span>` : '') +
+        pintarVariablesExcel();
+      rowCount.textContent = `${data.total_filas} filas`;
+      actualizarMockup();
+      showToast(`✅ Excel cargado: ${data.total_filas} filas`, 'success', 3000);
+    } catch (error) {
+      excelResumenEl.innerHTML = `<span style="color:var(--danger);">❌ ${escapeHtml(error.message)}</span>`;
+      showToast(`❌ ${escapeHtml(error.message)}`, 'danger');
+    }
+  });
 
   // ========== UTILIDADES ==========
   function escapeHtml(str) {
@@ -609,7 +805,7 @@
     return el.innerHTML;
   }
 
-  // 🆕 Toggle recurrencia
+  // Toggle recurrencia
   esRecurrenteEl.addEventListener('change', function() {
     if (this.checked) {
       recurrenciaOpciones.style.display = 'block';
@@ -622,47 +818,83 @@
     }
   });
 
-  // 🆕 getPayload UNIFICADO
   function getPayload() {
     const esRecurrente = esRecurrenteEl.checked;
-    return {
-      query: queryEl.value.trim(),
+    const payload = {
+      query: origen === 'excel' ? '' : queryEl.value.trim(),
+      excel_id: origen === 'excel' ? excelId : null,
       plantilla: plantillaEl.value.trim(),
       campana: campanaEl.value.trim(),
       usuario: usuarioEl.value.trim(),
+      link_whatsapp: document.getElementById('linkWhatsapp').value.trim(),
       confirmar_reenvio: confirmarReenvioEl.checked,
-      fecha_programada: fechaProgramadaEl.value || null,
-      id_mensaje: document.getElementById('idMensajeHidden').value || null,
-      es_recurrente: esRecurrente,
-      frecuencia_tipo: esRecurrente ? frecuenciaTipoEl.value : null,
-      hora_envio: esRecurrente ? horaRecurrenteEl.value : null,
-      fecha_limite: esRecurrente ? fechaLimiteEl.value : null,
-      repeticiones_max: esRecurrente ? parseInt(repeticionesMaxEl.value) || null : null
+      id_mensaje: document.getElementById('idMensaje').value.trim() || null,
+      id_campana: document.getElementById('idCampana').value.trim() || null,
+      link: document.getElementById('linkMensaje').value.trim() || null,
+      proveedor: proveedor,
+      flash: flash
     };
+    if (esRecurrente) {
+      payload.hora_inicio = horaRecurrenteEl.value || null;
+      payload.fecha_fin = fechaLimiteEl.value || null;
+      Object.assign(payload, intervalo.valores());
+    } else {
+      payload.fecha_programada = fechaProgramadaEl.value 
+        ? `${fechaProgramadaEl.value}T${horaProgramadaEl.value || '08:00'}`
+        : null;
+    }
+    return payload;
   }
 
-  function estimarSegmentos(len) {
-    if (len === 0) return 0;
-    if (len <= 160) return 1;
-    return Math.ceil(len / 153);
+  // Partes de un SMS: con solo caracteres GSM-7 son 160 (153 por parte si son varias); con uno
+  // que no está en GSM-7 (á, í, ó, ú, emojis…) todo el SMS va en Unicode: 70 (67 por parte).
+  // Infobip no translitera, así que una tilde sí cambia el conteo.
+  const GSM7 = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡' +
+               'ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
+  const GSM7_EXT = '^{}\\[~]|€';   // cuentan doble
+  function infoSegmentos(texto) {
+    const chars = Array.from(texto || '');
+    if (!chars.length) return { partes: 0, unicode: false, raros: [] };
+    const raros = [...new Set(chars.filter(c => !GSM7.includes(c) && !GSM7_EXT.includes(c)))];
+    if (raros.length) {
+      return { partes: chars.length <= 70 ? 1 : Math.ceil(chars.length / 67), unicode: true, raros };
+    }
+    const largo = chars.reduce((n, c) => n + (GSM7_EXT.includes(c) ? 2 : 1), 0);
+    return { partes: largo <= 160 ? 1 : Math.ceil(largo / 153), unicode: false, raros: [] };
+  }
+  function estimarSegmentos(texto) { return infoSegmentos(texto).partes; }
+  // ¿El SMS lleva link? (texto con http/www, {{Link}} o link del constructor)
+  function llevaLink(texto) {
+    return /https?:\/\/|www\.|\{\{\s*link\s*\}\}/i.test(texto || '') ||
+           !!document.getElementById('linkMensaje').value.trim();
   }
 
   function actualizarMockup() {
-    const texto = plantillaEl.value;
+    const plantilla = plantillaEl.value;
+    // Con Excel el teléfono muestra el SMS del primer cliente, ya con sus datos (y el largo real).
+    const conExcel = origen === 'excel' && excelInfo && plantilla.trim();
+    const texto = conExcel ? mensajeDelEjemplo(plantilla) : plantilla;
     const len = texto.length;
-    const segs = estimarSegmentos(len);
+    const segs = estimarSegmentos(texto);
     if (!texto.trim()) {
       phoneBubble.textContent = 'Escribe tu plantilla para ver una vista previa aquí…';
       phoneBubble.classList.add('is-placeholder');
     } else {
-      phoneBubble.textContent = texto;
+      // Con link del constructor, la vista previa lo muestra en lugar de {{Link}}.
+      const link = document.getElementById('linkMensaje').value.trim();
+      phoneBubble.textContent = link ? texto.replace(/\{\{\s*link\s*\}\}/gi, link) : texto;
       phoneBubble.classList.remove('is-placeholder');
     }
-    phoneMetaCount.textContent = `${len} caracteres · ${segs || 1} segmento(s)`;
-    charCounter.textContent = `${len} caracteres · ${segs || 1} segmento(s) aprox.`;
+    const quien = conExcel ? ' · primer cliente del Excel' : '';
+    phoneMetaCount.textContent = `${len} caracteres · ${segs || 1} segmento(s)${quien}`;
+    charCounter.textContent = `${len} caracteres · ${segs || 1} segmento(s) aprox.${quien}`;
+    revisarPlantilla();
+    pintarIdMensaje();
+    pintarTipoRaptor();
   }
 
   function showToast(message, type = 'info', duration = 6000) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
     const area = document.getElementById('smsToastArea');
     const iconMap = {
       success: 'fa-check-circle', danger: 'fa-exclamation-circle',
@@ -689,7 +921,8 @@
     document.getElementById('previewDetail').style.display = 'none';
     sendBtn.disabled = true;
     previewData = null; totalAEnviar = 0;
-    document.getElementById('idMensajeHidden').value = '';
+    // El Id Mensaje del mensaje elegido se queda (antes se borraba al subir el Excel o cambiar
+    // el origen y el Link de los PBX/WS quedaba vacío); se quita con la × o con Limpiar.
   }
 
   function setLoading(btn, loading) {
@@ -715,234 +948,64 @@
     return data;
   }
 
-  // ========== MULTI-SELECT ==========
-  function initMultiSelect(containerId, triggerId, dropdownId, onChange) {
-    const trigger = document.getElementById(triggerId);
-    const dropdown = document.getElementById(dropdownId);
-    let selected = [];
+  // ========== CONSTRUCTOR: PLANTILLAS POR MOMENTO Y ETAPA ==========
+  const momentoSel = document.getElementById('maMomento');
+  const etapaSel = document.getElementById('maEtapa');
+  const mensajeSel = document.getElementById('maMensajeSelect');
+  let plantillasSms = [];
 
-    function actualizarTrigger() {
-      if (selected.length === 0) {
-        trigger.innerHTML = '<span class="multi-select-placeholder">-- Selecciona --</span>';
-      } else if (selected.length <= 3) {
-        trigger.innerHTML = selected.map(v => 
-          `<span class="multi-select-chip">${escapeHtml(v)}<span class="remove-chip" data-val="${escapeHtml(v)}">&times;</span></span>`
-        ).join('');
-      } else {
-        trigger.innerHTML = `<span class="multi-select-chip">${selected.length} seleccionados</span>`;
-      }
-      trigger.querySelectorAll('.remove-chip').forEach(chip => {
-        chip.addEventListener('click', (e) => {
-          e.stopPropagation();
-          selected = selected.filter(v => v !== chip.dataset.val);
-          actualizarTrigger();
-          sincronizarCheckboxes();
-          if (onChange) onChange(selected);
-        });
-      });
-    }
-
-    function sincronizarCheckboxes() {
-      const container = dropdown.querySelector('.multi-select-options');
-      if (!container) return;
-      container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-        cb.checked = selected.includes(cb.value);
-      });
-    }
-
-    function filtrarOpciones(texto) {
-      const container = dropdown.querySelector('.multi-select-options');
-      if (!container) return;
-      const filtro = texto.toLowerCase().trim();
-      container.querySelectorAll('label').forEach(label => {
-        label.style.display = label.textContent.trim().toLowerCase().includes(filtro) ? '' : 'none';
-      });
-    }
-
-    function construirDropdown(opciones) {
-      let html = `<div class="multi-select-search"><input type="text" placeholder="Buscar operador..." class="multi-select-filter"></div><div class="multi-select-options">`;
-      opciones.forEach(op => { html += `<label><input type="checkbox" value="${escapeHtml(op)}"> ${escapeHtml(op)}</label>`; });
-      html += `</div><div class="multi-select-actions"><button class="btn-todos">Todos</button><button class="btn-ninguno">Ninguno</button><button class="btn-aplicar">Aplicar</button></div>`;
-      dropdown.innerHTML = html;
-
-      dropdown.querySelector('.multi-select-filter')?.addEventListener('input', (e) => filtrarOpciones(e.target.value));
-
-      dropdown.querySelector('.btn-todos').addEventListener('click', (e) => {
-        e.stopPropagation();
-        selected = [...dropdown.querySelectorAll('.multi-select-options label')].filter(l => l.style.display !== 'none').map(l => l.querySelector('input').value);
-        actualizarTrigger(); sincronizarCheckboxes();
-        if (onChange) onChange(selected);
-        dropdown.classList.remove('open');
-      });
-
-      dropdown.querySelector('.btn-ninguno').addEventListener('click', (e) => {
-        e.stopPropagation();
-        selected = []; actualizarTrigger(); sincronizarCheckboxes();
-        if (onChange) onChange(selected);
-        dropdown.classList.remove('open');
-      });
-
-      dropdown.querySelector('.btn-aplicar').addEventListener('click', (e) => {
-        e.stopPropagation();
-        selected = [...dropdown.querySelectorAll('.multi-select-options input:checked')].map(cb => cb.value);
-        actualizarTrigger();
-        if (onChange) onChange(selected);
-        dropdown.classList.remove('open');
-      });
-
-      dropdown.querySelectorAll('.multi-select-options label').forEach(label => {
-        label.addEventListener('click', (e) => e.stopPropagation());
-        label.querySelector('input')?.addEventListener('change', () => {
-          selected = [...dropdown.querySelectorAll('.multi-select-options input:checked')].map(c => c.value);
-          actualizarTrigger();
-          if (onChange) onChange(selected);
-        });
-      });
-
-      sincronizarCheckboxes();
-    }
-
-    trigger.addEventListener('click', (e) => {
-      e.stopPropagation();
-      dropdown.classList.toggle('open');
-      if (dropdown.classList.contains('open')) setTimeout(() => dropdown.querySelector('.multi-select-filter')?.focus(), 50);
-    });
-    document.addEventListener('click', () => dropdown.classList.remove('open'));
-
-    return {
-      setOpciones: construirDropdown,
-      getSelected: () => selected,
-      setSelected: (valores) => { selected = [...valores]; actualizarTrigger(); sincronizarCheckboxes(); },
-      limpiar: () => { selected = []; actualizarTrigger(); sincronizarCheckboxes(); }
-    };
-  }
-
-  // ========== FILTROS ==========
-  async function cargarTiposPorOperador(operadoresSeleccionados) {
-    const selTipo = document.getElementById('maFiltroIntensidad');
-    const selMensaje = document.getElementById('maMensajeSelect');
-    selTipo.innerHTML = '<option value="">Cargando...</option>';
-    selMensaje.innerHTML = '<option value="">-- Selecciona mensaje --</option>';
-    const primerOperador = operadoresSeleccionados?.[0];
-    if (!primerOperador) { selTipo.innerHTML = '<option value="">Tipo</option>'; return; }
+  // Momentos que tienen plantillas activas.
+  async function cargarMomentos() {
     try {
-      const resp = await fetch(`/api/sms/tipos-por-operador?operador=${encodeURIComponent(primerOperador)}`);
-      const data = await resp.json();
-      if (data.success && data.items?.length > 0) {
-        selTipo.innerHTML = '<option value="">Tipo</option>' + data.items.map(t => `<option value="${t}">${t}</option>`).join('');
-      } else {
-        selTipo.innerHTML = '<option value="">No hay tipos</option>';
-      }
-    } catch (e) { selTipo.innerHTML = '<option value="">Error</option>'; }
+      const data = await (await fetch('/api/sms/mensajes?activos=1')).json();
+      const momentos = [...new Set((data.items || []).map(m => m.momento).filter(Boolean))].sort();
+      momentoSel.innerHTML = '<option value="">-- Todos --</option>' +
+        momentos.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+      await cargarPlantillasSms();
+    } catch (e) { console.error('Error cargando momentos:', e); }
   }
 
-  async function cargarDatosIniciales() {
+  // Plantillas activas del momento y la etapa elegidos (sin filtro = todas).
+  async function cargarPlantillasSms() {
+    mensajeSel.innerHTML = '<option value="">Cargando...</option>';
     try {
-      const respOps = await fetch('/api/sms/operadores');
-      const dataOps = await respOps.json();
-      if (dataOps.success) {
-        if (!msOperador) {
-          msOperador = initMultiSelect('msOperadorContainer', 'msOperadorTrigger', 'msOperadorDropdown', (selected) => {
-            cargarCategorias(selected);
-            const categoria = document.getElementById('maFiltroCategoria').value;
-            if (selected.length > 0) {
-              categoria ? cargarTipos(selected, categoria) : cargarTiposPorOperador(selected);
-            }
-          });
-        }
-        msOperador.setOpciones(dataOps.items);
-      }
-      await cargarCategorias([]);
-    } catch (e) { console.error('Error cargando datos iniciales:', e); }
+      const params = new URLSearchParams({ activos: '1' });
+      if (momentoSel.value) params.append('momento', momentoSel.value);
+      if (etapaSel.value) params.append('etapa', etapaSel.value);
+      const data = await (await fetch(`/api/sms/mensajes?${params}`)).json();
+      plantillasSms = data.items || [];
+      mensajeSel.innerHTML = plantillasSms.length === 0 ? '<option value="">-- Sin mensajes --</option>' :
+        '<option value="">-- Selecciona mensaje --</option>' + plantillasSms.map(m => {
+          const etiqueta = [momentoSel.value ? '' : (m.momento || 'Sin momento'),
+                            etapaSel.value || !m.etapa ? '' : `Etapa ${m.etapa}`].filter(Boolean).join(' · ');
+          return `<option value="${m.id}">${etiqueta ? escapeHtml(etiqueta) + ' · ' : ''}${escapeHtml((m.mensaje || '').substring(0, 60))}</option>`;
+        }).join('');
+    } catch (e) { mensajeSel.innerHTML = '<option value="">-- Error --</option>'; }
   }
 
-  async function cargarCategorias(operadoresSeleccionados) {
-    const selCategoria = document.getElementById('maFiltroCategoria');
-    const categoriaActual = selCategoria.value;
-    selCategoria.innerHTML = '<option value="">-- Categoría --</option>';
-    try {
-      let url = '/api/sms/categorias';
-      const primerOperador = operadoresSeleccionados?.[0];
-      if (primerOperador) url = `/api/sms/categorias-por-operador?operador=${encodeURIComponent(primerOperador)}`;
-      const resp = await fetch(url);
-      const data = await resp.json();
-      if (data.success) {
-        const items = data.items || [];
-        selCategoria.innerHTML = '<option value="">-- Categoría --</option>' + items.map(c => `<option value="${c}">${c}</option>`).join('');
-        if (categoriaActual && items.includes(categoriaActual)) selCategoria.value = categoriaActual;
-        if (selCategoria.value) cargarTipos(operadoresSeleccionados, selCategoria.value);
-      }
-    } catch (e) { console.error('Error cargando categorías:', e); }
-  }
+  momentoSel.addEventListener('change', cargarPlantillasSms);
+  etapaSel.addEventListener('change', cargarPlantillasSms);
 
-  async function cargarTipos(operadoresSeleccionados, categoria) {
-    const selTipo = document.getElementById('maFiltroIntensidad');
-    selTipo.innerHTML = '<option value="">Tipo</option>';
-    const primerOperador = operadoresSeleccionados?.[0];
-    try {
-      const params = new URLSearchParams();
-      if (primerOperador) params.append('operador', primerOperador);
-      if (categoria) params.append('categoria', categoria);
-      const resp = await fetch(`/api/sms/tipos?${params}`);
-      const data = await resp.json();
-      if (data.success) selTipo.innerHTML = '<option value="">Tipo</option>' + (data.items || []).map(t => `<option value="${t}">${t}</option>`).join('');
-    } catch (e) { console.error('Error cargando tipos:', e); }
-  }
-
-  async function cargarMensajes(operadoresSeleccionados, categoria, tipo) {
-    const selMensaje = document.getElementById('maMensajeSelect');
-    selMensaje.innerHTML = '<option value="">Cargando...</option>';
-    const primerOperador = operadoresSeleccionados?.[0];
-    try {
-      const params = new URLSearchParams();
-      if (tipo) params.append('tipo', tipo);
-      if (primerOperador) params.append('operador', primerOperador);
-      if (categoria) params.append('categoria', categoria);
-      const resp = await fetch(`/api/sms/mensajes-operacion?${params}`);
-      const data = await resp.json();
-      if (data.success) {
-        const items = data.items || [];
-        selMensaje.innerHTML = items.length === 0 ? '<option value="">-- Sin mensajes --</option>' :
-          '<option value="">-- Selecciona mensaje --</option>' + items.map((m, i) => `<option value="${m.id}" data-mensaje="${escapeHtml(m.mensaje || '')}">${i+1}: ${escapeHtml((m.mensaje||'').substring(0,50))}...</option>`).join('');
-        if (items.length === 1) { selMensaje.value = items[0].id; selMensaje.dispatchEvent(new Event('change')); }
-      }
-    } catch (e) { selMensaje.innerHTML = '<option value="">-- Error --</option>'; }
-  }
-
-  document.getElementById('maFiltroCategoria').addEventListener('change', function() {
-    const categoria = this.value;
-    const operadores = msOperador ? msOperador.getSelected() : [];
-    if (categoria) cargarTipos(operadores, categoria);
-    else {
-      document.getElementById('maFiltroIntensidad').innerHTML = '<option value="">Tipo</option>';
-      document.getElementById('maMensajeSelect').innerHTML = '<option value="">-- Selecciona mensaje --</option>';
-    }
+  mensajeSel.addEventListener('change', function() {
+    const m = plantillasSms.find(x => String(x.id) === this.value);
+    if (!m) return;
+    plantillaEl.value = m.mensaje;
+    // IDs y link por defecto de la plantilla (se pueden cambiar a mano).
+    document.getElementById('idMensaje').value = m.id_mensaje || '';
+    document.getElementById('idCampana').value = m.id_campana || '';
+    document.getElementById('linkMensaje').value = m.link || '';
+    actualizarMockup();
+    showToast('✅ Plantilla cargada', 'success', 2000);
   });
 
-  document.getElementById('maFiltroIntensidad').addEventListener('change', function() {
-    const tipo = this.value;
-    const categoria = document.getElementById('maFiltroCategoria').value;
-    const operadores = msOperador ? msOperador.getSelected() : [];
-    if (tipo) cargarMensajes(operadores, categoria, tipo);
-    else document.getElementById('maMensajeSelect').innerHTML = '<option value="">-- Selecciona mensaje --</option>';
-  });
+  ['idMensaje', 'linkMensaje'].forEach(id => document.getElementById(id).addEventListener('input', actualizarMockup));
 
-  document.getElementById('maMensajeSelect').addEventListener('change', function() {
-    const mensaje = this.options[this.selectedIndex]?.getAttribute('data-mensaje');
-    if (mensaje) {
-      plantillaEl.value = mensaje;
-      document.getElementById('idMensajeHidden').value = this.value;
-      actualizarMockup();
-      showToast('✅ Plantilla cargada', 'success', 2000);
-    }
-  });
-
-  cargarDatosIniciales();
+  cargarMomentos();
 
   // ========== PROBAR CONSULTA ==========
   previewBtn.addEventListener('click', async () => {
     const payload = getPayload();
-    if (!payload.query) { showToast('⚠️ Escribe una consulta SQL', 'warning'); queryEl.focus(); return; }
+    if (!tieneBase()) { avisarSinBase(); return; }
     if (!payload.plantilla) { showToast('⚠️ Escribe una plantilla', 'warning'); plantillaEl.focus(); return; }
 
     try {
@@ -952,9 +1015,6 @@
       previewData = validacionData;
       totalAEnviar = validacionData.a_enviar || 0;
 
-      if (validacionData.mensaje_detectado) { plantillaEl.value = validacionData.mensaje_detectado; actualizarMockup(); }
-      if (validacionData.id_mensaje_detectado) document.getElementById('idMensajeHidden').value = validacionData.id_mensaje_detectado;
-
       document.getElementById('validationDetail').style.display = 'block';
       document.getElementById('valTotalConsulta').textContent = validacionData.total_consulta || 0;
       document.getElementById('valValidos').textContent = validacionData.total_validos || 0;
@@ -962,6 +1022,14 @@
       document.getElementById('valDuplicados').textContent = validacionData.duplicados || 0;
       document.getElementById('valBlacklist').textContent = validacionData.blacklist || 0;
       document.getElementById('valAEnviar').textContent = validacionData.a_enviar || 0;
+      // Exclusiones del equipo SMS (#38): una fila por regla.
+      document.getElementById('valExclusiones').innerHTML = Object.entries(validacionData.excluidos_reglas || {})
+        .map(([regla, n]) => `<div class="row"><span class="label"><i class="fas fa-filter" style="color:var(--warning);"></i> ${escapeHtml(regla)}</span><span class="value">${n}</span></div>`)
+        .join('') +
+        // Variables que algunas filas traen vacías (salen en blanco en el SMS si no hay regla que las excluya).
+        Object.entries(validacionData.variables_vacias || {})
+        .map(([variable, n]) => `<div class="row"><span class="label"><i class="fas fa-exclamation-triangle" style="color:var(--warning);"></i> ${escapeHtml(llaves(variable))} vacía</span><span class="value">${n}</span></div>`)
+        .join('');
 
       statTotal.textContent = validacionData.total_consulta || 0;
       statValidos.textContent = validacionData.total_validos || 0;
@@ -1003,74 +1071,199 @@
     } finally { setLoading(previewBtn, false); }
   });
 
+  // ========== PLATAFORMA: COCOM (Infobip) o RAPTOR ==========
+  let proveedor = 'cocom';
+  let flash = false;          // SMS flash: Raptor (is_flash = 1) y COCOM ("flash": true)
+  const NOTAS_FLASH = {
+    false: 'Mensaje normal: llega a la bandeja de mensajes.',
+    true: '⚡ <strong>Flash</strong>: el celular lo muestra de inmediato en pantalla y, en la mayoría de equipos, ' +
+          '<strong>no se guarda</strong> en la bandeja. Úsalo para avisos cortos; en algunos celulares el link no se puede abrir.'
+  };
+  // Avisos de un flash con este texto: más de 1 parte (en muchos celulares llega cortado o como SMS
+  // normal) y link (el flash no queda en la bandeja: si el cliente lo cierra, pierde el link).
+  function avisosFlash() {
+    if (!flash) return [];
+    const plantilla = plantillaEl.value;
+    const conExcel = origen === 'excel' && excelInfo && plantilla.trim();
+    const texto = conExcel ? mensajeDelEjemplo(plantilla) : plantilla;
+    const avisos = [];
+    const info = infoSegmentos(texto);
+    if (info.partes > 1) {
+      avisos.push(`Ocupa ${info.partes} partes: un flash de varias partes en muchos celulares llega cortado o como SMS normal. ` +
+        (info.unicode ? `Lleva ${info.raros.slice(0, 5).join(' ')} (no GSM): el límite baja a 70 caracteres; quita las tildes de á, í, ó, ú para tener 160.`
+                      : 'Déjalo en 160 caracteres o menos.'));
+    }
+    if (llevaLink(texto)) {
+      avisos.push('Lleva link: el flash casi nunca se guarda en la bandeja; si el cliente lo cierra, pierde el link.');
+    }
+    return avisos;
+  }
+  function pintarTipoRaptor() {
+    const nota = document.getElementById('notaTipoRaptor');
+    const avisos = avisosFlash();
+    nota.innerHTML = NOTAS_FLASH[flash] + avisos.map(a => `<br>⚠️ <strong>${escapeHtml(a)}</strong>`).join('');
+    document.querySelectorAll('#smsTipoRaptor button').forEach(b =>
+      b.classList.toggle('active', (b.dataset.flash === '1') === flash));
+  }
+  document.querySelectorAll('#smsTipoRaptor button').forEach(btn => {
+    btn.addEventListener('click', () => { flash = btn.dataset.flash === '1'; pintarTipoRaptor(); });
+  });
+  const NOTAS_PROVEEDOR = {
+    cocom: 'Sale por Infobip en lotes de 500, como siempre.',
+    raptor: 'Sale por la API de Raptor SMS por SMS (máximo 8.000 cada 5 minutos) y sigue en segundo plano: ' +
+            'puedes dejar la página abierta para ver el avance. Cada SMS queda con su message_id en ' +
+            '<code>Mensajeria.Omnic_SMS_Raptor_Envios</code>. Se puede programar una vez o todos los días, con ' +
+            'el mismo horario de contacto que COCOM; cada N minutos sale solo por COCOM.'
+  };
+  // Raptor: una vez y todos los días sí; cada N minutos no (una vuelta podría arrancar con la anterior enviando).
+  const sinProgramar = () => {
+    const raptor = proveedor === 'raptor';
+    const cajaIntervalo = document.getElementById('intervaloSms');
+    if (raptor) intervalo.limpiar();
+    cajaIntervalo.style.display = raptor ? 'none' : '';
+  };
+  document.querySelectorAll('#smsProveedor button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      proveedor = btn.dataset.proveedor;
+      document.querySelectorAll('#smsProveedor button').forEach(b => b.classList.toggle('active', b === btn));
+      document.getElementById('notaProveedor').innerHTML = NOTAS_PROVEEDOR[proveedor];
+      sinProgramar();
+      pintarTipoRaptor();
+    });
+  });
+
+  // Avance de un envío por Raptor (corre en segundo plano en Omnic)
+  let raptorReloj = null;
+  function pintarAvanceRaptor(t) {
+    const pct = t.total ? Math.round(100 * t.hechos / t.total) : 0;
+    const estados = { en_cola: '⏳ En cola (hay otro envío por Raptor en curso)', enviando: '📤 Enviando',
+                      terminado: '✅ Terminado', detenido: '⏹️ Detenido', error: '❌ Se detuvo por un error' };
+    const fin = ['terminado', 'detenido', 'error'].includes(t.estado);
+    const reg = t.registro || {};
+    showResult(`
+      <div><strong>Raptor${t.flash ? ' ⚡ Flash' : ''} · ${escapeHtml(estados[t.estado] || t.estado)}</strong>
+        ${t.campana ? ' · ' + escapeHtml(t.campana) : ''}</div>
+      <div class="raptor-avance"><div style="width:${pct}%"></div></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:8px;font-size:0.84rem;">
+        <div><strong>${t.hechos.toLocaleString('es-CO')}</strong> de ${t.total.toLocaleString('es-CO')} (${pct}%)</div>
+        <div>✅ Enviados: <strong>${t.enviados.toLocaleString('es-CO')}</strong></div>
+        <div>❌ Fallidos: <strong>${t.fallidos.toLocaleString('es-CO')}</strong></div>
+        <div>❓ Inciertos: <strong>${t.inciertos.toLocaleString('es-CO')}</strong></div>
+      </div>
+      <div style="font-size:0.76rem;color:var(--text-secondary);margin-top:8px;">
+        Bloque ${t.bloque || 0} de ${t.bloques}${t.siguiente_bloque ? ' · siguiente bloque a las ' + escapeHtml(t.siguiente_bloque) : ''}
+        ${t.control ? ' · incluye ' + t.control + ' número(s) de control' : ''}
+        · guardados: ${reg.envios || 0} en Omnic_SMS_Raptor_Envios, ${reg.smslog || 0} en SmsLog
+        ${t.inciertos ? '<br>❓ Incierto = Raptor no respondió a tiempo: el SMS pudo haber salido; no se reintenta para no duplicar.' : ''}
+        ${(t.errores_ejemplo || []).length ? '<br>Errores: ' + t.errores_ejemplo.map(escapeHtml).join(' · ') : ''}
+        ${(reg.errores || []).length ? '<br>⚠️ No se guardó todo: ' + reg.errores.map(escapeHtml).join(' · ') : ''}
+        ${t.error ? '<br>❌ ' + escapeHtml(t.error) : ''}
+      </div>
+      ${fin ? '' : `<button type="button" class="btn btn-outline-danger btn-sm" style="margin-top:10px;" id="raptorDetener">
+        <i class="fas fa-stop"></i> Detener envío</button>`}`);
+    const det = document.getElementById('raptorDetener');
+    if (det) det.addEventListener('click', async () => {
+      if (!confirm('¿Detener el envío por Raptor? Los SMS que ya salieron no se pueden devolver.')) return;
+      try {
+        const r = await callAPI(`/api/sms/raptor/detener/${encodeURIComponent(t.id)}`, {});
+        showToast(`⏹️ ${escapeHtml(r.message)}`, 'info');
+      } catch (e) { showToast(`❌ ${escapeHtml(e.message)}`, 'danger'); }
+    });
+    return fin;
+  }
+  function seguirRaptor(id) {
+    if (raptorReloj) clearInterval(raptorReloj);
+    const consultar = async () => {
+      try {
+        const t = await callAPI(`/api/sms/raptor/estado/${encodeURIComponent(id)}`, null, 'GET');
+        if (pintarAvanceRaptor(t)) {
+          clearInterval(raptorReloj); raptorReloj = null;
+          showToast(t.estado === 'terminado' ? `✅ Raptor: ${t.enviados} SMS enviados` : `⚠️ Raptor: envío ${t.estado}`,
+                    t.estado === 'terminado' && !t.fallidos ? 'success' : 'warning', 8000);
+        }
+      } catch (e) { clearInterval(raptorReloj); raptorReloj = null; showToast(`❌ ${escapeHtml(e.message)}`, 'danger'); }
+    };
+    consultar();
+    raptorReloj = setInterval(consultar, 3000);
+  }
+
   // ========== ENVIAR SMS ==========
   sendBtn.addEventListener('click', async () => {
     if (!previewData) { showToast('⚠️ Primero prueba la consulta', 'warning'); return; }
     if (totalAEnviar === 0) { showToast('⚠️ No hay destinatarios', 'warning'); return; }
-    if (!confirm(`📤 ¿Enviar SMS a ${totalAEnviar} destinatarios?`)) return;
+    const porRaptor = proveedor === 'raptor';
+    const minutos = Math.max(0, Math.ceil(totalAEnviar / 8000) - 1) * 5;
+    const avisosF = avisosFlash().map(a => `\n⚠️ ${a}`).join('');
+    if (!confirm((porRaptor
+        ? `📤 ¿Enviar ${totalAEnviar} SMS ${flash ? 'FLASH ⚡ ' : ''}por RAPTOR?` + (minutos ? `\nVa en bloques de 8.000 cada 5 minutos (mínimo ~${minutos} min).` : '')
+        : `📤 ¿Enviar SMS ${flash ? 'FLASH ⚡ ' : ''}a ${totalAEnviar} destinatarios por COCOM (Infobip)?`) + avisosF)) return;
     try {
       setLoading(sendBtn, true);
       const data = await callAPI('/api/sms/enviar', getPayload());
+      if (data.en_curso) {
+        showToast(`📤 Raptor: empezó el envío de ${data.a_enviar} SMS${flash ? ' flash ⚡' : ''}`, 'info', 5000);
+        previewData = null; totalAEnviar = 0;   // otro clic pide volver a probar la consulta: no se envía dos veces
+        seguirRaptor(data.trabajo_id);
+        return;
+      }
       showResult(`<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;"><div><strong>✅ Enviados:</strong> ${data.enviados || 0}</div><div><strong>❌ Fallidos:</strong> ${data.fallidos || 0}</div><div><strong>📦 Bulk ID:</strong> <code>${data.bulk_id || 'N/A'}</code></div></div>`);
       showToast(data.enviados > 0 ? `✅ ${data.enviados} SMS enviados` : '❌ Error', data.enviados > 0 ? 'success' : 'danger');
+      const registro = data.registro_smslog || {};
+      if (registro.errores && registro.errores.length) {
+        showToast(`⚠️ Solo ${registro.guardados} de ${registro.total} SMS quedaron registrados en SmsLog. ` +
+                  'Se enviaron, pero no tendrán seguimiento en el dashboard.', 'warning');
+      }
       if (data.enviados > 0) clearResult();
     } catch (error) { showToast(`❌ ${escapeHtml(error.message)}`, 'danger'); }
     finally { setLoading(sendBtn, false); }
   });
 
+  // Las programaciones se ven y se manejan en SMS › Programaciones (#43).
+  const LINK_PROGRAMACIONES = '<a href="/api/sms/ver_programaciones"><i class="fas fa-calendar-alt"></i> Ver en Programaciones</a>';
+
   // ========== PROGRAMAR SIMPLE ==========
   scheduleBtn.addEventListener('click', async () => {
     const fecha = fechaProgramadaEl.value;
-    if (!fecha) { showToast('⚠️ Selecciona fecha', 'warning'); return; }
-    if (new Date(fecha) <= new Date()) { showToast('⚠️ Fecha futura requerida', 'warning'); return; }
-    if (!queryEl.value.trim() || !plantillaEl.value.trim()) { showToast('⚠️ Completa consulta y plantilla', 'warning'); return; }
+    const hora = horaProgramadaEl.value || '08:00';
+    if (!fecha) { showToast('⚠️ Selecciona la fecha', 'warning'); return; }
+    if (!tieneBase()) { avisarSinBase(); return; }
+    if (!plantillaEl.value.trim()) { showToast('⚠️ Escribe una plantilla', 'warning'); return; }
     try {
       setLoading(scheduleBtn, true);
       const payload = getPayload();
-      payload.fecha_programada = fecha;
+      payload.fecha_programada = `${fecha}T${hora}`;
       const data = await callAPI('/api/sms/programar', payload);
       showToast(`✅ Programado (ID: ${data.id})`, 'success', 5000);
-      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programado</strong><br>ID: <code>${data.id}</code><br>Fecha: ${new Date(data.fecha_programada).toLocaleString()}<br>Destinatarios: ${data.total_destinatarios || '—'}</div>`);
+      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programado por ${proveedor === 'raptor' ? 'Raptor' : 'COCOM'}${flash ? ' ⚡ Flash' : ''}</strong><br>ID: <code>${data.id}</code><br>Fecha: ${fecha} ${hora}<br>Destinatarios: ${data.total_destinatarios || '—'}<br>${LINK_PROGRAMACIONES}</div>`);
       fechaProgramadaEl.value = '';
+      horaProgramadaEl.value = '08:00';
     } catch (error) { showToast(`❌ ${escapeHtml(error.message)}`, 'danger'); }
     finally { setLoading(scheduleBtn, false); }
   });
 
-  // 🆕 ========== PROGRAMAR RECURRENTE ==========
+  // ========== PROGRAMAR RECURRENTE ==========
   scheduleRecurrentBtn.addEventListener('click', async () => {
-    const frecuencia = frecuenciaTipoEl.value;
     const hora = horaRecurrenteEl.value;
-    
-    if (!queryEl.value.trim() || !plantillaEl.value.trim()) { showToast('⚠️ Completa consulta y plantilla', 'warning'); return; }
-    if (!hora) { showToast('⚠️ Selecciona una hora', 'warning'); return; }
-
-    const fechaLimite = fechaLimiteEl.value;
-    const repMax = parseInt(repeticionesMaxEl.value) || null;
-    
-    if (!fechaLimite && !repMax) { showToast('⚠️ Define una fecha límite o máximo de repeticiones', 'warning'); return; }
-
-    const ahora = new Date();
-    const [horas, minutos] = hora.split(':');
-    let primeraFecha = new Date();
-    primeraFecha.setHours(parseInt(horas), parseInt(minutos), 0, 0);
-    if (primeraFecha <= ahora) primeraFecha.setDate(primeraFecha.getDate() + 1);
-
-    const mensaje = `¿Programar envío recurrente?\n• Inicio: ${primeraFecha.toLocaleString()}\n• Frecuencia: ${frecuencia}\n• Hora: ${hora}\n${fechaLimite ? '• Hasta: ' + fechaLimite + '\n' : ''}${repMax ? '• Máx: ' + repMax + ' repeticiones' : ''}`;
-    if (!confirm(mensaje)) return;
-
+    const fechaFin = fechaLimiteEl.value;
+    if (!hora) { showToast('⚠️ Selecciona la hora', 'warning'); return; }
+    if (!tieneBase()) { avisarSinBase(); return; }
+    if (!plantillaEl.value.trim()) { showToast('⚠️ Escribe una plantilla', 'warning'); return; }
+    const errorIntervalo = intervalo.error();
+    if (errorIntervalo) { showToast(`⚠️ ${escapeHtml(errorIntervalo)}`, 'warning'); return; }
     try {
       setLoading(scheduleRecurrentBtn, true);
       const payload = getPayload();
-      payload.fecha_programada = primeraFecha.toISOString();
-      const data = await callAPI('/api/sms/programar', payload);
-      
+      const data = await callAPI('/api/sms/programar-recurrente', payload);
       showToast(`✅ Programación recurrente creada (ID: ${data.id})`, 'success', 5000);
-      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programación recurrente</strong><br>ID: <code>${data.id}</code><br>Inicio: ${primeraFecha.toLocaleString()}<br>Frecuencia: ${frecuencia} · ${hora}</div>`);
-      
+      const cuando = data.intervalo ? escapeHtml(data.intervalo) : `Hora: ${hora}`;
+      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programación recurrente por ${proveedor === 'raptor' ? 'Raptor' : 'COCOM'}${flash ? ' ⚡ Flash' : ''}</strong><br>ID: <code>${data.id}</code><br>${cuando}<br>${fechaFin ? 'Fecha fin: ' + fechaFin + '<br>' : ''}Destinatarios hoy: ${data.total_destinatarios || '—'}<br>${LINK_PROGRAMACIONES}</div>`);
       esRecurrenteEl.checked = false;
       recurrenciaOpciones.style.display = 'none';
       scheduleRecurrentBtn.style.display = 'none';
       scheduleBtn.style.display = 'inline-flex';
+      horaRecurrenteEl.value = '08:00';
+      fechaLimiteEl.value = '';
+      intervalo.limpiar();
     } catch (error) { showToast(`❌ ${escapeHtml(error.message)}`, 'danger'); }
     finally { setLoading(scheduleRecurrentBtn, false); }
   });
@@ -1078,102 +1271,61 @@
   // ========== LIMPIAR ==========
   clearBtn.addEventListener('click', () => {
     queryEl.value = ''; plantillaEl.value = ''; campanaEl.value = ''; usuarioEl.value = '';
-    confirmarReenvioEl.checked = false; fechaProgramadaEl.value = '';
+    limpiarExcel();
+    document.getElementById('linkWhatsapp').value = '';
+    confirmarReenvioEl.checked = false;
+    fechaProgramadaEl.value = ''; horaProgramadaEl.value = '08:00';
     esRecurrenteEl.checked = false; recurrenciaOpciones.style.display = 'none';
     scheduleRecurrentBtn.style.display = 'none'; scheduleBtn.style.display = 'inline-flex';
-    document.getElementById('idMensajeHidden').value = '';
-    if (msOperador) msOperador.limpiar();
-    document.getElementById('maFiltroCategoria').innerHTML = '<option value="">-- Categoría --</option>';
-    document.getElementById('maFiltroIntensidad').innerHTML = '<option value="">Tipo</option>';
-    document.getElementById('maMensajeSelect').innerHTML = '<option value="">-- Selecciona mensaje --</option>';
+    horaRecurrenteEl.value = '08:00'; fechaLimiteEl.value = ''; intervalo.limpiar();
+    document.getElementById('idMensaje').value = '';
+    pintarIdMensaje();
+    document.getElementById('idCampana').value = ''; document.getElementById('linkMensaje').value = '';
+    momentoSel.value = ''; etapaSel.value = ''; cargarPlantillasSms();
     phoneBubble.textContent = 'Escribe tu plantilla...'; phoneBubble.classList.add('is-placeholder');
     phoneMetaCount.textContent = '0 caracteres'; charCounter.textContent = '0 caracteres · 1 segmento';
     rowCount.textContent = '0 filas'; document.getElementById('duplicateFlag').className = 'sms-flag';
     showToast('🧹 Limpiado', 'info', 2000);
   });
 
-  // ========== TABS ==========
-  tabs.forEach(tab => tab.addEventListener('click', () => {
-    tabs.forEach(t => t.classList.remove('active'));
-    tab.classList.add('active');
-    Object.keys(panels).forEach(key => panels[key].classList.toggle('active', key === tab.dataset.tab));
-    if (tab.dataset.tab === 'history') loadHistory();
-    if (tab.dataset.tab === 'scheduled') loadScheduled();
-  }));
-
-  // ========== HISTORIAL ==========
-  async function loadHistory() {
-    const container = document.getElementById('histResult');
-    container.innerHTML = '<div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin"></i> Cargando...</div>';
-    try {
-      const resp = await fetch('/api/sms/historial');
-      const data = await resp.json();
-      if (!data.items?.length) { container.innerHTML = '<div class="text-center text-muted py-4">Sin registros</div>'; return; }
-      container.innerHTML = '<table class="table table-hover table-sm"><thead><tr><th>Fecha</th><th>Teléfono</th><th>Mensaje</th><th>Campaña</th><th>Estado</th></tr></thead><tbody>' +
-        data.items.slice(0, 50).map(row => `<tr><td>${row.fecha_envio ? new Date(row.fecha_envio).toLocaleString() : '—'}</td><td>${escapeHtml(row.telefono||'')}</td><td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml((row.mensaje||'').substring(0,50))}</td><td>${escapeHtml(row.campana||'—')}</td><td><span class="badge badge-${row.resultado==='enviado'?'success':'danger'}">${row.resultado||'?'}</span></td></tr>`).join('') + '</tbody></table>';
-    } catch (e) { container.innerHTML = `<div class="alert alert-danger">${escapeHtml(e.message)}</div>`; }
-  }
-
-  // ========== PROGRAMACIONES ==========
-  // ========== PROGRAMACIONES ==========
-  async function loadScheduled() {
-    const container = document.getElementById('scheduledResult');
-    container.innerHTML = '<div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin"></i> Cargando...</div>';
-    try {
-      const resp = await fetch('/api/sms/programaciones');
-      const data = await resp.json();
-      if (!data.items?.length) { container.innerHTML = '<div class="text-center text-muted py-4">Sin programaciones</div>'; return; }
-      
-      let html = '<table class="table table-hover table-sm"><thead><tr><th>ID</th><th>Fecha</th><th>Tipo</th><th>Estado</th><th></th></tr></thead><tbody>';
-      
-      data.items.forEach(row => {
-        const esRecurrente = row.es_recurrente;
-        const frecuencia = row.frecuencia_tipo || '';
-        const reps = row.repeticiones_realizadas || 0;
-        const repsMax = row.repeticiones_max || '-';
-        
-        let tipoBadge = '';
-        if (esRecurrente) {
-          tipoBadge = `<span class="badge badge-info" title="${frecuencia} · ${reps}/${repsMax} reps">🔄 ${frecuencia}</span>`;
-        } else {
-          tipoBadge = '<span class="badge badge-secondary">Simple</span>';
-        }
-        
-        let estadoClass = '';
-        if (row.estado === 'pendiente') estadoClass = 'warning';
-        else if (row.estado === 'enviado') estadoClass = 'success';
-        else if (row.estado === 'completado') estadoClass = 'info';
-        else if (row.estado === 'fallido') estadoClass = 'danger';
-        else estadoClass = 'secondary';
-        
-        html += `<tr>
-          <td><code>${escapeHtml((row.id||'').substring(0,8))}</code></td>
-          <td>${row.fecha_programada ? new Date(row.fecha_programada).toLocaleString() : '—'}</td>
-          <td>${tipoBadge}</td>
-          <td><span class="badge badge-${estadoClass}">${row.estado || '?'}</span></td>
-          <td>${row.estado === 'pendiente' ? `<button class="btn btn-sm btn-outline-danger cancelar-btn" data-id="${row.id}"><i class="fas fa-times"></i></button>` : ''}</td>
-        </tr>`;
-      });
-      
-      html += '</tbody></table>';
-      container.innerHTML = html;
-      
-      container.querySelectorAll('.cancelar-btn').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          if (!confirm('¿Cancelar programación?')) return;
-          await fetch(`/api/sms/cancelar/${btn.dataset.id}`, {method:'POST'});
-          loadScheduled();
-        });
-      });
-    } catch (e) { container.innerHTML = `<div class="alert alert-danger">${escapeHtml(e.message)}</div>`; }
-  }
-
-  document.getElementById('histFiltrarBtn').addEventListener('click', loadHistory);
+  // ========== INICIALIZACIÓN ==========
   plantillaEl.addEventListener('input', actualizarMockup);
+  document.getElementById('linkWhatsapp').addEventListener('input', actualizarMockup);
   actualizarMockup();
-  loadHistory();
-  loadScheduled();
-  setTimeout(() => showToast('💬 Listo · Usa "Probar consulta"', 'info', 4000), 500);
+  
+  // Desde Performance › Ciclo de clientes («Cargar»): /config-sms?ciclo=<tarea>&parte=<k>.
+  // Pone el Excel de la tarea (Contacto__c → Id Cliente, Telefono → Celular; lo demás se completa
+  // desde el intradía) y el nombre de la campaña; falta elegir la plantilla y enviar o programar.
+  async function cargarDesdeCiclo(id, parte) {
+    try {
+      const r = await fetch(`/api/ciclo/tarea/${encodeURIComponent(id)}/carga`);
+      const plan = await r.json();
+      if (!r.ok || plan.error) throw new Error(plan.error || ('HTTP ' + r.status));
+      const pt = plan.partes.find(x => x.parte === parte) || plan.partes[0];
+      const rx = await fetch(`/api/ciclo/tarea/${encodeURIComponent(id)}/excel?parte=${pt.parte}`);
+      if (!rx.ok) throw new Error('no se pudo bajar la base de la tarea');
+      const blob = await rx.blob();
+      document.querySelector('#smsOrigen button[data-origen="excel"]').click();
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], `Ciclo_${pt.nombre.replace(/\s+/g, '_')}.xlsx`, { type: blob.type }));
+      excelFileEl.files = dt.files;
+      excelFileEl.dispatchEvent(new Event('change'));
+      campanaEl.value = pt.nombre;
+      campanaEl.dispatchEvent(new Event('input'));
+      showToast(`Tarea del Ciclo «${plan.tarea}»: ${pt.registros} registros. Elige la plantilla y envía o programa para el ${plan.fecha_envio}.`, 'info', 10000);
+    } catch (e) {
+      showToast(`No se pudo traer la tarea del Ciclo: ${escapeHtml(e.message)}`, 'danger');
+    }
+  }
+
+  const paramsCiclo = new URLSearchParams(location.search);
+  if (paramsCiclo.get('ciclo')) {
+    cargarDesdeCiclo(paramsCiclo.get('ciclo'), Number(paramsCiclo.get('parte') || 1));
+  } else {
+    setTimeout(() => {
+      showToast('💬 Listo · Usa "Probar consulta" para validar', 'info', 4000);
+    }, 500);
+  }
 
 })();
 </script>

@@ -1,0 +1,320 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Gastos IVR{% endblock %}
+{% block page_title %}Gastos IVR{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Costo real de la troncal del IVR según el reporte de consumo del proveedor</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Gastos IVR</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .gi-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .gi-filtros .form-group { margin-bottom: 0; }
+  .gi-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
+  .gi-kpi { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; min-width: 0; }
+  .gi-kpi .l { font-size: .8rem; font-weight: 600; color: var(--text-2); }
+  .gi-kpi .v { font-size: 1.8rem; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
+  .gi-kpi .s { font-size: .78rem; color: var(--text-3); }
+  .gi-kpi .s.alerta { color: var(--danger-fg); font-weight: 600; }
+  .gi-kpi .s.ojo { color: var(--warning-fg); font-weight: 600; }
+  .gi-kpi .s.bien { color: var(--success-fg); }
+  .gi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; }
+  .gi-grid > * { min-width: 0; }
+  .gi-nota { font-size: .8rem; color: var(--text-3); }
+  .gi-aviso { border: 1px solid var(--border-strong); border-left: 4px solid var(--warning-fg); border-radius: var(--r-md);
+              padding: 10px 14px; margin-bottom: 16px; background: var(--surface); font-size: .88rem; }
+  .gi-aviso.error { border-left-color: var(--danger-fg); }
+  .gi-grafico { position: relative; width: 100%; }
+  .gi-grafico svg { display: block; width: 100%; overflow: visible; }
+  .gi-grafico text { font-size: 11px; fill: var(--text-3); font-variant-numeric: tabular-nums; }
+  .gi-grafico .zona { fill: transparent; }
+  .gi-grafico .zona:hover, .gi-grafico .zona.activa { fill: rgba(20,24,29,.05); }
+  .gi-tooltip { position: fixed; pointer-events: none; background: var(--text); color: #fff; font-size: .8rem; padding: 8px 10px;
+                border-radius: var(--r-md); box-shadow: var(--shadow-md); display: none; z-index: 1000; min-width: 160px; }
+  .gi-tabla td.num, .gi-tabla th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .gi-tabla tr.total td { font-weight: 700; border-top: 2px solid var(--border-strong); }
+  .gi-tabla tr.falta td { color: var(--warning-fg); }
+  .gi-tabla .sub { font-size: .8rem; color: var(--text-3); }
+  .gi-dias { max-height: 520px; overflow-y: auto; }
+  .gi-pasos code { font-size: .85rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<div class="card card-outline card-primary">
+  <div class="card-body">
+    <div class="gi-filtros">
+      <div class="form-group">
+        <label for="giMes">Mes</label>
+        <input type="month" id="giMes" class="form-control" value="{{ mes_actual }}">
+      </div>
+      {% if hay_hoja %}
+      <button type="button" class="btn btn-outline-secondary" id="giLeer">
+        <i class="fas fa-sync-alt mr-1"></i> Leer la hoja ahora
+      </button>
+      {% endif %}
+    </div>
+    <div id="giEstado" class="mt-2 small text-muted">Cargando…</div>
+    <div class="mt-1 small text-muted">El costo es el que cobra el proveedor de la troncal (celular $21/min y fijo $20/min, por segundo);
+      no es una estimación.{% if hay_hoja %} La hoja de consumo se lee sola a las 10:00 y a las 15:00, con corte al día anterior.{% endif %}</div>
+  </div>
+</div>
+
+<div id="giAvisos"></div>
+
+<div class="gi-kpis franja-kpis">
+  <div class="gi-kpi">
+    <div class="l">Saldo de la troncal</div>
+    <div class="v" id="kSaldo">—</div>
+    <div class="s" id="kSaldoSub"></div>
+  </div>
+  <div class="gi-kpi">
+    <div class="l">Alcanza para</div>
+    <div class="v" id="kDias">—</div>
+    <div class="s" id="kDiasSub"></div>
+  </div>
+  <div class="gi-kpi">
+    <div class="l">Gasto del mes</div>
+    <div class="v" id="kGasto">—</div>
+    <div class="s" id="kGastoSub"></div>
+  </div>
+  <div class="gi-kpi">
+    <div class="l">Minutos</div>
+    <div class="v" id="kMinutos">—</div>
+    <div class="s" id="kMinutosSub"></div>
+  </div>
+</div>
+
+<div class="gi-grid">
+  <div class="card card-outline card-info">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-chart-bar mr-1"></i> Gasto por día</h3></div>
+    <div class="card-body">
+      <div class="gi-grafico" id="gDias" role="img" aria-label="Gasto de la troncal por día del mes"></div>
+    </div>
+  </div>
+  <div class="card card-outline card-info">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-chart-column mr-1"></i> Últimos 12 meses</h3></div>
+    <div class="card-body">
+      <div class="gi-grafico" id="gMeses" role="img" aria-label="Gasto de la troncal por mes"></div>
+      <div class="gi-nota mt-2">Solo suma los días con reporte de consumo.</div>
+    </div>
+  </div>
+</div>
+
+<div class="card card-outline card-success">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-list mr-1"></i> Días del mes</h3></div>
+  <div class="card-body">
+    <div class="gi-dias table-responsive">
+      <table class="table table-sm gi-tabla mb-2">
+        <thead><tr><th>Fecha</th><th class="num">Costo</th><th class="num">Minutos</th><th class="num">Llamadas</th>
+          <th class="num">Celular</th><th class="num">Fijo</th><th class="num">Saldo</th><th class="num">Origen</th></tr></thead>
+        <tbody id="tDias"></tbody>
+      </table>
+    </div>
+    <div class="gi-nota">Los días que faltan (lunes a sábado no festivos ya cerrados sin reporte) salen en amarillo.</div>
+  </div>
+</div>
+<div class="gi-tooltip" id="giTooltip"></div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n, dec = 0) => Number(n || 0).toLocaleString('es-CO', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  const pesos = (n) => '$' + fmt(n);
+  const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const DIAS_SEM = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+  const nombreMes = (m) => `${MESES[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
+  const nombreDia = (f) => `${DIAS_SEM[new Date(f + 'T12:00:00').getDay()]} ${Number(f.slice(8))} ${MESES[Number(f.slice(5, 7)) - 1]}`;
+  let datos = null;
+
+  function pesosCortos(n) {
+    if (n >= 1e6) return '$' + fmt(n / 1e6, 1) + ' M';
+    if (n >= 1e3) return '$' + fmt(n / 1e3, 0) + ' mil';
+    return '$' + fmt(n, 0);
+  }
+  function pasoBonito(max, n = 4) {
+    const bruto = max / n, pot = Math.pow(10, Math.floor(Math.log10(bruto)));
+    const f = bruto / pot;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * pot;
+  }
+  const NS = 'http://www.w3.org/2000/svg';
+  function el(tag, attrs, padre) {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (padre) padre.appendChild(e);
+    return e;
+  }
+
+  // Barras de una sola serie. puntos: [{etq, valor, titulo, tip: [[texto, valor], ...], tenue}]
+  function barras(caja, puntos) {
+    caja.textContent = '';
+    const W = Math.max(caja.clientWidth, 300), H = 240;
+    const m = { izq: 64, der: 6, arr: 8, aba: 24 };
+    const ancho = W - m.izq - m.der, alto = H - m.arr - m.aba;
+    const max = Math.max(0, ...puntos.map(p => p.valor));
+    const paso = max > 0 ? pasoBonito(max) : 1;
+    const tope = Math.max(paso, Math.ceil(max / paso) * paso);
+    const y = v => m.arr + alto - (v / tope) * alto;
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, height: H }, caja);
+    for (let v = 0; v <= tope + 1e-9; v += paso) {
+      el('line', { x1: m.izq, x2: W - m.der, y1: y(v), y2: y(v), stroke: 'var(--border)', 'stroke-width': 1 }, svg);
+      el('text', { x: m.izq - 8, y: y(v) + 4, 'text-anchor': 'end' }, svg).textContent = pesosCortos(v);
+    }
+    const banda = ancho / Math.max(puntos.length, 1);
+    const barra = Math.max(4, Math.min(banda * 0.7, 40));
+    const cadaCuanto = banda < 16 ? 2 : 1;
+    puntos.forEach((p, i) => {
+      const x0 = m.izq + i * banda, xb = x0 + (banda - barra) / 2;
+      if (p.valor > 0) {
+        const alt = y(0) - y(p.valor);
+        el('path', { d: `M${xb},${y(0)} v${-Math.max(0, alt - 3)} q0,-3 3,-3 h${barra - 6} q3,0 3,3 v${Math.max(0, alt - 3)} z`,
+                     fill: 'var(--acento)', opacity: p.tenue ? .45 : 1 }, svg);
+      }
+      if (i % cadaCuanto === 0) el('text', { x: x0 + banda / 2, y: H - 6, 'text-anchor': 'middle' }, svg).textContent = p.etq;
+      const zona = el('rect', { class: 'zona', x: x0, y: m.arr, width: banda, height: alto, tabindex: 0 }, svg);
+      const mostrar = (ev) => tooltip(ev, p, zona);
+      zona.addEventListener('pointermove', mostrar);
+      zona.addEventListener('focus', mostrar);
+      zona.addEventListener('pointerleave', ocultar);
+      zona.addEventListener('blur', ocultar);
+    });
+    el('line', { x1: m.izq, x2: W - m.der, y1: y(0), y2: y(0), stroke: 'var(--text-3)', 'stroke-width': 1 }, svg);
+  }
+
+  function tooltip(ev, p, zona) {
+    const t = $('giTooltip');
+    t.innerHTML = `<div style="font-weight:600;margin-bottom:4px;">${esc(p.titulo)}</div>` +
+      p.tip.map(([k, v]) => `<div style="display:flex;gap:12px;"><span>${esc(k)}</span><span style="margin-left:auto;">${esc(v)}</span></div>`).join('');
+    document.querySelectorAll('.gi-grafico .zona.activa').forEach(z => z.classList.remove('activa'));
+    zona.classList.add('activa');
+    t.style.display = 'block';
+    const r = zona.getBoundingClientRect();
+    const px = ev.clientX ?? (r.left + r.width / 2), py = ev.clientY ?? (r.top + 40);
+    t.style.left = `${Math.max(4, px + 14 + t.offsetWidth > window.innerWidth ? px - 14 - t.offsetWidth : px + 14)}px`;
+    t.style.top = `${Math.max(4, py - t.offsetHeight / 2)}px`;
+  }
+  function ocultar() {
+    $('giTooltip').style.display = 'none';
+    document.querySelectorAll('.gi-grafico .zona.activa').forEach(z => z.classList.remove('activa'));
+  }
+
+  function pintarKpis(d) {
+    const r = d.resumen, s = d.saldo, enCurso = d.mes === d.hoy.slice(0, 7);
+    if (!s) {
+      $('kSaldo').textContent = $('kDias').textContent = '—';
+      $('kSaldoSub').textContent = 'La hoja no tiene ningún saldo anotado';
+      $('kDiasSub').className = 's'; $('kDiasSub').textContent = '';
+    } else {
+      $('kSaldo').textContent = pesos(s.valor);
+      $('kSaldoSub').textContent = `Según el reporte del ${nombreDia(s.fecha)}`;
+      const sub = $('kDiasSub');
+      if (s.valor <= 0) {
+        $('kDias').textContent = 'Sin saldo'; sub.className = 's alerta'; sub.textContent = 'El IVR no va a poder marcar hasta recargar';
+      } else if (s.dias === null) {
+        $('kDias').textContent = '—'; sub.className = 's'; sub.textContent = 'Sin gasto en los últimos días cargados';
+      } else {
+        $('kDias').textContent = fmt(s.dias) + ' días';
+        sub.className = 's ' + (s.dias < 5 ? 'alerta' : s.dias < 10 ? 'ojo' : 'bien');
+        sub.textContent = `Al ritmo de ${pesos(s.ritmo)}/día (últimos ${d.dias_ritmo} días cargados)`;
+      }
+    }
+    $('kGasto').textContent = pesos(r.costo);
+    const ant = d.anterior.costo, corte = enCurso ? ` al día ${d.anterior.dia_corte}` : '';
+    $('kGastoSub').textContent = `${nombreMes(d.mes)} · ${r.dias_cargados} día(s) cargados` + (ant > 0
+      ? ` · ${r.costo >= ant ? '+' : ''}${fmt((r.costo - ant) / ant * 100, 0)} % vs ${nombreMes(d.anterior.mes)}${corte}` : '');
+    $('kMinutos').textContent = fmt(r.minutos);
+    $('kMinutosSub').textContent = (r.costo_minuto ? `${pesos(r.costo_minuto)} por minuto en promedio` : 'La hoja no trae duraciones')
+      + (r.llamadas ? ` · ${fmt(r.llamadas)} llamadas` : '');
+  }
+
+  function pintarAvisos(d) {
+    const partes = [];
+    if (d.faltan.length) {
+      partes.push(`<div class="gi-aviso"><b>Faltan ${d.faltan.length} día(s) del reporte de consumo:</b> ${d.faltan.map(nombreDia).join(', ')}.
+        El gasto del mes no está completo hasta que se agreguen.</div>`);
+    }
+    const e = d.estado;
+    if (d.hay_hoja && e && e.ok === false) partes.push(`<div class="gi-aviso error">${esc(e.mensaje)}</div>`);
+    if (e && e.avisos && e.avisos.length) {
+      partes.push(`<div class="gi-aviso"><b>Filas de la hoja con problemas:</b><ul class="mb-0">${e.avisos.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>`);
+    }
+    $('giAvisos').innerHTML = partes.join('');
+  }
+
+  function pintarTabla(d) {
+    const faltan = new Set(d.faltan);
+    const filas = d.resumen.dias.filter(x => x.cargado || faltan.has(x.fecha));
+    const val = (v, f) => v === null || v === undefined ? '<span class="sub">—</span>' : f(v);
+    $('tDias').innerHTML = filas.map(x => x.cargado
+      ? `<tr><td>${nombreDia(x.fecha)}</td><td class="num">${pesos(x.costo)}</td><td class="num">${fmt(x.minutos)}</td>
+          <td class="num">${val(x.llamadas, fmt)}</td><td class="num">${val(x.costo_celular, pesos)}</td>
+          <td class="num">${val(x.costo_fijo, pesos)}</td><td class="num">${val(x.saldo, pesos)}</td>
+          <td class="num sub">${x.fila ? 'Hoja, fila ' + esc(x.fila) : 'PDF'}</td></tr>`
+      : `<tr class="falta"><td>${nombreDia(x.fecha)}</td><td colspan="7">Falta el reporte de este día</td></tr>`).join('')
+      + (filas.length ? `<tr class="total"><td>Total</td><td class="num">${pesos(d.resumen.costo)}</td>
+          <td class="num">${fmt(d.resumen.minutos)}</td><td class="num">${d.resumen.llamadas ? fmt(d.resumen.llamadas) : ''}</td><td colspan="4"></td></tr>`
+        : '<tr><td colspan="8" class="text-muted">Sin días cargados para este mes.</td></tr>');
+  }
+  const datosFila = (f) => (datos.filas_hoja || {})[f] || '';
+
+  function pintarGraficos() {
+    if (!datos) return;
+    barras($('gDias'), datos.resumen.dias.map(x => ({
+      etq: String(Number(x.fecha.slice(8))), valor: x.costo, tenue: false, titulo: nombreDia(x.fecha),
+      tip: x.cargado ? [['Gasto', pesos(x.costo)], ['Minutos', fmt(x.minutos)]] : [['', 'Sin reporte']],
+    })));
+    barras($('gMeses'), datos.historia.map(x => ({
+      etq: MESES[Number(x.mes.slice(5)) - 1], valor: x.costo, tenue: x.mes === datos.hoy.slice(0, 7),
+      titulo: nombreMes(x.mes) + (x.mes === datos.hoy.slice(0, 7) ? ' (en curso)' : ''),
+      tip: [['Gasto', pesos(x.costo)], ['Días cargados', fmt(x.dias)]],
+    })));
+  }
+
+  function pintarEstado(e) {
+    if (!datos.hay_hoja) {
+      const cargados = datos.resumen.dias_cargados;
+      $('giEstado').className = 'mt-2 small text-muted';
+      $('giEstado').textContent = cargados ? `${cargados} día(s) cargados del reporte de consumo de la troncal.` : '';
+      return;
+    }
+    if (!e || !e.leida_en) { $('giEstado').className = 'mt-2 small text-muted'; $('giEstado').textContent = 'La hoja aún no se ha leído desde que arrancó la app.'; return; }
+    $('giEstado').className = 'mt-2 small ' + (e.ok ? 'text-muted' : 'text-danger');
+    $('giEstado').textContent = `Última lectura de la hoja: ${e.leida_en}. ${e.mensaje}`;
+  }
+
+  async function cargar() {
+    try {
+      const r = await fetch('/api/gastos-ivr/resumen?mes=' + encodeURIComponent($('giMes').value));
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message);
+      datos = d;
+      datos.filas_hoja = Object.fromEntries((d.resumen.dias || []).map(x => [x.fecha, x.fila ?? '']));
+      pintarKpis(d); pintarAvisos(d); pintarTabla(d); pintarGraficos(); pintarEstado(d.estado);
+    } catch (e) {
+      $('giEstado').className = 'mt-2 small text-danger';
+      $('giEstado').textContent = 'Error: ' + e.message;
+    }
+  }
+
+  async function leer() {
+    $('giLeer').disabled = true;
+    $('giEstado').className = 'mt-2 small text-primary';
+    $('giEstado').textContent = '⏳ Leyendo la hoja…';
+    try {
+      const r = await fetch('/api/gastos-ivr/leer', { method: 'POST' });
+      await r.json();
+    } catch (_) {}
+    $('giLeer').disabled = false;
+    cargar();
+  }
+
+  let espera = null;
+  window.addEventListener('resize', () => { clearTimeout(espera); espera = setTimeout(pintarGraficos, 150); });
+  $('giMes').addEventListener('change', cargar);
+  if ($('giLeer')) $('giLeer').addEventListener('click', leer);
+  cargar();
+})();
+</script>
+{% endblock %}

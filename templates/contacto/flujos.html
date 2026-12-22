@@ -1,0 +1,1504 @@
+{% extends "contacto/base.html" %}
+{# Flujos: cada flujo (p. ej. RBK · Perdidos) paso a paso y con RAMAS por resultado del marcador
+   (rodri 04/12/2026): en cada paso se escoge a mano qué resultados pasan a qué paso (o se dejan de
+   marcar). Cada paso es una campaña con ID (o un texto del nombre) o, en Predictivo / IVR mudo, una
+   que Omnic creará con valores por defecto al «Activar» (fase 2: hoy solo se guarda).
+   Se mide con /api/ivr/dashboard (base, marcados, resultados) y /api/ivr/resultados (contactos,
+   acuerdos, recaudo), las mismas cifras del Tablero y En vivo; las flechas de las ramas llevan
+   cuántos registros quedaron en esos resultados. Flujos en app.db (FlujoSeguimiento,
+   flujos_seguimiento.py); crear, editar y borrar solo Admin.
+   Recetas (rodri 05/12/2026): «Nuevo desde receta» arma el flujo de un grupo (p. ej. Perdidos) con
+   operación + segmento + líneas (/api/flujos/receta, no guarda) y lo abre en el formulario; las ramas
+   se escogen en 4 cajas (Contestó, No contestó, Máquina, Número malo) con el detalle a un clic.
+   «Copiar» lo duplica para otra operación (/api/flujos/<id>/copiar). #}
+{% block title %}Performance · Flujos{% endblock %}
+{% block page_title %}Flujos{% endblock %}
+{% block page_subtitle %}Cada flujo paso a paso: qué resultado va a qué paso, qué contestó y cuánto recaudo trajo{% endblock %}
+
+{% block contacto_css %}
+<style>
+.ct #alertas-pie[hidden] { display: none; }
+.ct .fl-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.ct .fl-cab h3 { margin: 0; }
+.ct .fl-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.ct .fl-chip { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+.ct .fl-acc { display: flex; gap: 4px; }
+.ct .fl-kpis { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 2px; }
+.ct .fl-kpi { background: var(--surface-2); border-radius: var(--r-md); padding: 8px 14px; min-width: 120px; }
+.ct .fl-kpi span { display: block; font-size: 11.5px; color: var(--ink-3); }
+.ct .fl-kpi b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.ct .fl-kpi small { color: var(--ink-3); margin-left: 4px; }
+/* Recuperados contra la meta (bcrodriguez 11/12/2026): verde si ya la pasó, rojo si va por debajo. */
+.ct .fl-kpi small.ok, .ct .fl-recup td.ok { color: var(--good); font-weight: 600; }
+.ct .fl-kpi small.bajo, .ct .fl-recup td.bajo { color: var(--critical); font-weight: 600; }
+.ct .fl-recup { margin: 2px 0 8px; }
+.ct .fl-recup summary { font-size: 11.5px; color: var(--ink-2); cursor: pointer; font-weight: 600; }
+.ct .fl-recup .aj-tabla td, .ct .fl-recup .aj-tabla th { font-size: 11.5px; padding: 3px 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.ct .fl-recup .aj-tabla td:first-child, .ct .fl-recup .aj-tabla th:first-child { text-align: left; }
+.ct .fl-recup .nota { font-size: 11px; color: var(--ink-3); margin: 4px 0 0; max-width: 900px; }
+/* Diagrama: tarjetas en columnas y flechas en un SVG encima (se dibujan con la posición real). */
+/* Lienzo del orquestador (bcrodriguez 10/12/2026, diseño «Orquestador de flujos»): cuadrícula de puntos,
+   tarjetas por tipo de nodo (base, predictivo, IVR, SMS) y flechas punteadas con el embudo. */
+.ct .fl-lienzo { position: relative; overflow-x: auto; padding: 18px 14px 22px; border-radius: var(--r-lg);
+  border: 1px solid var(--border); background-color: var(--surface-2);
+  background-image: radial-gradient(color-mix(in srgb, var(--text-3) 35%, transparent) 1px, transparent 1px);
+  background-size: 18px 18px; }
+.ct .fl-cols { display: flex; align-items: flex-start; gap: 72px; position: relative; z-index: 1; width: max-content; }
+.ct .fl-svg { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; overflow: visible; }
+.ct .fl-paso { width: 280px; border: 1px solid color-mix(in srgb, var(--c, var(--s1)) 30%, var(--border)); border-radius: 14px;
+  background: var(--surface); box-shadow: var(--shadow-sm); overflow: hidden; transition: box-shadow var(--dur-fast) var(--ease-out); }
+.ct .fl-paso:hover { box-shadow: var(--shadow-md); }
+.ct .fl-paso .band { height: 4px; background: var(--c, var(--s1)); }
+.ct .fl-tipo { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--c, var(--s1)); }
+.ct .fl-tipo i { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--c, var(--s1)) 14%, transparent); font-size: 10px; }
+/* Mensajes SMS por operación (paso SMS sin mensaje propio y ⚙️ Ajustes) */
+.fl-sms-ops{display:grid;gap:var(--s2);margin-top:var(--s2)}
+.fl-sms-ops-t{font-size:12px;font-weight:600;color:var(--ch-sms)}
+.fl-sms-op b{font-size:12px}
+.fl-sms-op .burbuja{background:var(--surface-2);border:1px solid var(--border);border-radius:12px 12px 12px 3px;padding:6px 9px;font-size:12px;line-height:1.35;word-break:break-word}
+.fl-sms-op small,.fl-sms-ops-pie{color:var(--text-3);font-size:11px}
+.fl-msj{margin:var(--s2) 0;padding:var(--s3);border:1px solid var(--border);border-radius:12px;background:var(--surface);box-shadow:var(--shadow-sm);display:grid;gap:var(--s2);animation:fl-pop .15s ease-out}
+.fl-msj-cab{display:flex;gap:var(--s2);align-items:baseline;flex-wrap:wrap}
+.fl-msj-cab small{color:var(--text-3);flex:1}
+.fl-msj [hidden]{display:none!important}
+.fl-msj .aj-msjs{column-gap:var(--s3)}
+.fl-msj-pie{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
+.aj-msjs{display:grid;gap:var(--s2);grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}
+.aj-msjs label{display:grid;gap:4px;margin:0}
+.aj-msjs label>span{display:flex;justify-content:space-between;font-size:12px}
+.aj-cnt{color:var(--text-3)}
+/* SMS: burbuja del celular con el mensaje (las variables resaltadas) */
+.ct .fl-sms { background: color-mix(in srgb, var(--ch-sms) 6%, var(--surface)); border: 1px solid color-mix(in srgb, var(--ch-sms) 25%, transparent);
+  border-radius: 12px; padding: 8px; display: grid; gap: 5px; }
+.ct .fl-sms .burbuja { background: var(--surface); border-radius: 12px 12px 12px 3px; padding: 7px 9px; font-size: 12px; line-height: 1.4;
+  box-shadow: var(--shadow-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ct .fl-sms .burbuja .var { color: var(--ch-sms); font-weight: 600; }
+.ct .fl-sms .pie { font-size: 10.5px; color: var(--text-3); display: flex; justify-content: space-between; gap: 6px; }
+.ct .fl-sms.vacio .burbuja { color: var(--warning-fg); font-style: italic; }
+.ct .sms-f { border: 1px dashed var(--ch-sms); border-radius: 10px; padding: 8px 10px; display: grid; gap: 8px;
+  background: color-mix(in srgb, var(--ch-sms) 5%, transparent); }
+.ct .sms-f .t { font-weight: 600; font-size: 13px; color: var(--ch-sms); }
+.ct .fl-paso .cab { padding: 10px 12px 8px; display: flex; gap: 9px; align-items: flex-start; }
+.ct .fl-paso .num { flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--c, var(--s1)); color: #fff; font-weight: 700;
+  font-size: 13px; display: flex; align-items: center; justify-content: center; }
+.ct .fl-paso .nom { font-weight: 600; font-size: 14px; line-height: 1.25; }
+.ct .fl-paso .sub { font-size: 11.5px; color: var(--ink-3); margin-top: 2px; overflow-wrap: anywhere; }
+.ct .fl-paso .sub b { color: var(--c, var(--s1)); font-weight: 600; }
+.ct .fl-paso .cuerpo { padding: 0 12px 10px; display: grid; gap: 8px; }
+.ct .fl-mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.ct .fl-mini div { background: var(--surface-2); border-radius: 8px; padding: 5px 7px; }
+.ct .fl-mini span { display: block; font-size: 10.5px; color: var(--ink-3); }
+.ct .fl-mini b { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.ct .fl-mini small { font-size: 10.5px; color: var(--ink-3); margin-left: 2px; }
+.ct .fl-ramas { display: grid; gap: 3px; }
+.ct .fl-ramas h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); margin: 2px 0; font-weight: 600; }
+.ct .fl-r { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; padding: 5px 7px; border-radius: 8px;
+  border-left: 3px solid var(--rc, var(--ink-3)); background: color-mix(in srgb, var(--rc, var(--ink-3)) 8%, transparent); font-size: 12px; }
+.ct .fl-r .t { color: var(--ink-1, inherit); }
+.ct .fl-r .n { font-variant-numeric: tabular-nums; font-weight: 600; }
+.ct .fl-r .d { grid-column: 1 / -1; font-size: 11px; color: var(--rc, var(--ink-3)); font-weight: 600; }
+.ct .fl-r.queda { --rc: var(--ink-3); background: transparent; border-left-style: dashed; }
+.ct .fl-r.parar { --rc: var(--critical); }
+.ct .fl-r.listo { --rc: var(--good); }
+.ct .fl-pasaron { grid-template-columns: 1fr; }
+.ct .fl-porop summary { font-size: 11.5px; color: var(--ink-2); cursor: pointer; font-weight: 600; }
+.ct .fl-paso .cuerpo > * { min-width: 0; }   /* la tabla por operación se desplaza dentro de la tarjeta, no la ensancha */
+.ct .fl-porop .tbl-wrap { overflow-x: auto; max-width: 100%; }
+.ct .fl-porop .aj-tabla td, .ct .fl-porop .aj-tabla th { font-size: 11.5px; padding: 3px 5px; }
+.ct .fl-neg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; border-top: 1px dashed var(--line, var(--surface-2)); padding-top: 7px; font-size: 12px; }
+.ct .fl-neg span { color: var(--ink-3); } .ct .fl-neg b { float: right; font-variant-numeric: tabular-nums; }
+.ct .fl-fuente { display: flex; gap: 8px; align-items: flex-start; background: var(--primary-50); border: 1px solid var(--primary-100);
+  border-radius: 10px; padding: 6px 8px; font-size: 12px; color: var(--ink-2); }
+.ct .fl-fuente svg { flex: 0 0 auto; width: 26px; height: 30px; }
+.ct .fl-fuente .tx { flex: 1; min-width: 0; }
+.ct .fl-fuente .tx b { color: var(--ink); }
+.ct .fl-fuente details summary { cursor: pointer; color: var(--primary-600); font-weight: 600; }
+.ct .fl-fuente pre { max-height: 320px; overflow: auto; font-size: 11px; background: var(--surface); border: 1px solid var(--border, var(--primary-100));
+  border-radius: 8px; padding: 8px; margin: 6px 0 4px; white-space: pre; }
+.ct .fl-fuente .fl-copiar { font-size: 11px; border: 1px solid var(--primary-100); background: var(--surface); border-radius: 6px; padding: 1px 8px; cursor: pointer; }
+.ct .paso-f textarea[name="consulta"] { font-family: var(--font-mono, monospace); font-size: 12px; }
+.ct .fl-hacer { font-size: 11.5px; color: var(--ink-2); background: var(--surface-2); border-radius: 8px; padding: 5px 8px; }
+.ct .fl-aviso { color: var(--ink-3); font-size: 12.5px; }
+.ct .fl-hora { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; margin-top: 4px;
+  background: color-mix(in srgb, var(--c, var(--s1)) 14%, transparent); color: var(--c, var(--s1)); }
+.ct .fl-cod { font-family: var(--font-mono, monospace); font-size: 11px; color: var(--ink-3); }
+.ct .cajas { display: flex; flex-wrap: wrap; gap: 6px; }
+.ct .cajas button { border: 1px solid var(--line, #d0d5dd); background: var(--surface, #fff); border-radius: 8px; font-size: 13px; padding: 5px 12px;
+  cursor: pointer; color: var(--ink-1, inherit); font-weight: 600; }
+.ct .cajas button.on { background: var(--s1); border-color: var(--s1); color: #fff; }
+.ct .cajas button.medio { border-color: var(--s1); color: var(--s1); }
+.ct .cajas button:disabled { opacity: .35; cursor: not-allowed; }
+.ct details.avanzado > summary { font-size: 12.5px; color: var(--ink-2); cursor: pointer; font-weight: 600; }
+.ct details.avanzado[open] { display: grid; gap: 10px; }
+.ct .rama-f details summary { font-size: 11.5px; color: var(--ink-3); cursor: pointer; margin: 6px 0 4px; }
+.ct .rc-fila { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 10px; }
+.ct .rc-fila label { font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; }
+.ct .rc-desc { font-size: 13px; color: var(--ink-2); margin: 4px 0 8px; }
+.ct .fl-crear { font-size: 12px; color: var(--ink-2); background: var(--primary-50, var(--surface-2)); border-radius: 8px; padding: 6px 8px; }
+/* Paso 0: de dónde salen los datos (rodri 07/12/2026: el primer paso siempre es la base). */
+.ct .fl-paso.fuente0 { --c: #0e6e8c; }
+.ct .f0-bd { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--ink-2); }
+.ct .f0-bd svg { width: 34px; height: 40px; flex: 0 0 auto; }
+.ct .f0-sql { border: 1px solid var(--line, var(--surface-2)); border-radius: 10px; overflow: hidden; background: var(--surface, #fff); }
+.ct .f0-sql .h { display: flex; justify-content: space-between; font-size: 10.5px; font-weight: 700; letter-spacing: .05em;
+  color: var(--ink-3); background: var(--surface-2); padding: 4px 8px; }
+.ct .f0-sql pre { margin: 0; padding: 7px 8px; font-size: 10.5px; line-height: 1.45; max-height: 118px; overflow: hidden;
+  white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono, monospace); }
+.ct .f0-sql pre.todo { max-height: 420px; overflow: auto; }
+.ct .f0-sql .kw { color: #1f6fb5; font-weight: 600; } .ct .f0-sql .st { color: #2e7d32; } .ct .f0-sql .cm { color: var(--ink-3); font-style: italic; }
+.ct .f0-sql .pie { display: flex; gap: 6px; padding: 5px 8px; border-top: 1px solid var(--line, var(--surface-2)); }
+.ct .f0-sql .pie button { font-size: 11px; border: 1px solid var(--line, #d0d5dd); background: var(--surface, #fff); border-radius: 6px; padding: 1px 8px; cursor: pointer; }
+.ct .f0-filtros { display: flex; flex-wrap: wrap; gap: 4px; }
+.ct .f0-filtros span { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, #0e6e8c 10%, transparent); color: #0e6e8c; font-weight: 600; }
+/* Ramas como pastillas por resultado + flecha al paso destino */
+.ct .fl-r2 { border: 1px solid var(--line, var(--surface-2)); border-radius: 10px; padding: 7px 8px; display: grid; gap: 6px; background: var(--surface, #fff); }
+.ct .fl-r2 .top { display: flex; gap: 6px; align-items: flex-start; justify-content: space-between; }
+.ct .pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.ct .pill { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; color: var(--pc); background: color-mix(in srgb, var(--pc) 12%, transparent); }
+.ct .pill.contesto { --pc: #2e7d32; } .ct .pill.no_contesto { --pc: #c26a00; } .ct .pill.maquina { --pc: #6b5bb5; } .ct .pill.numero_malo { --pc: #c62828; } .ct .pill.sigue { --pc: var(--ink-3); }
+.ct .fl-r2 .cnt { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; background: var(--surface-2); border-radius: 999px; padding: 1px 8px; }
+.ct .fl-r2 .va { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--rc, var(--ink-2)); }
+.ct .fl-r2 .va .linea { flex: 0 0 18px; height: 2px; background: currentColor; }
+.ct .fl-r2 .va .bn { width: 18px; height: 18px; border-radius: 50%; background: currentColor; display: inline-flex; align-items: center; justify-content: center; }
+.ct .fl-r2 .va .bn b { color: #fff; font-size: 10.5px; }
+.ct .fl-r2.listo { --rc: var(--good); } .ct .fl-r2.parar { --rc: var(--critical); }
+.ct .fl-r2.queda { border-style: dashed; background: transparent; }
+.ct .fl-r2 .reloj { font-size: 10.5px; color: var(--ink-3); }
+.ct .fl-tel { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; margin: 4px 0 0 4px; background: var(--surface-2); color: var(--ink-2); }
+/* Formulario: de dónde salen los datos (obligatorio en el paso 1) */
+.ct .fuente-f { border: 1px dashed #0e6e8c; border-radius: 10px; padding: 8px 10px; display: grid; gap: 8px; background: color-mix(in srgb, #0e6e8c 5%, transparent); }
+.ct .fuente-f .t { font-weight: 600; font-size: 13px; color: #0e6e8c; }
+.ct .fuente-f .obl { font-size: 11px; background: var(--critical); color: #fff; border-radius: 999px; padding: 1px 8px; margin-left: 6px; display: none; }
+.ct .fuente-f .opc { font-size: 11px; color: var(--ink-3); font-weight: 400; margin-left: 6px; }
+.ct #fl-pasos-f > .paso-f:first-child .fuente-f { border-style: solid; border-width: 2px; }
+.ct #fl-pasos-f > .paso-f:first-child .fuente-f .obl { display: inline-block; }
+.ct #fl-pasos-f > .paso-f:first-child .fuente-f .opc { display: none; }
+/* Activar */
+.ct .fl-activar { border: 1px solid var(--primary-100, #cfe0f5); background: var(--primary-50, #f3f8fe); border-radius: 12px; padding: 10px 14px; margin: 8px 0; font-size: 13px; }
+.ct .fl-activar ol, .ct .fl-activar ul { margin: 6px 0; padding-left: 20px; display: grid; gap: 3px; }
+.ct .fl-activar.mal { border-color: var(--critical); background: color-mix(in srgb, var(--critical) 6%, transparent); }
+.ct .fl-activar.ok { border-color: var(--good); background: color-mix(in srgb, var(--good) 8%, transparent); }
+.ct .fl-activar .fa { color: var(--critical); } .ct .fl-activar .av { color: var(--ink-2); }
+.ct .fl-activar .bt { display: flex; gap: 6px; margin-top: 6px; }
+/* Formulario */
+.ct .fl-form { display: grid; gap: 12px; }
+.ct .fl-form .fila { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 10px; }
+.ct .fl-form label { font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; }
+.ct .paso-f { border: 1px solid var(--line, var(--surface-2)); border-left: 5px solid var(--c, var(--s1)); border-radius: 12px; padding: 12px; display: grid; gap: 10px; }
+.ct .paso-f .tit { display: flex; align-items: center; gap: 10px; }
+.ct .paso-f .tit .num { flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--c, var(--s1)); color: #fff; font-weight: 700;
+  font-size: 13px; display: flex; align-items: center; justify-content: center; }
+.ct .paso-f .tit .fila { flex: 1; }
+.ct .modo { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; align-items: center; }
+.ct .modo label { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-1, inherit); cursor: pointer; }
+.ct .modo label.off { opacity: .45; cursor: not-allowed; }
+.ct .rama-f { display: grid; grid-template-columns: 1fr 210px 34px; gap: 8px; align-items: start; padding: 8px; border-radius: 10px; background: var(--surface-2); }
+.ct .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.ct .chips button { border: 1px solid var(--line, #d0d5dd); background: var(--surface, #fff); border-radius: 999px; font-size: 12px; padding: 3px 10px; cursor: pointer; color: var(--ink-2); }
+.ct .chips button.on { background: var(--s1); border-color: var(--s1); color: #fff; }
+.ct .chips button:disabled { opacity: .35; cursor: not-allowed; text-decoration: line-through; }
+.ct .rama-f .flecha { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.ct .ramas-tit { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+.ct .ramas-tit small { font-weight: 400; color: var(--ink-3); }
+.ct .fl-form .err { color: var(--critical); font-size: 13px; margin: 0; }
+.ct details.notas { font-size: 12.5px; color: var(--ink-2); margin-top: 16px; }
+.ct details.notas summary { cursor: pointer; font-weight: var(--fw-medium); }
+.ct details.notas ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+/* Ruedita (⚙️ Ajustes de Flujos) */
+.ct .aj-tabla td, .ct .aj-tabla th { padding: 4px 6px; vertical-align: middle; font-size: 12.5px; white-space: nowrap; }
+.ct .aj-tabla th { color: var(--ink-3); font-weight: 600; font-size: 11.5px; }
+.ct .aj-tabla input.form-control, .ct .aj-tabla select.form-control { min-width: 70px; }
+.ct .aj-tabla input.aj-largo { min-width: 110px; }
+.ct .aj-tabla tr.off td:not(:first-child) { opacity: .45; }
+.ct .aj-h { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); margin: 14px 0 6px; font-weight: 600; }
+.ct .aj-pie { font-size: 12px; color: var(--ink-3); }
+.ct .fl-falta { background: color-mix(in srgb, var(--warning) 12%, transparent); border-left: 3px solid var(--warning);
+  border-radius: 8px; padding: 7px 10px; font-size: 12.5px; margin: 6px 0; }
+.ct .fl-falta ul { margin: 2px 0 0; padding-left: 18px; }
+.ct .fl-falta button { border: 0; background: none; color: var(--primary, var(--s1)); padding: 0; font-weight: 600; cursor: pointer; }
+@media (max-width: 768px) {
+  .ct .fl-cols { gap: 56px; }
+  .ct .fl-lienzo { padding: 12px 8px 16px; }
+  .ct .fl-paso { width: 250px; }
+  .ct .rama-f { grid-template-columns: 1fr; }
+}
+
+/* Orquestador (10/12/2026): pestañas, lienzo con módulos circulares; ventanita sobre el nodo (11/12). */
+.ct [data-flujo][hidden] { display: none !important; }
+.ct .fl-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.ct .fl-tab { border: 0; background: transparent; padding: 8px 14px; border-radius: 8px; font-weight: 600; color: var(--text-3); }
+.ct .fl-tab[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+.ct .orq { margin-top: 12px; }
+.ct .orq-ayuda { margin: 6px 2px 0; font-size: 12px; }
+.ct .orq .canvas { overflow: auto; border: 1px solid var(--border); border-radius: 16px; box-shadow: inset 0 1px 3px color-mix(in srgb, var(--text) 6%, transparent);
+  background: var(--surface-2) radial-gradient(color-mix(in srgb, var(--text-3) 40%, transparent) 1.2px, transparent 1.3px) 0 0 / 20px 20px; }
+.ct .orq .stage { position: relative; margin: 8px; }
+.ct .orq .stage > svg { position: absolute; inset: 0; }
+.ct .orq .edge { fill: none; stroke-width: 3; stroke-dasharray: 2 7; stroke-linecap: round; }
+.ct .orq .mod { border-radius: 50%; display: grid; place-items: center; color: var(--surface); flex: none; position: relative;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--c) 70%, var(--surface)), var(--c));
+  box-shadow: inset 0 0 0 4px color-mix(in srgb, var(--surface) 18%, transparent), 0 8px 18px -6px color-mix(in srgb, var(--text) 35%, transparent); transition: transform .15s; }
+.ct .orq .node { position: absolute; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px;
+  border: 0; background: none; padding: 0; width: 180px; text-align: center; cursor: pointer; }
+.ct .orq .node:hover .mod { transform: scale(1.05); }
+.ct .orq .node[aria-pressed="true"] .mod { box-shadow: 0 0 0 5px var(--surface), 0 0 0 8px var(--c); }
+.ct .orq .bub { position: absolute; top: -8px; right: 30px; background: var(--surface); border: 2px solid var(--c); border-radius: 99px;
+  padding: 1px 8px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ct .orq .nt { font-weight: 700; font-size: 13px; line-height: 1.25; color: var(--text); }
+.ct .orq .ns { font-size: 11.5px; color: var(--text-3); line-height: 1.3; }
+.ct .orq .sec { font-size: 11px; font-weight: 600; color: var(--text-3); }
+.ct .orq .dbc { position: absolute; transform: translate(-50%, -50%); width: 260px; background: var(--surface); cursor: pointer;
+  border: 1.5px solid var(--primary-100); border-top: 4px solid var(--primary-500); border-radius: 14px; padding: 12px; display: grid; gap: 8px;
+  box-shadow: var(--shadow-md); text-align: left; }
+.ct .orq .dbc.pc { width: 250px; border-color: color-mix(in srgb, var(--c) 30%, var(--border)); border-top-color: var(--c); }
+.ct .orq .dbc[aria-pressed="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--primary-500)) 35%, transparent), var(--shadow-md); }
+.ct .orq .dbh { display: flex; gap: 10px; align-items: center; }
+.ct .orq .dbi svg { width: 34px; height: 40px; }
+.ct .orq .dbs { margin: 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px;
+  font: 10.5px/1.5 var(--font-mono, monospace); white-space: pre-wrap; max-height: 84px; overflow: hidden; }
+.ct .orq .reglas { display: flex; flex-wrap: wrap; gap: 4px; }
+.ct .orq .reglas span { font-size: 10.5px; background: var(--primary-50); color: var(--primary-700); padding: 2px 8px; border-radius: 99px; font-weight: 500; }
+.ct .orq .mini3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.ct .orq .mini3 > div { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 7px; }
+.ct .orq .mini3 small { display: block; font-size: 10px; color: var(--text-3); }
+.ct .orq .mini3 b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.ct .orq .mini3 i { font-style: normal; font-size: 10.5px; color: var(--text-3); margin-left: 3px; }
+.ct .orq .lbl { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 6px; background: var(--surface);
+  border: 1.5px solid var(--t); color: var(--t); border-radius: 10px; padding: 4px 10px 4px 8px; font-size: 11.5px; font-weight: 600;
+  max-width: 220px; z-index: 2; box-shadow: var(--shadow-sm); }
+.ct .orq .lbl > span { display: flex; flex-direction: column; }
+.ct .orq .lbl b, .ct .orq .lbl small { font-weight: 500; font-size: 10.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ct .orq .lbl.fin { background: var(--success-bg); }
+.ct .orq .lbl .ok { width: 22px; height: 22px; border-radius: 50%; background: var(--t); color: var(--surface); display: grid; place-items: center; flex: none; font-size: 11px; }
+.ct .orq .endm { display: none; }
+.ct .orq .pop { position: absolute; z-index: 5; width: 380px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow-lg); display: grid; animation: fl-pop .14s var(--ease-out, ease-out); text-align: left; }
+@keyframes fl-pop { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+.ct .orq .pop-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 14px;
+  border-bottom: 1px solid var(--border); border-top: 4px solid var(--c); border-radius: 14px 14px 0 0; font-size: 13px; }
+.ct .orq .pop-x { border: 0; background: none; font-size: 20px; line-height: 1; color: var(--text-3); cursor: pointer; }
+.ct .orq .pop-cuerpo { padding: 10px 12px; max-height: 440px; overflow: auto; }
+.ct .orq .pop-cuerpo .fl-paso { width: auto; border: 0; box-shadow: none; }
+.ct .orq .pop-cuerpo .fl-paso .band { display: none; }
+.ct .orq .pop-acc { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); align-items: center; }
+.ct .orq .pop-err { color: var(--critical); font-size: 12px; padding: 0 12px 8px; }
+.ct .orq .pop-err:empty { display: none; }
+.ct .orq .pop-form { display: grid; gap: 8px; font-size: 12px; }
+.ct .orq .pop-form label { display: grid; gap: 3px; color: var(--text-2); font-weight: 600; }
+.ct .orq .pop-form .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ct .orq .pop-form .pop-acc { padding: 8px 0 0; }
+.ct .orq .node .nt { background: color-mix(in srgb, var(--surface) 85%, transparent); border-radius: 6px; padding: 0 4px; }
+.ct .orq .dbc:hover { transform: translate(-50%, -50%) translateY(-2px); transition: transform .15s; }
+@media (max-width: 1100px) { </style>
+{% endblock %}
+
+{% block acciones %}
+{% if usuario_actual and usuario_actual.perfil == 'admin' %}
+<button type="button" class="btn btn-primary btn-sm" id="btn-receta"><i class="fas fa-wand-magic-sparkles"></i> Nuevo desde receta</button>
+<button type="button" class="btn btn-outline-secondary btn-sm" id="btn-nuevo"><i class="fas fa-plus"></i> Flujo en blanco</button>
+<button type="button" class="btn btn-outline-secondary btn-sm" id="btn-ajustes" title="Ajustes de Flujos: skill, campaña destino, líneas y horas de cada operación"><i class="fas fa-gear"></i> Ajustes</button>
+{% endif %}
+{% endblock %}
+
+{% block contacto_js %}
+<script>
+(() => {
+const { nf, moneyM, esc, fecha, error } = CT;
+const ADMIN = {{ 'true' if usuario_actual and usuario_actual.perfil == 'admin' else 'false' }};
+const CANALES = {{ canales | list | tojson }};
+const OPERACIONES = {{ operaciones | list | tojson }};
+const CANALES_CREAR = {{ canales_crear | list | tojson }};
+const DEFECTO = {{ defecto_crear | tojson }};
+const RESULTADOS = {{ resultados | list | tojson }};       // [[resultado del marcador, nombre en pantalla], …]
+const NOMBRE_RES = Object.fromEntries(RESULTADOS);
+const CAJAS = {{ cajas | tojson }};                         // [[clave, nombre, [resultados…]], …]
+const RECETAS = {{ recetas | tojson }};
+const MAX_LINEAS = {{ max_lineas | tojson }};
+// Texto de una rama: las cajas completas por su nombre (Contestó, Máquina…) y lo que sobre, uno a uno.
+function textoRama(resultados) {
+  const quedan = new Set(resultados), partes = [];
+  CAJAS.forEach(([, nom, res]) => { if (res.every(r => quedan.has(r))) { partes.push(nom); res.forEach(r => quedan.delete(r)); } });
+  return [...partes, ...[...quedan].map(r => NOMBRE_RES[r] || r)];
+}
+// Pastillas de una rama: una caja completa sale con su nombre; si no, cada resultado con el color de su caja.
+function pillsRama(resultados) {
+  const quedan = new Set(resultados), partes = [];
+  CAJAS.forEach(([k, nom, res]) => { if (res.length > 1 && res.every(r => quedan.has(r))) { partes.push([k, nom]); res.forEach(r => quedan.delete(r)); } });
+  [...quedan].forEach(r => partes.push([CAJA_DE[r] || 'sigue', NOMBRE_RES[r] || r]));
+  return partes.map(([k, t]) => `<span class="pill ${esc(k)}">${esc(t)}</span>`).join('');
+}
+// SQL con colores (solo para mostrar; el texto se copia tal cual).
+function sqlColor(sql) {
+  return esc(sql).replace(/(--[^\n]*)|('[^']*')|\b(WITH|SELECT|FROM|WHERE|AND|OR|NOT|IN|AS|JOIN|LEFT|INNER|ON|GROUP BY|ORDER BY|QUALIFY|ROW_NUMBER|OVER|PARTITION BY|UNION ALL|DISTINCT|CASE|WHEN|THEN|ELSE|END|IS|NULL|EXISTS|LIMIT|BETWEEN|DATE_SUB|CURRENT_DATE|INTERVAL)\b/gi,
+    (m, cm, st, kw) => cm ? `<span class="cm">${cm}</span>` : st ? `<span class="st">${st}</span>` : `<span class="kw">${kw}</span>`);
+}
+// Filtros que se leen en la consulta, como pastillas (solo los que se reconocen).
+function filtrosConsulta(sql) {
+  const t = (sql || '').toLowerCase(), f = [];
+  if (/tutela/.test(t)) f.push('Sin tutela');
+  if (/lista_?negra|blacklist/.test(t)) f.push('Sin lista negra');
+  if (/acuerdo/.test(t)) f.push('Revisa acuerdos');
+  if (/renuente/.test(t)) f.push('Sin renuentes');
+  if (/paz_?y?_?salvo|pys/.test(t)) f.push('Sin paz y salvo');
+  return f.concat(['Filtro de cartera al cargar']);
+}
+const $ = id => document.getElementById(id);
+let flujos = [], hoy = '', pestana = null;
+const medidas = {};   // id del flujo → {pasos: [...], total} | {error}
+// Color de cada canal (paleta Omnic) y de cada paso destino de una flecha.
+const COLOR_CANAL = { 'Predictivo': 'var(--ch-voice)', 'IVR audio': 'var(--s3)', 'IVR mudo': 'var(--s3)', 'Doble vía': 'var(--s1)',
+                      'Triple vía': 'var(--s1)', 'SMS': 'var(--ch-sms)', 'Email': 'var(--ch-email)', 'Otro': 'var(--ink-3)' };
+const ICONO_CANAL = { 'Predictivo': 'fa-headset', 'IVR audio': 'fa-volume-high', 'IVR mudo': 'fa-phone-volume', 'Doble vía': 'fa-arrows-left-right',
+                      'Triple vía': 'fa-arrows-left-right', 'SMS': 'fa-comment-sms', 'Email': 'fa-envelope', 'Otro': 'fa-circle-nodes' };
+const PROVEEDORES_SMS = {{ proveedores_sms | list | tojson }};
+// Mensajes de cada flujo por operación (bcrodriguez 11/12/2026): SMS, audio de la doble vía (solo para
+// leerlo: los audios son los de Salomé) y SMS a quien escuchó y no marcó. Vacío = el de por defecto.
+const MENSAJES_DEFECTO = {{ mensajes_defecto | tojson }};
+const TIPOS_MENSAJE = {{ tipos_mensaje | tojson }};          // [[clave, nombre, largo máximo, ¿es SMS?], …]
+const NOMBRE_OP_MSJ = {{ nombres_op | tojson }};
+const ORDEN_OP_MSJ = ['RBK', 'MANTENIMIENTO', 'JURIDICO', 'DIGITAL', 'SATELITES', 'RECAUDO', 'OTROS'];
+const mensajesDe = (f, clave) => ({ ...MENSAJES_DEFECTO[clave], ...Object.fromEntries(Object.entries((f.mensajes || {})[clave] || {}).filter(([, t]) => t)) });
+// ¿A este paso SMS llegan los que escucharon el audio y no marcaron? → su SMS de seguimiento.
+const esSmsEscucho = (f, i) => f.pasos.some(q => (q.ramas || []).some(r => String(r.destino) === String(i + 1) && r.resultados.includes('Efectiva Audio 1')));
+function smsPorOperacionHtml(f, i) {
+  const clave = esSmsEscucho(f, i) ? 'sms_escucho' : 'sms', textos = mensajesDe(f, clave);
+  return `<div class="fl-sms-ops"><div class="fl-sms-ops-t"><i class="fas fa-layer-group"></i> ${clave === 'sms_escucho' ? 'SMS a quien escuchó y no marcó: sale una vez, apenas llega' : 'Cada cliente recibe el de su operación'}</div>
+    ${ORDEN_OP_MSJ.map(op => `<div class="fl-sms-op"><b>${esc(NOMBRE_OP_MSJ[op] || op)}</b>
+      <div class="burbuja">${smsHtml(textos[op])}</div><small>${textos[op].length} caracteres</small></div>`).join('')}
+    <small class="fl-sms-ops-pie">Se cambian en «Mensajes» de este flujo. Escribe un mensaje en el paso solo si todos deben recibir el mismo.</small></div>`;
+}
+
+// Editor de los mensajes del flujo: 3 pestañas (SMS, doble vía, escuchó y no marcó) × operación.
+function mensajesHtml(f) {
+  const tabs = TIPOS_MENSAJE.map(([k, n], x) => `<button type="button" class="fl-tab" data-msj-tab="${k}" aria-selected="${x === 0}">${esc(n)}</button>`).join('');
+  const grupos = TIPOS_MENSAJE.map(([k, n, largo, esSms], x) => { const t = mensajesDe(f, k);
+    return `<div class="aj-msjs" data-msj-grupo="${k}" ${x === 0 ? '' : 'hidden'}>${ORDEN_OP_MSJ.map(op => `<label><span><b>${esc(NOMBRE_OP_MSJ[op] || op)}</b>
+      <small class="aj-cnt">${t[op].length}${esSms ? ' / 160' : ''}</small></span>
+      <textarea class="form-control form-control-sm" rows="${esSms ? 3 : 4}" maxlength="${largo}" data-op="${op}" ${ADMIN ? '' : 'readonly'}>${esc(t[op])}</textarea></label>`).join('')}</div>`; }).join('');
+  return `<div class="fl-msj"><div class="fl-msj-cab"><b><i class="fas fa-comment-dots"></i> Mensajes de este flujo</b>
+      <small>Uno por operación. El de la doble vía es lo que dice el audio (voz de Salomé), solo para leerlo.</small>
+      <button type="button" class="pop-x" data-msj="cerrar" aria-label="Cerrar">×</button></div>
+    <div class="fl-tabs">${tabs}</div>${grupos}
+    ${ADMIN ? `<div class="fl-msj-pie"><button type="button" class="btn btn-primary btn-sm" data-msj="guardar"><i class="fas fa-check"></i> Guardar mensajes</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-msj="defecto" title="Vuelve a los textos con la línea y el link de QNT">Por defecto</button>
+      <span class="pop-err" data-msj-err></span></div>` : ''}</div>`;
+}
+function abrirMensajes(f, caja) {
+  const zona = caja.querySelector('[data-mensajes-caja]');
+  if (zona.innerHTML) { zona.innerHTML = ''; return; }
+  zona.innerHTML = mensajesHtml(f);
+  zona.querySelectorAll('[data-msj-tab]').forEach(b => b.onclick = () => {
+    zona.querySelectorAll('[data-msj-tab]').forEach(o => o.setAttribute('aria-selected', String(o === b)));
+    zona.querySelectorAll('[data-msj-grupo]').forEach(g => { g.hidden = g.dataset.msjGrupo !== b.dataset.msjTab; });
+  });
+  zona.querySelectorAll('textarea').forEach(t => t.oninput = () => {
+    const c = t.closest('label').querySelector('.aj-cnt'); c.textContent = t.value.length + (c.textContent.includes('/') ? ' / 160' : ''); });
+  zona.onclick = async e => {
+    const b = e.target.closest('[data-msj]'); if (!b) return;
+    if (b.dataset.msj === 'cerrar') { zona.innerHTML = ''; return; }
+    if (b.dataset.msj === 'defecto') {
+      zona.querySelectorAll('[data-msj-grupo]').forEach(g => g.querySelectorAll('textarea').forEach(t => { t.value = MENSAJES_DEFECTO[g.dataset.msjGrupo][t.dataset.op]; t.oninput(); }));
+      return;
+    }
+    const datos = Object.fromEntries([...zona.querySelectorAll('[data-msj-grupo]')].map(g => [g.dataset.msjGrupo,
+      Object.fromEntries([...g.querySelectorAll('textarea')].map(t => [t.dataset.op, t.value.trim()]))]));
+    const err = zona.querySelector('[data-msj-err]'); err.textContent = ''; b.disabled = true;
+    try {
+      const r = await fetch(`/api/flujos/${f.id}/mensajes`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      f.mensajes = j.flujo.mensajes;
+      err.style.color = 'var(--good)'; err.innerHTML = '<i class="fas fa-check"></i> Guardado.';
+    } catch (x) { err.style.color = 'var(--critical)'; err.textContent = x.message || x; }
+    b.disabled = false;
+  };
+}
+// Mensaje del SMS con las variables (llaves dobles) resaltadas (se escapa antes de resaltar).
+const smsHtml = t => esc(t || '').replace(/\{\{\s*([\w.]+)\s*\}\}/g, '<span class="var">&#123;&#123;$1&#125;&#125;</span>');
+const colorPaso = p => COLOR_CANAL[p?.canal] || 'var(--s1)';
+const textoDefecto = `${DEFECTO.lineas} líneas · ${DEFECTO.reintentos} reintentos · remarcado cada ${DEFECTO.remarcado_min} min · remarca ${DEFECTO.remarcar}`;
+
+// GET a las APIs del marcador ({success, message}) y de la página ({error}).
+const ESPERA_MAX = 150000;   // 2,5 min por consulta: después se muestra el error en vez de «Midiendo…» para siempre
+async function api(url, params = {}) {
+  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
+  const ctl = new AbortController();
+  const reloj = setTimeout(() => ctl.abort(), ESPERA_MAX);
+  let r;
+  try { r = await fetch(url + (q.toString() ? '?' + q : ''), { signal: ctl.signal }); }
+  catch (e) { throw new Error(e.name === 'AbortError' ? `${url} no respondió en ${ESPERA_MAX / 60000} min (BigQuery lento); prueba «Medir» otra vez` : (e.message || e)); }
+  finally { clearTimeout(reloj); }
+  const d = await r.json().catch(() => ({ error: `Respuesta no válida del servidor (HTTP ${r.status})` }));
+  if (!r.ok || d.error || d.success === false) throw new Error(d.error || d.message || ('HTTP ' + r.status));
+  return d;
+}
+
+const CIFRAS = ['base', 'marcados', 'contestados', 'maquina', 'no_contesta', 'desconectado', 'al_agente', 'positivos_ivr', 'interactuo', 'llamadas'];
+const NEGOCIO = ['contactos', 'recontactos', 'nuevos', 'acuerdos', 'valor_acuerdos', 'clientes_recaudo', 'recaudo'];
+const vacio = campos => Object.fromEntries(campos.map(c => [c, 0]));
+const sumar = (a, b, campos) => { campos.forEach(c => { a[c] += Number(b?.[c] || 0); }); return a; };
+
+// Mide un paso: campañas compartidas usan sus eventos atribuidos por origen del Puente.
+async function medirPaso(p, desde, hasta, pTodos, pAtribucion) {
+  // Paso que Omnic crea: se mide por su código (la campaña lleva ese nombre al activarse).
+  if (!p.buscar && !p.campanas.length && p.crear) p = { ...p, buscar: p.codigo || p._nombre_flujo };
+  const atribucion = await pAtribucion || {};
+  const compartidas = new Set(atribucion.campanas_compartidas || []);
+  const filtros = [...p.campanas.map(id => ({ campana: id })), ...(p.buscar ? [{ buscar: p.buscar }] : [])];
+  const tableros = await Promise.all(filtros.map(f => api('/api/ivr/dashboard', { desde, hasta, ...f })));
+  const m = vacio(CIFRAS), res = {}, vistas = new Set();
+  tableros.forEach(t => (t.campanas || []).forEach(c => {
+    if (vistas.has(c.campana_id)) return;   // un ID que también calza con el texto cuenta una vez
+    vistas.add(c.campana_id); sumar(m, c, CIFRAS);
+  }));
+  // Resultados del marcador: con un solo filtro son exactos; con varios se suman (los IDs repetidos ya no
+  // aparecen porque cada filtro trae solo sus campañas).
+  tableros.forEach(t => (t.resultados || []).forEach(r => {
+    const k = r.resultado; res[k] = res[k] || { resultado: k, categoria: r.categoria, registros: 0 };
+    res[k].registros += r.registros || 0;
+  }));
+  const neg = vacio(NEGOCIO);
+  const resultadosTodos = p.campanas.length ? await pTodos : null;
+  const sinAtribuir = vacio(NEGOCIO);
+  p.campanas.forEach(id => {
+    const compartida = compartidas.has(id);
+    sumar(neg, compartida ? atribucion.por_campana?.[id] : resultadosTodos?.por_campana?.[id], NEGOCIO);
+    if (compartida && p._indice_paso === 0 && atribucion.mostrar_sin_atribuir)
+      sumar(sinAtribuir, atribucion.sin_atribuir?.[id], NEGOCIO);
+  });
+  if (p.buscar) {
+    const rb = await api('/api/ivr/resultados', { desde, hasta, buscar: p.buscar });
+    Object.entries(rb.por_campana || {}).forEach(([id, c]) => {
+      if (p.campanas.includes(id)) return;
+      if (compartidas.has(id)) {
+        sumar(neg, atribucion.por_campana?.[id], NEGOCIO);
+        if (p._indice_paso === 0 && atribucion.mostrar_sin_atribuir)
+          sumar(sinAtribuir, atribucion.sin_atribuir?.[id], NEGOCIO);
+      } else sumar(neg, c, NEGOCIO);
+    });
+  }
+  return { cifras: m, negocio: neg, sin_atribuir: sinAtribuir,
+           mostrar_sin_atribuir: p._indice_paso === 0 && atribucion.mostrar_sin_atribuir,
+           campanas_vistas: [...vistas],
+           resultados: Object.values(res).sort((a, b) => b.registros - a.registros) };
+}
+
+async function medir(f) {
+  if (!f.medir_desde) { medidas[f.id] = { error: f.aviso || 'Sin fechas para medir.' }; return pintarFlujo(f); }
+  const ronda = (medidas[f.id]?.ronda || 0) + 1;   // si se pide «Medir» otra vez, la respuesta vieja no pisa la nueva
+  const avance = txt => { if (medidas[f.id]?.ronda === ronda) { medidas[f.id].estado = txt; pintarFlujo(f); } };
+  medidas[f.id] = { cargando: true, ronda, estado: 'Leyendo el marcador…' }; pintarFlujo(f);
+  const t0 = Date.now();
+  try {
+    // Los resultados por campaña y la atribución compartida se leen en paralelo con cada paso.
+    const conIds = f.pasos.some(p => p.campanas.length);
+    let listos = 0;
+    const pTodos = conIds ? api('/api/ivr/resultados', { desde: f.medir_desde, hasta: f.medir_hasta }) : Promise.resolve(null);
+    const pAtribucion = conIds ? api(`/api/flujos/${f.id}/atribucion`) : Promise.resolve({});
+    pTodos.catch(() => {});   // el error se maneja donde se espera (medirPaso)
+    pAtribucion.catch(() => {});
+    const pasos = await Promise.all(f.pasos.map(async p => {
+      const indice = f.pasos.indexOf(p);
+      const x = await medirPaso({ ...p, _indice_paso: indice,
+        _nombre_flujo: `FLUJO ${f.id} P${indice + 1} ` }, f.medir_desde, f.medir_hasta, pTodos, pAtribucion);
+      avance(`Pasos listos: ${++listos} de ${f.pasos.length}…`);
+      return x;
+    }));
+    if (medidas[f.id]?.ronda !== ronda) return;
+    const total = { cifras: vacio(CIFRAS), negocio: vacio(NEGOCIO) };
+    pasos.forEach(x => { sumar(total.cifras, x.cifras, CIFRAS); sumar(total.negocio, x.negocio, NEGOCIO); });
+    medidas[f.id] = { pasos, total, ronda, segundos: Math.round((Date.now() - t0) / 1000), recup: { cargando: true } };
+    medirRecuperados(f, ronda, pasos);   // llega después y repinta la tarjeta «Recuperados»
+  } catch (e) {
+    console.error('Flujos: error midiendo', f.nombre, e);
+    if (medidas[f.id]?.ronda === ronda) medidas[f.id] = { error: 'No se pudo medir: ' + (e.message || e), ronda };
+  }
+  pintarFlujo(f);
+}
+
+// Recuperados: perdidos al inicio del mes que el flujo marcó y volvieron a tener contacto efectivo,
+// por operación contra la meta (línea base de las tareas de perdidos). Ver flujos_recuperados.py.
+const recupAbiertos = new Set();   // «Recuperados por operación» abierto, para que no se cierre al repintar
+async function medirRecuperados(f, ronda, pasos) {
+  const ids = [...new Set(pasos.flatMap(x => x.campanas_vistas || []))];
+  let r;
+  try { r = await api(`/api/flujos/${f.id}/recuperados`, { campanas: ids.join(',') }); }
+  catch (e) { r = { error: e.message || String(e) }; }
+  if (medidas[f.id]?.ronda !== ronda) return;
+  medidas[f.id].recup = r;
+  pintarFlujo(f);
+}
+const claseAvance = a => a == null ? '' : a >= 100 ? 'ok' : 'bajo';
+const pctRecup = x => x == null ? '–' : nf(x, 2) + '%';
+function recupKpi(m) {
+  const r = m?.recup;
+  if (!r) return '';
+  if (r.cargando) return '<div class="fl-kpi"><span>Recuperados</span><b>…</b><small>midiendo</small></div>';
+  if (r.error) return `<div class="fl-kpi" title="${esc(r.error)}"><span>Recuperados</span><b>–</b><small>sin medir</small></div>`;
+  const t = r.total;
+  return `<div class="fl-kpi" title="Perdidos al inicio del mes que el flujo marcó y volvieron a tener contacto efectivo">
+    <span>Recuperados</span><b>${nf(t.recuperados)}</b><small class="${claseAvance(t.avance)}">meta ${nf(t.meta, 0)}${t.avance != null ? ' · ' + nf(t.avance) + '%' : ''}</small></div>`;
+}
+function recupDetalle(f, m) {
+  const r = m?.recup;
+  if (!r || r.cargando || r.error || !r.por_operacion) return '';
+  const fila = (nombre, x, md) => `<td>${nombre}</td><td>${nf(x.marcados)}</td><td>${nf(x.recuperados)}</td><td>${pctRecup(x.pct)}</td>
+    <td>${md == null ? '' : nf(md, 1)}</td><td>${nf(x.meta, 1)}</td><td class="${claseAvance(x.avance)}">${x.avance == null ? '–' : nf(x.avance) + '%'}</td>`;
+  const filas = r.por_operacion.map(x => `<tr>${fila(`<b>${esc(x.operacion)}</b>`, x, r.meta_dia?.[x.operacion])}</tr>`).join('');
+  const sumaDia = Object.values(r.meta_dia || {}).reduce((a, b) => a + Number(b || 0), 0);
+  return `<details class="fl-recup" data-recup="${f.id}" ${recupAbiertos.has(f.id) ? 'open' : ''}>
+    <summary>Recuperados por operación</summary>
+    <div class="tbl-wrap"><table class="aj-tabla"><thead><tr><th>Operación</th><th>Perdidos marcados</th><th>Recuperados</th><th>%</th>
+      <th>Meta por día hábil</th><th>Meta a hoy</th><th>Avance</th></tr></thead>
+    <tbody>${filas || '<tr><td colspan="7">El flujo todavía no ha marcado perdidos.</td></tr>'}</tbody>
+    <tfoot><tr>${fila('Total', r.total, sumaDia)}</tr></tfoot></table></div>
+    <p class="nota">Recuperado: empezó el mes perdido y tuvo contacto efectivo el día que el flujo lo marcó o después.
+      Meta: ${esc(r.linea_base)} Por los ${nf(r.dias_habiles)} días hábiles medidos.${(r.avisos || []).map(a => ' ' + esc(a)).join('')}</p>
+  </details>`;
+}
+
+const pctTxt = (a, b) => b ? nf(100 * a / b, 0) + '%' : '';
+const mini = (lbl, v, sub = '') => `<div><span>${lbl}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+
+// Caja (Contestó, No contestó, Máquina, Número malo) de cada resultado; los que no están en ninguna
+// (No se marcó, Pendiente teléfono 2/3) «siguen marcando» en el mismo paso.
+const CAJA_DE = Object.fromEntries(CAJAS.flatMap(([k, , res]) => res.map(r => [r, k])));
+const SIGUE = ['sigue', 'Sigue marcando'];
+const CANALES_IVR = ['IVR mudo', 'IVR audio', 'Doble vía', 'Triple vía'];
+const cajasDe = cuenta => {   // {resultado: registros} → {caja: registros}
+  const c = {}; Object.entries(cuenta).forEach(([r, n]) => { const k = CAJA_DE[r] || SIGUE[0]; c[k] = (c[k] || 0) + n; }); return c;
+};
+// Una rama que deja de marcar a quien CONTESTÓ (ya habló con el asesor) es «Listo», no un corte.
+const esListo = r => r.destino === 'parar' && r.resultados.every(z => CAJA_DE[z] === 'contesto');
+const abiertos = new Set();   // «Por operación» abiertos (flujo-paso), para que no se cierren al repintar
+
+function porOperacionHtml(f, p, i, m) {
+  const lista = p.por_operacion || [];
+  if (!lista.length) return '';
+  const det = m?.porop?.[i];
+  const medido = !!(m && m.pasos);
+  // Medido: los números (el código de la campaña queda al pasar el mouse); sin medir: campaña, skill y líneas.
+  const cab = medido ? '<th>Operación</th><th>Base</th><th>Marcados</th>' + CAJAS.map(([, n]) => `<th>${esc(n)}</th>`).join('')
+    : '<th>Operación</th><th>Campaña</th><th>Skill</th><th>Líneas</th>';
+  const filas = lista.map(x => {
+    const camp = x.campanas.length ? `#${esc(x.campanas[0])}` : `<span class="fl-cod">${esc(x.codigo)}</span>`;
+    if (!medido) return `<tr><td><b>${esc(x.clave)}</b></td><td>${camp}</td><td>${esc(x.skill || '—')}</td><td>${nf(x.lineas || 0)}</td></tr>`;
+    const d = det?.[x.clave];
+    const celda = v => d ? (d.error ? '' : nf(v || 0)) : '<i class="fas fa-spinner fa-spin"></i>';
+    return `<tr><td title="${esc(x.campanas.length ? '#' + x.campanas[0] : x.codigo)}"><b>${esc(x.clave)}</b></td><td>${celda(d?.cifras?.base)}</td><td>${celda(d?.cifras?.marcados)}</td>
+      ${CAJAS.map(([k]) => `<td>${celda(d?.cajas?.[k])}</td>`).join('')}</tr>`;
+  }).join('');
+  const sinSkill = lista.filter(x => !x.skill).map(x => x.clave);
+  return `<details class="fl-porop" data-porop="${f.id ?? 'v'}-${i}" ${abiertos.has(`${f.id}-${i}`) ? 'open' : ''}>
+    <summary>Por operación (${lista.length} campañas)${medido ? '' : sinSkill.length ? ` · <span style="color:var(--warning)">sin skill: ${esc(sinSkill.join(', '))}</span>` : ''}</summary>
+    <div class="tbl-wrap"><table class="aj-tabla"><thead><tr>${cab}</tr></thead><tbody>${filas}</tbody></table></div></details>`;
+}
+
+// De dónde salen los datos del paso: una consulta de BigQuery (se puede ver y copiar), el puente en vivo
+// o los resultados de un paso anterior. Ícono de base de datos (rodri 06/12/2026).
+const ICONO_BD = `<svg viewBox="0 0 26 30" aria-hidden="true"><g stroke="var(--surface)" stroke-width="1.2">
+  <path d="M1 22v4c0 2 5.4 3.5 12 3.5S25 28 25 26v-4z" fill="var(--primary-700)"/><ellipse cx="13" cy="22" rx="12" ry="3.5" fill="var(--primary-500)"/>
+  <path d="M1 14v4c0 2 5.4 3.5 12 3.5S25 20 25 18v-4z" fill="var(--primary-700)"/><ellipse cx="13" cy="14" rx="12" ry="3.5" fill="var(--primary-500)"/>
+  <path d="M1 6v4c0 2 5.4 3.5 12 3.5S25 12 25 10V6z" fill="var(--primary-700)"/><ellipse cx="13" cy="6" rx="12" ry="3.5" fill="var(--primary-500)"/></g></svg>`;
+// Tarjeta «De dónde salen los datos» antes del paso 1, cuando el paso 1 trae consulta o fuente.
+function fuente0Html(f) {
+  const p = f.pasos[0];
+  if (!p || (!p.consulta && !p.fuente)) return '';
+  const hora = (p.hora || '').match(/\d{1,2}:\d{2}/)?.[0];
+  const sql = p.consulta ? `<div class="f0-sql"><div class="h"><span>CONSULTA</span><span>SQL · BigQuery</span></div>
+      <pre>${sqlColor(p.consulta)}</pre><div class="pie"><button type="button" data-ver-sql>Ver consulta</button>
+      <button type="button" data-copiar-sql><i class="far fa-copy"></i> Copiar</button></div></div>` : '';
+  return `<div class="fl-paso fuente0" data-paso="f0" data-rama="f0" data-destino="0" style="--rc:#0e6e8c"><div class="band"></div>
+    <div class="cab"><span class="num"><i class="fas fa-database" style="font-size:11px"></i></span><div>
+      <div class="nom">De dónde salen los datos</div><div class="sub">${esc(p.fuente || 'Consulta de BigQuery')}</div></div></div>
+    <div class="cuerpo"><div class="f0-bd">${ICONO_BD}<div><b>BigQuery</b>${hora ? ` · todos los días ${esc(hora)}` : ''}<br>
+      Entran al paso 1: ${esc(p.nombre)}</div></div>${sql}
+      ${p.consulta ? `<div class="f0-filtros">${filtrosConsulta(p.consulta).map(x => `<span>${esc(x)}</span>`).join('')}</div>` : ''}</div></div>`;
+}
+document.addEventListener('change', e => {   // «Subir archivo .sql» llena la consulta del paso
+  const inp = e.target.closest('[data-subir-sql]');
+  if (!inp || !inp.files[0]) return;
+  inp.files[0].text().then(t => {
+    const caja = inp.closest('.fuente-f');
+    caja.querySelector('[name="consulta"]').value = t.trim();
+    const nom = caja.querySelector('[name="fuente"]');
+    if (!nom.value) nom.value = inp.files[0].name.replace(/\.(sql|txt)$/i, '').slice(0, 80);
+  });
+});
+document.addEventListener('click', e => {
+  const v = e.target.closest('[data-ver-sql]'), c = e.target.closest('[data-copiar-sql]');
+  if (v) { const pre = v.closest('.f0-sql').querySelector('pre'); pre.classList.toggle('todo'); v.textContent = pre.classList.contains('todo') ? 'Ver menos' : 'Ver consulta'; }
+  if (c) { const pre = c.closest('.f0-sql').querySelector('pre'); navigator.clipboard?.writeText(pre.textContent).then(() => { c.innerHTML = '<i class="fas fa-check"></i> Copiada'; }); }
+});
+function fuenteHtml(p) {
+  const puente = /puente/i.test(p.hora || '');
+  if (!p.consulta && !p.fuente && !puente) return '';
+  const titulo = p.fuente || (p.consulta ? 'Consulta de BigQuery' : 'Puente en vivo: lee de EstaQ quién contestó');
+  const ver = p.consulta ? `<details><summary>Ver consulta</summary><pre>${esc(p.consulta)}</pre>
+    <button type="button" class="fl-copiar" data-copiar-consulta><i class="far fa-copy"></i> Copiar</button></details>` : '';
+  return `<div class="fl-fuente">${ICONO_BD}<div class="tx"><b>De dónde salen los datos:</b> ${esc(titulo)}${ver}</div></div>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-copiar-consulta]');
+  if (!b) return;
+  const pre = b.parentElement.querySelector('pre');
+  navigator.clipboard?.writeText(pre ? pre.textContent : '').then(() => { b.innerHTML = '<i class="fas fa-check"></i> Copiada'; });
+});
+
+function pasoHtml(f, p, i, m) {
+  const nOps = (p.por_operacion || []).length;
+  const esSms = p.canal === 'SMS';
+  const camp = esSms ? `<b>Programación SMS</b> por ${esc(p.proveedor || 'cocom')}`
+    : p.destino_operacion ? '<b>Predictivo de su operación</b> (⚙️ Ajustes)'
+    : nOps ? `<b>${nOps} campañas</b>, una por operación${p.campanas.length ? ` (destinos ${esc(p.campanas.join(', '))})` : ''}`
+    : p.crear ? '<b>Omnic la crea</b> al activar'
+    : [p.campanas.length ? 'IDs ' + esc(p.campanas.join(', ')) : '', p.buscar ? `nombre con «${esc(p.buscar)}»` : ''].filter(Boolean).join(' · ');
+  const x = m && m.pasos ? m.pasos[i] : null;
+  const cuenta = {};   // resultado → registros
+  (x?.resultados || []).forEach(r => { cuenta[r.resultado] = r.registros; });
+  let cuerpo;
+  const reint = p.reintentos ?? DEFECTO.reintentos, remar = p.remarcado_min ?? DEFECTO.remarcado_min;
+  const conLineas = (p.lineas ? `${p.lineas} línea${p.lineas === 1 ? '' : 's'} · ${reint} reintentos · remarcado cada ${remar} min` : textoDefecto)
+    + (p.skill ? ` · skill ${p.skill}` : '') + (p.control_pct ? ` · ${p.control_pct} % de control` : '');
+  const crea = nOps ? (p.por_operacion.every(o => o.crear) ? 'Omnic crea una campaña por operación, cada una con su skill y líneas de Ajustes'
+    : p.por_operacion.some(o => o.crear) ? 'Omnic crea las de las operaciones sin campaña destino, con su skill y líneas de Ajustes' : '') : p.crear ? `Omnic la crea con ${conLineas}` : '';
+  if (m && m.vista) cuerpo = crea ? `<div class="fl-crear"><i class="fas fa-wand-magic-sparkles"></i> ${esc(crea)}.</div>` : '';
+  else if (m && m.error) cuerpo = '';
+  else if (!x) cuerpo = `<span class="fl-aviso"><i class="fas fa-spinner fa-spin"></i> ${esc(m?.estado || 'Midiendo…')}</span>`;
+  else if (!x.campanas_vistas.length) cuerpo = crea
+    ? `<div class="fl-crear"><i class="fas fa-wand-magic-sparkles"></i> ${esc(crea)}.</div>`
+    : '<span class="fl-aviso">El marcador todavía no tiene llamadas de esta campaña en esas fechas (salen ~30 min después de marcar).</span>';
+  else {
+    const c = x.cifras;
+    cuerpo = `<div class="fl-mini">${mini('Base', nf(c.base))}${mini('Marcados', nf(c.marcados), pctTxt(c.marcados, c.base))}
+      ${mini('Contestó', nf(c.contestados), pctTxt(c.contestados, c.marcados))}</div>`;
+  }
+  // Ramas: lo que el usuario escogió, con cuántos registros quedaron en esos resultados.
+  const enRama = new Set();
+  let alPredictivo = 0;
+  const ramas = (p.ramas || []).map((r, k) => {
+    r.resultados.forEach(z => enRama.add(z));
+    const n = r.resultados.reduce((a, z) => a + (cuenta[z] || 0), 0);
+    const parar = r.destino === 'parar', listo = esListo(r);
+    const dest = parar ? null : f.pasos[r.destino - 1];
+    if (dest?.canal === 'Predictivo') alPredictivo += n;
+    const fin = listo ? '<span class="bn"><b>✓</b></span> Listo' : parar ? '<span class="bn"><b>×</b></span> Dejar de marcar'
+      : `<span class="linea"></span><span class="bn"><b>${r.destino}</b></span> ${esc(dest?.nombre || '')}`;
+    const tel = !parar && r.resultados.includes('Desconectado') && dest?.telefono > 1 ? ` · teléfono ${dest.telefono}` : '';
+    const reloj = !parar && r.resultados.some(z => CAJA_DE[z] === 'no_contesto' || CAJA_DE[z] === 'maquina')
+      ? '<div class="reloj"><i class="far fa-clock"></i> Pasan cuando la campaña termina sus vueltas</div>' : '';
+    return `<div class="fl-r2 ${listo ? 'listo' : parar ? 'parar' : ''}" ${parar ? '' : `data-rama="${i}-${k}" data-destino="${r.destino - 1}" style="--rc:${colorPaso(dest)}"`}>
+      <div class="top"><div class="pills">${pillsRama(r.resultados)}</div>${x ? `<span class="cnt">${nf(n)}</span>` : ''}</div>
+      <div class="va">${fin}${esc(tel)}</div>${reloj}</div>`;
+  }).join('');
+  // Lo que no está en ninguna rama se queda en el paso, agrupado en las mismas cajas.
+  const quedan = {};
+  (x?.resultados || []).filter(r => !enRama.has(r.resultado) && r.registros).forEach(r => {
+    const k = CAJA_DE[r.resultado] || SIGUE[0]; quedan[k] = (quedan[k] || 0) + r.registros;
+  });
+  const nombreCaja = Object.fromEntries([...CAJAS.map(([k, n]) => [k, n]), SIGUE]);
+  const queda = Object.entries(quedan).map(([k, n]) => `<div class="fl-r2 queda"><div class="top"><div class="pills">
+      <span class="pill ${esc(k)}">${esc(nombreCaja[k])}</span></div><span class="cnt">${nf(n)}</span></div>
+      <div class="va" style="color:var(--ink-3)">Se quedan en este paso</div></div>`).join('');
+  const n = x?.negocio;
+  // En el IVR nadie habla con un asesor: contactos y acuerdos salen en 0. Lo que cuenta es cuántos pasaron al predictivo.
+  const neg = !x || !x.campanas_vistas.length ? ''
+    : CANALES_IVR.includes(p.canal) ? (p.ramas || []).some(r => r.destino !== 'parar' && f.pasos[r.destino - 1]?.canal === 'Predictivo')
+      ? `<div class="fl-neg fl-pasaron"><div><span>Pasaron al predictivo</span><b>${nf(alPredictivo)}</b></div></div>` : ''
+    : `<div class="fl-neg">
+      <div><span>Contactos</span><b>${nf(n.contactos)}</b></div><div><span>Acuerdos</span><b>${nf(n.acuerdos)}</b></div>
+      <div><span>Valor acuerdos</span><b>${moneyM(n.valor_acuerdos)}</b></div><div><span>Recaudo</span><b>${moneyM(n.recaudo)}</b></div></div>`;
+  const sin = x?.sin_atribuir;
+  const avisoSin = x?.mostrar_sin_atribuir && sin && (sin.contactos || sin.acuerdos || sin.valor_acuerdos || sin.recaudo)
+    ? `<div class="fl-aviso">En las campañas compartidas quedan sin atribuir ${nf(sin.contactos)} contactos, ${nf(sin.acuerdos)} acuerdos (${moneyM(sin.valor_acuerdos)}) y ${moneyM(sin.recaudo)} de recaudo. No se suman a ningún flujo.</div>` : '';
+  const sms = !esSms ? '' : p.mensaje ? `<div class="fl-sms"><div class="burbuja">${smsHtml(p.mensaje)}</div>
+      <div class="pie"><span><i class="fas fa-mobile-screen"></i> ${p.mensaje.length} caracteres</span><span>${esc(p.hora || '')}</span></div></div>`
+    : smsPorOperacionHtml(f, i);
+  return `<div class="fl-paso" data-paso="${i}" style="--c:${colorPaso(p)}"><div class="band"></div>
+    <div class="cab"><span class="num">${i + 1}</span><div><span class="fl-tipo"><i class="fas ${ICONO_CANAL[p.canal] || 'fa-circle-nodes'}"></i>${esc(p.canal)}</span><div class="nom">${esc(p.nombre)}</div>
+      <div class="sub"><b>${esc(p.canal)}</b> · ${camp}</div>
+      ${p.codigo ? `<div class="fl-cod">${esc(p.codigo)}</div>` : ''}${p.hora ? `<span class="fl-hora"><i class="far fa-clock"></i> ${esc(p.hora)}</span>` : ''}${p.telefono > 1 ? `<span class="fl-tel"><i class="fas fa-phone"></i> Teléfono ${p.telefono}</span>` : ''}</div></div>
+    <div class="cuerpo">${i === 0 && (p.consulta || p.fuente) ? '' : fuenteHtml(p)}${sms}${esSms ? '' : cuerpo}
+      ${ramas || queda ? `<div class="fl-ramas"><h4>Resultados → a dónde van</h4>${ramas}${queda}</div>` : ''}
+      ${neg}${avisoSin}${porOperacionHtml(f, p, i, m)}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-note-sticky"></i> ${esc(p.que_hacer)}</div>` : ''}</div></div>`;
+}
+
+// «Activar»: primero muestra qué va a crear (plan de hoy) y solo con «Sí, activar» lo hace en EstaQ.
+async function activar(f, caja) {
+  const zona = caja.querySelector('[data-activar-caja]');
+  zona.innerHTML = '<div class="fl-activar"><i class="fas fa-spinner fa-spin"></i> Revisando qué se crea…</div>';
+  let r;
+  try { r = await fetch(`/api/flujos/${f.id}/activar`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(x => x.json()); }
+  catch (e) { zona.innerHTML = `<div class="fl-activar mal">${esc(e.message || e)}</div>`; return; }
+  if (r.error) { zona.innerHTML = `<div class="fl-activar mal">${esc(r.error)}</div>`; return; }
+  const li = a => a.map(t => `<li>${esc(t)}</li>`).join('');
+  zona.innerHTML = `<div class="fl-activar ${r.faltan.length ? 'mal' : ''}"><b><i class="fas fa-rocket"></i> Activar hoy</b>
+    <ol>${li(r.plan)}</ol>
+    ${r.avisos.length ? `<div class="av"><b>Ojo:</b><ul>${li(r.avisos)}</ul></div>` : ''}
+    ${r.faltan.length ? `<div class="fa"><b>Antes de activar falta:</b><ul>${li(r.faltan)}</ul></div>` : ''}
+    <div class="bt">${r.faltan.length ? '' : '<button type="button" class="btn btn-primary btn-sm" data-si>Sí, activar (crea las campañas en EstaQ)</button>'}
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-no>Cerrar</button></div></div>`;
+  zona.querySelector('[data-no]').onclick = () => { zona.innerHTML = ''; };
+  const si = zona.querySelector('[data-si]');
+  if (si) si.onclick = async () => {
+    si.disabled = true; si.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Creando en EstaQ… (no cierres la página)';
+    const x = await fetch(`/api/flujos/${f.id}/activar`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmar: true }) }).then(y => y.json()).catch(e => ({ error: e.message || String(e) }));
+    if (x.error) { zona.innerHTML = `<div class="fl-activar mal">${esc(x.error)}</div>`; }
+    else { zona.innerHTML = `<div class="fl-activar ok"><i class="fas fa-circle-check"></i> ${esc(x.message)}</div>`; }
+    try {   // el chip «Activado hoy» y los IDs nuevos, sin perder el mensaje
+      const l = await api('/api/flujos'); Object.assign(f, l.flujos.find(z => z.id === f.id) || {});
+      const msg = zona.innerHTML; pintarFlujo(f); caja.querySelector('[data-activar-caja]').innerHTML = msg;
+    } catch (e) { /* el mensaje ya quedó */ }
+  };
+}
+
+// Detalle por operación de un paso de «Todas»: se mide solo al abrirlo (una consulta por operación).
+async function medirPorOperacion(f, i) {
+  const m = medidas[f.id];
+  if (!m || !m.pasos) return;
+  m.porop = m.porop || {};
+  if (m.porop[i]) return;
+  m.porop[i] = {};
+  await Promise.all(f.pasos[i].por_operacion.map(async x => {
+    try {
+      const t = await api('/api/ivr/dashboard', { desde: f.medir_desde, hasta: f.medir_hasta,
+        ...(x.campanas.length ? { campana: x.campanas[0] } : { buscar: x.codigo }) });
+      const cifras = vacio(CIFRAS), cuenta = {};
+      (t.campanas || []).forEach(c => sumar(cifras, c, CIFRAS));
+      (t.resultados || []).forEach(r => { cuenta[r.resultado] = (cuenta[r.resultado] || 0) + (r.registros || 0); });
+      m.porop[i][x.clave] = { cifras, cajas: cajasDe(cuenta) };
+    } catch (e) { m.porop[i][x.clave] = { error: e.message || String(e) }; }
+  }));
+  pintarFlujo(f);
+}
+
+function flechas(caja) {
+  const lienzo = caja.querySelector('.fl-lienzo'), svg = caja.querySelector('.fl-svg');
+  if (!lienzo || !svg) return;
+  const base = lienzo.querySelector('.fl-cols').getBoundingClientRect();
+  svg.setAttribute('width', lienzo.scrollWidth); svg.setAttribute('height', lienzo.scrollHeight);
+  const llegadas = {};
+  let html = '<defs><marker id="fl-pt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>';
+  caja.querySelectorAll('[data-rama]').forEach(fila => {
+    const dest = caja.querySelector(`.fl-paso[data-paso="${fila.dataset.destino}"]`);
+    if (!dest) return;
+    const a = fila.getBoundingClientRect(), b = dest.getBoundingClientRect();
+    const k = llegadas[fila.dataset.destino] = (llegadas[fila.dataset.destino] || 0) + 1;
+    const x1 = a.right - base.left + 8, y1 = a.top + a.height / 2 - base.top + 8;
+    const x2 = b.left - base.left + 2, y2 = b.top - base.top + 24 + (k - 1) * 12 + 8;
+    const salto = x2 - x1 > 200;   // va a un paso que no es el siguiente: sube por encima
+    const d = salto
+      ? `M${x1},${y1} C${x1 + 40},${y1} ${x1 + 40},${4} ${x1 + 70},${4} L${x2 - 70},${4} C${x2 - 30},${4} ${x2 - 40},${y2} ${x2},${y2}`
+      : `M${x1},${y1} C${x1 + 45},${y1} ${x2 - 45},${y2} ${x2},${y2}`;
+    const color = getComputedStyle(fila).getPropertyValue('--rc').trim() || '#888';
+    html += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#fl-pt)" opacity=".9"/>`;
+  });
+  svg.innerHTML = html;
+}
+
+
+// ---------- Lienzo estilo orquestador (bcrodriguez 10/12/2026) ----------
+// Origen BigQuery a la izquierda, un módulo circular por paso (Predictivo como tarjeta), «Listo»/«Fin»
+// en verde, flechas punteadas con la etiqueta de la rama y su conteo. Al hacer clic en un nodo, su
+// detalle completo (ramas, por operación, SMS…) sale en el panel de la derecha.
+const seleccion = {};   // id del flujo → 'f0' | índice del paso
+const GLIFO = { 'Predictivo': 'fa-headset', 'IVR audio': 'fa-volume-high', 'IVR mudo': 'fa-phone-volume', 'Doble vía': 'fa-arrows-left-right',
+                'Triple vía': 'fa-arrows-left-right', 'SMS': 'fa-comment-sms', 'Email': 'fa-envelope', 'Otro': 'fa-circle-nodes' };
+const TONO_CAJA = { contesto: 'var(--good)', no_contesto: 'var(--warning)', maquina: 'var(--ch-voice)', numero_malo: 'var(--critical)', sigue: 'var(--ink-3)' };
+const tonoRama = r => { const k = r.resultados.map(z => CAJA_DE[z]).find(Boolean); return TONO_CAJA[k] || 'var(--primary-500)'; };
+const modulo = (canal, tam) => `<div class="mod" style="width:${tam}px;height:${tam}px;--c:${COLOR_CANAL[canal] || 'var(--s1)'}"><i class="fas ${GLIFO[canal] || 'fa-circle-nodes'}" style="font-size:${Math.round(tam * .42)}px"></i></div>`;
+
+const PASO_X = 470;   // distancia entre columnas: deja sitio a la etiqueta de la flecha
+function disenoFlujo(f) {
+  const nodos = [], aristas = [];
+  const conFuente = !!(f.pasos[0] && (f.pasos[0].consulta || f.pasos[0].fuente));
+  const nivel = f.pasos.map(() => 0);
+  nivel[0] = 1;
+  for (let vuelta = 0; vuelta < f.pasos.length; vuelta++)
+    f.pasos.forEach((p, i) => (p.ramas || []).forEach(r => {
+      if (r.destino !== 'parar' && r.destino - 1 > i) nivel[r.destino - 1] = Math.max(nivel[r.destino - 1], nivel[i] + 1);
+    }));
+  f.pasos.forEach((p, i) => { if (!nivel[i]) nivel[i] = i + 1; });
+  if (conFuente) nodos.push({ id: 'f0', tipo: 'db', nivel: 0 });
+  f.pasos.forEach((p, i) => nodos.push({ id: i, tipo: p.canal === 'Predictivo' ? 'pred' : 'mod', nivel: nivel[i], p }));
+  if (conFuente) aristas.push({ de: 'f0', a: 0, txt: 'Carga ' + ((f.pasos[0].hora || '').match(/\d{1,2}:\d{2}/)?.[0] || ''), tono: 'var(--primary-500)' });
+  f.pasos.forEach((p, i) => (p.ramas || []).forEach((r, k) => {
+    if (r.destino === 'parar') {
+      const id = `fin-${i}-${k}`;
+      nodos.push({ id, tipo: 'fin', nivel: nivel[i] + 1, listo: esListo(r) });
+      aristas.push({ de: i, a: id, r, tono: esListo(r) ? 'var(--good)' : 'var(--ink-3)' });
+    } else aristas.push({ de: i, a: r.destino - 1, r, tono: tonoRama(r) });
+  }));
+  // Posición: una columna por nivel, filas repartidas en la altura.
+  const porNivel = {};
+  nodos.forEach(n => (porNivel[n.nivel] = porNivel[n.nivel] || []).push(n));
+  const filasMax = Math.max(...Object.values(porNivel).map(l => l.length));
+  const alto = Math.max(380, filasMax * 300);
+  const niveles = Math.max(...nodos.map(n => n.nivel));
+  const primero = conFuente ? 0 : 1;   // sin consulta, el paso 1 arranca a la izquierda
+  nodos.forEach(n => {
+    const l = porNivel[n.nivel], k = l.indexOf(n);
+    n.x = 150 + (n.nivel - primero) * PASO_X;
+    n.y = Math.round(alto * (k + 1) / (l.length + 1));
+  });
+  // Carril de la tarde: los pasos de las 12:00 en adelante van más abajo (se lee la hora del día).
+  const tarde = n => n.p && Number(((n.p.hora || '').match(/(\d{1,2}):\d{2}/) || [])[1]) >= 12;
+  const bajar = nodos.some(tarde) ? 170 : 0;
+  nodos.forEach(n => { if (tarde(n)) n.y += bajar; });
+  // Un «Listo» sigue a su paso.
+  nodos.filter(n => n.tipo === 'fin').forEach(n => { const o = nodos.find(x => x.id === Number(n.id.split('-')[1])); if (o && tarde(o)) n.y += bajar; });
+  // Dos pasos de la misma columna que se tocan (p. ej. un predictivo sin hora junto a un SMS de la tarde):
+  // el de abajo baja lo justo. Si no se tocan, nada se mueve.
+  const arriba = n => n.tipo === 'pred' ? 95 : n.tipo === 'fin' ? 35 : 60, abajo = n => n.tipo === 'pred' ? 95 : n.tipo === 'fin' ? 35 : 105;
+  Object.values(porNivel).forEach(l => {
+    const col = l.filter(n => n.tipo !== 'fin').sort((p, q) => p.y - q.y);   // los resultados no se mueven
+    for (let k = 1; k < col.length; k++) {
+      const min = col[k - 1].y + abajo(col[k - 1]) + arriba(col[k]) + (col[k].tipo === 'pred' || col[k - 1].tipo === 'pred' ? 70 : 20);
+      if (col[k].y < min) col[k].y = min;
+    }
+  });
+  // Un resultado de un predictivo que quedó encima de un paso sube arriba de la columna (cerca de su predictivo).
+  Object.values(porNivel).forEach(l => {
+    const pasos = l.filter(n => n.tipo !== 'fin');
+    if (!pasos.length) return;
+    let techo = Math.min(...pasos.map(n => n.y - arriba(n))) - 20;
+    l.filter(n => n.tipo === 'fin' && f.pasos[Number(n.id.split('-')[1])]?.canal === 'Predictivo' && pasos.some(p => n.y + 35 > p.y - arriba(p) && n.y - 35 < p.y + abajo(p)))
+      .forEach(n => { n.y = techo - 35; techo -= 80; n.subido = true; });
+    // Los demás resultados de ese mismo predictivo suben con él, encima (así no tapan el paso de abajo).
+    l.filter(n => n.tipo === 'fin' && !n.subido && l.some(m => m.subido && m.id.split('-')[1] === n.id.split('-')[1]))
+      .forEach(n => { const h = l.filter(m => m.subido && m.id.split('-')[1] === n.id.split('-')[1]); n.y = Math.min(...h.map(m => m.y)) - 80; n.subido = true; });
+  });
+  const fondo = Math.max(...nodos.map(n => n.y + abajo(n))) + 20;
+  return { nodos, aristas, ancho: 150 + (niveles - primero) * PASO_X + 240, alto: Math.max(alto + bajar, fondo) };
+}
+const radio = n => n.tipo === 'db' ? 132 : n.tipo === 'pred' ? 127 : n.tipo === 'fin' ? 26 : 50;
+
+function lienzoHtml(f, m) {
+  const { nodos, aristas, ancho, alto } = disenoFlujo(f);
+  const por = Object.fromEntries(nodos.map(n => [n.id, n]));
+  const sel = seleccion[f.id] ?? null;
+  const medido = m && m.pasos;
+  let svg = '', etiquetas = '';
+  const puestas = [];   // etiquetas ya ubicadas: una nueva que choque baja 42 px
+  aristas.forEach(e => {
+    const a = por[e.de], b = por[e.a];
+    if (!a || !b) return;
+    const x1 = a.x + radio(a) + 4, x2 = b.x - radio(b) - 10;
+    const atras = x2 < x1;   // rama hacia un paso anterior o de la misma columna: rodea por abajo
+    const d = atras
+      ? `M${x1},${a.y} C${x1 + 80},${a.y} ${x1 + 80},${alto - 14} ${(x1 + x2) / 2},${alto - 14} S${x2 - 80},${b.y} ${x2},${b.y}`
+      : `M${x1},${a.y} C${x1 + Math.max(50, (x2 - x1) / 2)},${a.y} ${x2 - Math.max(50, (x2 - x1) / 2)},${b.y} ${x2},${b.y}`;
+    svg += `<path class="edge" d="${d}" stroke="${e.tono}"/>` + (b.tipo === 'fin' ? '' : `<circle cx="${x2}" cy="${b.y}" r="4" fill="${e.tono}"/>`);
+    if (!e.r) return;
+    const x = medido ? m.pasos[e.de] : null;
+    const cuenta = {}; (x?.resultados || []).forEach(z => { cuenta[z.resultado] = z.registros; });
+    const n = e.r.resultados.reduce((s, z) => s + (cuenta[z] || 0), 0);
+    // Etiqueta sobre la curva, cerca del origen: una rama que salta pasos no queda encima del paso del medio.
+    const t = Math.min(.5, (PASO_X / 2) / Math.max(1, x2 - x1)), u = 1 - t;
+    const bez = (p0, p1, p2, p3) => u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
+    const dx = Math.max(50, (x2 - x1) / 2);
+    const lx = b.tipo === 'fin' ? b.x : atras ? (x1 + x2) / 2 : bez(x1, x1 + dx, x2 - dx, x2);
+    let ly = b.tipo === 'fin' ? b.y : atras ? alto - 14 : bez(a.y, a.y, b.y, b.y);
+    while (puestas.some(([px, py]) => Math.abs(px - lx) < 210 && Math.abs(py - ly) < 40)) ly += 62;
+    puestas.push([lx, ly]);
+    etiquetas += `<div class="lbl ${b.tipo === 'fin' ? 'fin' : ''}" style="left:${lx}px;top:${ly}px;--t:${e.tono}">
+      ${b.tipo === 'fin' ? `<span class="ok"><i class="fas ${b.listo ? 'fa-check' : 'fa-xmark'}"></i></span>` : '<i class="fas fa-filter"></i>'}
+      <span><span class="tx">${esc(textoRama(e.r.resultados).join(' · '))}</span>${b.tipo === 'fin' ? `<small>${b.listo ? 'Listo · sale del flujo' : 'Dejar de marcar'}</small>` : ''}
+      ${x ? `<b>${nf(n)} · ${pctTxt(n, x.cifras.marcados) || '0%'}</b>` : ''}</span></div>`;
+  });
+  const html = nodos.filter(n => n.tipo !== 'fin').map(n => {
+    const pres = String(sel) === String(n.id);
+    if (n.tipo === 'db') {
+      const p = f.pasos[0], hora = (p.hora || '').match(/\d{1,2}:\d{2}/)?.[0] || '';
+      return `<div class="dbc" data-nodo="f0" tabindex="0" aria-pressed="${pres}" style="left:${n.x}px;top:${n.y}px">
+        <div class="dbh"><div class="dbi">${ICONO_BD}</div><div><div class="sec">Origen · BigQuery${hora ? ' · ' + esc(hora) : ''}</div><div class="nt">${esc(p.fuente || 'Consulta de BigQuery')}</div></div></div>
+        ${p.consulta ? `<pre class="dbs">${sqlColor(p.consulta.split('\n').slice(0, 5).join('\n'))}</pre>` : ''}
+        <div class="reglas">${filtrosConsulta(p.consulta).map(x => `<span>${esc(x)}</span>`).join('')}</div></div>`;
+    }
+    const p = n.p, i = n.id, x = medido ? m.pasos[i] : null;
+    const sub = p.canal === 'SMS' ? `SMS · ${esc(p.proveedor || 'cocom')}` : p.destino_operacion ? 'Predictivo de su operación'
+      : (p.por_operacion || []).length ? `${p.por_operacion.length} operaciones` : p.crear ? 'Omnic la crea'
+      : p.campanas.length ? 'ID ' + esc(p.campanas.slice(0, 3).join(', ')) + (p.campanas.length > 3 ? '…' : '') : esc(p.buscar || '');
+    const extra = [p.hora && `<i class="far fa-clock"></i> ${esc(p.hora)}`, p.telefono > 1 && `<i class="fas fa-phone"></i> Tel. ${p.telefono}`].filter(Boolean).join(' · ');
+    if (n.tipo === 'pred') {
+      const c = x?.cifras;
+      return `<div class="dbc pc" data-nodo="${i}" tabindex="0" aria-pressed="${pres}" style="left:${n.x}px;top:${n.y}px;--c:${colorPaso(p)}">
+        <div class="dbh">${modulo(p.canal, 46)}<div><div class="sec">Paso ${i + 1} · Predictivo</div><div class="nt">${esc(p.nombre)}</div><div class="ns">${sub}</div></div></div>
+        ${c ? `<div class="mini3"><div><small>Base</small><b>${nf(c.base)}</b></div><div><small>Marcados</small><b>${nf(c.marcados)}</b><i>${pctTxt(c.marcados, c.base)}</i></div><div><small>Contestó</small><b>${nf(c.contestados)}</b><i>${pctTxt(c.contestados, c.marcados)}</i></div></div>` : ''}
+        ${extra ? `<div class="ns">${extra}</div>` : ''}</div>`;
+    }
+    return `<button type="button" class="node" data-nodo="${i}" aria-pressed="${pres}" style="left:${n.x}px;top:${n.y - 50}px;--c:${colorPaso(p)}">
+      ${modulo(p.canal, 100)}${x ? `<span class="bub">${nf(x.cifras.marcados)}</span>` : ''}
+      <span><span class="nt">${esc(p.nombre)}</span><br><span class="ns">Paso ${i + 1} · ${esc(p.canal)} · ${sub}</span>${extra ? `<br><span class="ns">${extra}</span>` : ''}</span></button>`;
+  }).join('') + nodos.filter(n => n.tipo === 'fin').map(n => `<div class="endm" style="left:${n.x}px;top:${n.y}px"></div>`).join('');
+  return `<div class="orq"><div class="canvas"><div class="stage" style="width:${ancho}px;height:${alto + 30}px">
+      <svg width="${ancho}" height="${alto + 30}" aria-hidden="true">${svg}</svg>${html}${etiquetas}<div class="pop" hidden></div></div></div>
+    <p class="fl-aviso orq-ayuda"><i class="far fa-hand-pointer"></i> Haz clic en un paso para ver su detalle${ADMIN ? ', editarlo o agregar otro después' : ''}.</p></div>`;
+}
+
+function pintarFlujo(f) {
+  const viejo = document.querySelector(`[data-flujo="${f.id}"] .canvas`);
+  const sx = viejo ? viejo.scrollLeft : 0, sy = viejo ? viejo.scrollTop : 0, wy = window.scrollY;
+  try { pintarFlujoSinCuidar(f); }
+  catch (e) {   // un dato raro no puede dejar la tarjeta en «Midiendo…»
+    console.error('Flujos: error pintando', f.nombre, e);
+    const caja = document.querySelector(`[data-flujo="${f.id}"]`);
+    if (caja) caja.insertAdjacentHTML('beforeend', `<p class="fl-aviso"><i class="fas fa-triangle-exclamation"></i> No se pudo dibujar: ${esc(e.message || e)}</p>`);
+  }
+  const nuevo = document.querySelector(`[data-flujo="${f.id}"] .canvas`);
+  if (nuevo) { nuevo.scrollLeft = sx; nuevo.scrollTop = sy; }   // al medir se repinta varias veces: no saltar
+  window.scrollTo(0, wy);
+}
+
+// ---------- Ventanita sobre el nodo: detalle y edición rápida (bcrodriguez 11/12/2026) ----------
+// Se abre junto al ícono sin repintar la página (no salta arriba). Editar guarda el flujo entero con
+// el mismo POST del formulario; las ramas y la consulta se cambian en «Editor completo».
+function cerrarPop(caja) { const pop = caja.querySelector('.pop'); if (pop) { pop.hidden = true; pop.innerHTML = ''; }
+  caja.querySelectorAll('[data-nodo][aria-pressed="true"]').forEach(x => x.setAttribute('aria-pressed', 'false')); }
+function ubicarPop(caja, nodo) {
+  const pop = caja.querySelector('.pop'), stage = caja.querySelector('.stage');
+  const sr = stage.getBoundingClientRect(), nr = nodo.getBoundingClientRect();
+  const w = 380;
+  let x = nr.right - sr.left + 14;
+  if (x + w > stage.scrollWidth - 4) x = Math.max(4, nr.left - sr.left - w - 14);
+  pop.style.left = x + 'px';
+  pop.style.top = Math.max(4, nr.top - sr.top - 10) + 'px';
+}
+function abrirPop(f, caja, nodo, i) {
+  const pop = caja.querySelector('.pop');
+  if (!pop) return;
+  const ya = !pop.hidden && pop.dataset.i === String(i);
+  cerrarPop(caja);
+  if (ya) return;   // segundo clic cierra
+  nodo.setAttribute('aria-pressed', 'true');
+  pop.dataset.i = String(i);
+  const m = medidas[f.id];
+  const p = i === 'f0' ? f.pasos[0] : f.pasos[i];
+  const titulo = i === 'f0' ? 'De dónde salen los datos' : `Paso ${i + 1} · ${p.nombre}`;
+  const cuerpo = i === 'f0' ? fuente0Html(f) : pasoHtml(f, p, i, m);
+  const botones = ADMIN ? `<div class="pop-acc">
+      ${i === 'f0' ? '' : '<button type="button" class="btn btn-primary btn-sm" data-pop="editar"><i class="fas fa-pen"></i> Editar paso</button>'}
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-pop="agregar"><i class="fas fa-plus"></i> Paso después</button>
+      ${i === 'f0' || f.pasos.length < 2 ? '' : '<button type="button" class="btn btn-outline-danger btn-sm" data-pop="quitar" title="Quitar este paso"><i class="fas fa-trash"></i></button>'}
+      <button type="button" class="btn btn-link btn-sm" data-pop="completo">Editor completo</button></div>` : '';
+  pop.innerHTML = `<div class="pop-cab" style="--c:${i === 'f0' ? 'var(--primary-500)' : colorPaso(p)}"><b>${esc(titulo)}</b>
+      <button type="button" class="pop-x" data-pop="cerrar" aria-label="Cerrar">×</button></div>
+    <div class="pop-cuerpo">${cuerpo}</div>${botones}<div class="pop-err"></div>`;
+  pop.hidden = false;
+  ubicarPop(caja, nodo);
+  pop.onclick = e => {
+    const b = e.target.closest('[data-pop]');
+    if (!b) return;
+    const acc = b.dataset.pop;
+    if (acc === 'cerrar') cerrarPop(caja);
+    else if (acc === 'completo') { cerrarPop(caja); formulario(f); }
+    else if (acc === 'editar') editarPop(f, caja, i);
+    else if (acc === 'agregar') agregarPaso(f, caja, i === 'f0' ? -1 : i);
+    else if (acc === 'quitar') quitarPaso(f, caja, i);
+  };
+}
+async function guardarPasos(f, caja, pasos) {
+  const err = caja.querySelector('.pop-err');
+  const cuerpo = { nombre: f.nombre, operacion: f.operacion, objetivo: f.objetivo, desde: f.desde, hasta: f.hasta, notas: f.notas, pasos };
+  const r = await fetch('/api/flujos/' + f.id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) { if (err) err.textContent = j.error || ('HTTP ' + r.status); return false; }
+  const l = await api('/api/flujos');
+  Object.assign(f, l.flujos.find(z => z.id === f.id) || {});
+  pintarFlujo(f);
+  return true;
+}
+const copiaPasos = f => JSON.parse(JSON.stringify(f.pasos));
+// Destinos de las ramas al insertar (+1) o quitar (−1) un paso; las ramas al paso quitado se quitan.
+function renumerar(pasos, desde, delta, quitado = null) {
+  pasos.forEach(p => {
+    p.ramas = (p.ramas || []).filter(r => quitado == null || String(r.destino) !== String(quitado))
+      .map(r => r.destino === 'parar' || Number(r.destino) < desde ? r : { ...r, destino: Number(r.destino) + delta });
+  });
+}
+function agregarPaso(f, caja, i) {
+  const pasos = copiaPasos(f);
+  renumerar(pasos, i + 2, 1);
+  pasos.splice(i + 1, 0, { nombre: 'Paso nuevo', canal: 'Predictivo', crear: true, ramas: [] });
+  guardarPasos(f, caja, pasos).then(ok => { if (ok) { const n = document.querySelector(`[data-flujo="${f.id}"] [data-nodo="${i + 1}"]`); if (n) abrirPop(f, n.closest('[data-flujo]'), n, i + 1); } });
+}
+function quitarPaso(f, caja, i) {
+  if (!window.confirm(`¿Quitar el paso ${i + 1} «${f.pasos[i].nombre}»? Las ramas que iban a él se quitan.`)) return;
+  const pasos = copiaPasos(f);
+  pasos.splice(i, 1);
+  renumerar(pasos, i + 2, -1, i + 1);
+  guardarPasos(f, caja, pasos);
+}
+function editarPop(f, caja, i) {
+  const p = f.pasos[i], pop = caja.querySelector('.pop');
+  const esSms = p.canal === 'SMS';
+  pop.querySelector('.pop-cuerpo').innerHTML = `<form class="pop-form">
+    <label>Nombre<input class="form-control form-control-sm" name="nombre" value="${esc(p.nombre || '')}" maxlength="80"></label>
+    <div class="dos"><label>Canal<select class="form-control form-control-sm" name="canal">${opcionesHtml(CANALES, p.canal)}</select></label>
+      <label>Hora<input class="form-control form-control-sm" name="hora" value="${esc(p.hora || '')}" placeholder="08:00"></label></div>
+    <label>IDs de campaña (vacío = Omnic la crea)<input class="form-control form-control-sm" name="campanas" value="${esc((p.campanas || []).join(', '))}"></label>
+    <div class="dos"><label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" name="lineas" value="${esc(p.lineas ?? '')}"></label>
+      <label>Teléfono<select class="form-control form-control-sm" name="telefono">${[1, 2, 3].map(t => `<option value="${t}" ${Number(p.telefono || 1) === t ? 'selected' : ''}>Teléfono ${t}</option>`).join('')}</select></label></div>
+    <div class="sms-p" ${esSms ? '' : 'hidden'}><label>Mensaje SMS <small>(vacío = el de cada operación, «Mensajes» del flujo)</small><textarea class="form-control form-control-sm" name="mensaje" rows="3" maxlength="480">${esc(p.mensaje || '')}</textarea></label>
+      <label>Proveedor<select class="form-control form-control-sm" name="proveedor">${opcionesHtml(PROVEEDORES_SMS, p.proveedor || PROVEEDORES_SMS[0])}</select></label></div>
+    <label>Qué hacer (nota)<input class="form-control form-control-sm" name="que_hacer" value="${esc(p.que_hacer || '')}"></label>
+    <div class="pop-acc"><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-check"></i> Guardar</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-pop="cerrar">Cancelar</button></div></form>`;
+  pop.querySelector('.pop-acc:not(form .pop-acc)')?.remove();
+  const form = pop.querySelector('form');
+  form.canal.onchange = () => { form.querySelector('.sms-p').hidden = form.canal.value !== 'SMS'; };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const v = k => form[k].value.trim();
+    const pasos = copiaPasos(f), q = pasos[i];
+    const ids = v('campanas').split(/[\s,;]+/).filter(Boolean);
+    Object.assign(q, { nombre: v('nombre'), canal: v('canal'), hora: v('hora'), campanas: ids, crear: !ids.length && !q.buscar,
+      lineas: v('lineas') ? Number(v('lineas')) : null, telefono: Number(v('telefono')), que_hacer: v('que_hacer'),
+      mensaje: v('canal') === 'SMS' ? v('mensaje') : '', proveedor: v('canal') === 'SMS' ? v('proveedor') : '' });
+    if (ids.length) q.destino_operacion = false;
+    form.querySelector('[type=submit]').disabled = true;
+    if (!await guardarPasos(f, caja, pasos)) form.querySelector('[type=submit]').disabled = false;
+  };
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('[data-flujo]').forEach(cerrarPop); });
+
+function pintarFlujoSinCuidar(f) {
+  const caja = document.querySelector(`[data-flujo="${f.id}"]`);
+  if (!caja) return;
+  const m = medidas[f.id];
+  const t = m && m.total;
+  const kpis = t ? `<div class="fl-kpis">
+      <div class="fl-kpi"><span>Marcados</span><b>${nf(t.cifras.marcados)}</b></div>
+      <div class="fl-kpi"><span>Contestaron</span><b>${nf(t.cifras.contestados)}</b><small>${pctTxt(t.cifras.contestados, t.cifras.marcados)}</small></div>
+      <div class="fl-kpi"><span>Contactos</span><b>${nf(t.negocio.contactos)}</b></div>
+      <div class="fl-kpi"><span>Acuerdos</span><b>${nf(t.negocio.acuerdos)}</b><small>${moneyM(t.negocio.valor_acuerdos)}</small></div>
+      <div class="fl-kpi"><span>Recaudo</span><b>${moneyM(t.negocio.recaudo)}</b></div>${recupKpi(m)}</div>${recupDetalle(f, m)}` : '';
+  const rango = f.medir_desde ? `${fecha(f.medir_desde)} al ${fecha(f.medir_hasta)}${f.hasta ? '' : ' · sigue corriendo'}` : '';
+  caja.innerHTML = `<div class="panel-head fl-cab"><div>
+      <h3><i class="fas fa-diagram-project"></i> ${esc(f.nombre)}</h3>
+      <div class="fl-chips">${[f.operacion, f.objetivo, rango].filter(Boolean).map(v => `<span class="fl-chip">${esc(v)}</span>`).join('')}
+        ${m?.segundos != null ? `<span class="fl-chip">medido en ${nf(m.segundos)} s</span>` : ''}
+        ${f.activado && f.activado.fecha === hoy ? `<span class="fl-chip" style="background:${f.activado.error ? 'var(--critical)' : 'var(--good)'};color:#fff">${f.activado.error ? 'Activación con error' : 'Activado hoy ' + esc(f.activado.hora || '')}</span>` : ''}</div></div>
+      <div class="fl-acc">${ADMIN ? `<button type="button" class="btn btn-primary btn-sm" data-acc="activar" title="Crea hoy en EstaQ las campañas, programa la carga del paso 1 y arma los puentes"><i class="fas fa-rocket"></i> Activar</button>` : ''}
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-acc="medir"><i class="fas fa-sync-alt"></i> Medir</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-acc="mensajes" title="SMS, doble vía y SMS a quien escuchó, por operación"><i class="fas fa-comment-dots"></i> Mensajes</button>
+      ${ADMIN ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="editar" title="Editar"><i class="fas fa-pen"></i> Editar</button>
+        ${f.operacion !== 'TODAS' ? '<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="copiar" title="Copiar a otra operación"><i class="fas fa-copy"></i> Copiar a…</button>' : ''}
+        <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar" title="Borrar"><i class="fas fa-trash"></i></button>` : ''}</div></div>
+    <div data-activar-caja></div>
+    <div data-mensajes-caja></div>
+    ${kpis}
+    ${m && m.error ? `<p class="fl-aviso"><i class="fas fa-circle-info"></i> ${esc(m.error)}</p>` : ''}
+    ${lienzoHtml(f, m)}
+    ${f.notas ? `<p class="fl-aviso">${esc(f.notas)}</p>` : ''}`;
+  caja.querySelector('[data-acc="medir"]').onclick = () => medir(f);
+  caja.querySelector('[data-acc="mensajes"]').onclick = () => abrirMensajes(f, caja);
+  if (ADMIN) {
+    caja.querySelector('[data-acc="activar"]').onclick = () => activar(f, caja);
+    caja.querySelector('[data-acc="editar"]').onclick = () => formulario(f);
+    const bCopiar = caja.querySelector('[data-acc="copiar"]');
+    if (bCopiar) bCopiar.onclick = () => copiar(f);
+    caja.querySelector('[data-acc="borrar"]').onclick = () => borrar(f);
+  }
+  caja.querySelectorAll('details.fl-recup').forEach(d => d.addEventListener('toggle', () => {
+    if (d.open) recupAbiertos.add(f.id); else recupAbiertos.delete(f.id);
+    requestAnimationFrame(() => flechas(caja));
+  }));
+  caja.querySelectorAll('details.fl-porop').forEach(d => {
+    d.addEventListener('toggle', () => {
+      const i = Number(d.dataset.porop.split('-').pop());
+      if (d.open) { abiertos.add(`${f.id}-${i}`); medirPorOperacion(f, i); } else abiertos.delete(`${f.id}-${i}`);
+      requestAnimationFrame(() => flechas(caja));
+    });
+  });
+  caja.querySelectorAll('[data-nodo]').forEach(b => {
+    const ir = () => { const v = b.dataset.nodo; abrirPop(f, caja, b, v === 'f0' ? 'f0' : Number(v)); };
+    b.addEventListener('click', e => { if (!e.target.closest('a,button:not(.node),summary')) ir(); });
+    b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ir(); } });
+  });
+}
+window.addEventListener('resize', () => document.querySelectorAll('[data-flujo]').forEach(flechas));
+
+async function iniciar() {
+  $('app').innerHTML = '<p class="estado">Cargando flujos…</p>';
+  try { ({ flujos, hoy } = await api('/api/flujos')); } catch (e) { return error(e); }
+  const activo = flujos.some(f => f.id === pestana) ? pestana : flujos[0]?.id;
+  const tabs = flujos.length > 1 ? `<div class="fl-tabs" role="tablist">${flujos.map(f => `<button type="button" class="fl-tab" role="tab" data-tab="${f.id}" aria-selected="${f.id === activo}">${esc(f.nombre)}</button>`).join('')}</div>` : '';
+  const lista = flujos.length ? tabs + flujos.map(f => `<div class="panel" data-flujo="${f.id}" ${f.id === activo ? '' : 'hidden'}></div>`).join('')
+    : `<div class="panel"><p class="estado">Todavía no hay flujos.${ADMIN ? ' Crea el primero con «Nuevo desde receta»: escoges el grupo (p. ej. Perdidos), la operación y el segmento, y el flujo sale armado.' : ''}</p></div>`;
+  $('app').innerHTML = `<div class="page"><div id="fl-form-caja"></div>${lista}
+    <details class="notas"><summary>Cómo se mide</summary><ul>
+      <li>Cada paso es una campaña del marcador: con su ID de EstaQ, con un texto del nombre (como el buscador del Tablero) o, en Predictivo e IVR mudo, una que Omnic creará con ${esc(textoDefecto)}.</li>
+      <li>Las ramas las escoges tú: qué resultados del paso pasan a qué paso o se dejan de marcar. El número de cada rama es cuántos registros de la campaña quedaron en esos resultados (Tablero del marcador). Lo que no está en ninguna rama se queda en el paso.</li>
+      <li>«Activar» crea HOY en EstaQ las campañas de los pasos «Omnic la crea», programa la carga de la consulta del paso 1 y arma un Puente en vivo por rama: quienes contestaron pasan en vivo desde EstaQ; los demás resultados (y los que van a otro teléfono) pasan con BigQuery desde la hora del paso destino. Mañana se activa otra vez.</li>
+      <li>Contactos, acuerdos y recaudo: los de En vivo, atribuidos a la campaña que los generó (acuerdo → la campaña de la gestión que lo creó; pago → la de su último acuerdo o contacto en 30 días).</li>
+      <li>Un flujo sin fecha final se mide hasta hoy; nunca más de 92 días hacia atrás.</li>
+    </ul></details></div>`;
+  $('app').querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
+    pestana = Number(b.dataset.tab);
+    $('app').querySelectorAll('[data-tab]').forEach(t => t.setAttribute('aria-selected', t === b));
+    $('app').querySelectorAll('[data-flujo]').forEach(c => { c.hidden = Number(c.dataset.flujo) !== pestana; });
+  });
+  for (const f of flujos) pintarFlujo(f);
+  for (const f of flujos) await medir(f);   // uno a la vez para no pedir todo junto a BigQuery
+}
+
+async function borrar(f) {
+  if (!window.confirm(`¿Borrar el flujo «${f.nombre}»? Solo se borra el seguimiento, no las campañas.`)) return;
+  try {
+    const r = await fetch('/api/flujos/' + f.id, { method: 'DELETE' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+    iniciar();
+  } catch (e) { alert('No se pudo borrar: ' + (e.message || e)); }
+}
+
+// ---------- formulario (solo Admin) ----------
+const opcionesHtml = (lista, actual) => lista.map(v => `<option ${v === actual ? 'selected' : ''}>${esc(v)}</option>`).join('');
+
+function ramaForm(r = {}) {
+  const sel = new Set(r.resultados || []);
+  return `<div class="rama-f"><div>
+    <div class="cajas">${CAJAS.map(([k, nom, res]) => `<button type="button" data-caja="${esc(k)}" title="${esc(res.map(r => NOMBRE_RES[r] || r).join(', '))}">${esc(nom)}</button>`).join('')}</div>
+    <details><summary>Ver detalle (cada resultado del marcador)</summary>
+    <div class="chips">${RESULTADOS.map(([v, t]) => `<button type="button" data-res="${esc(v)}" class="${sel.has(v) ? 'on' : ''}" title="${esc(v)}">${esc(t)}</button>`).join('')}</div></details></div>
+    <div class="flecha">→ <select class="form-control form-control-sm" name="destino" data-actual="${esc(String(r.destino ?? ''))}"></select></div>
+    <button type="button" class="btn btn-outline-danger btn-sm" data-quitar-rama title="Quitar rama"><i class="fas fa-times"></i></button></div>`;
+}
+
+// Lo que pone la receta y el formulario no muestra (skill, reintentos, remarcado, % de control y las
+// campañas por operación de «Todas»): viaja escondido para que guardar o editar no lo borre.
+const EXTRA_PASO = ['skill', 'reintentos', 'remarcado_min', 'control_pct', 'por_operacion'];
+// Vista del SMS mientras se escribe (formulario)
+function previaSms(t) { const m = t.querySelector('[name="mensaje"]'); const b = t.querySelector('.sms-f .burbuja');
+  if (m && b) { b.innerHTML = m.value ? smsHtml(m.value) : 'Escribe el mensaje…'; t.querySelector('.sms-f .cnt').textContent = m.value.length; } }
+function pasoForm(p = {}) {
+  const modo = p.crear ? 'crear' : p.destino_operacion ? 'operacion' : 'id';
+  const extra = Object.fromEntries(EXTRA_PASO.filter(k => p[k] != null && p[k] !== '').map(k => [k, p[k]]));
+  const nOps = (p.por_operacion || []).length;
+  return `<div class="paso-f" data-extra="${esc(JSON.stringify(extra))}">
+    <div class="tit"><span class="num"></span><div class="fila">
+      <label>Nombre del paso<input class="form-control form-control-sm" name="nombre" maxlength="80" value="${esc(p.nombre || '')}" placeholder="IVR mudo a perdidos"></label>
+      <label>Canal<select class="form-control form-control-sm" name="canal">${opcionesHtml(CANALES, p.canal || 'IVR mudo')}</select></label></div>
+      <button type="button" class="btn btn-outline-danger btn-sm" data-quitar title="Quitar paso"><i class="fas fa-trash"></i></button></div>
+    <div class="modo">
+      <label><input type="radio" name="modo-${Math.random().toString(36).slice(2)}" value="id" ${modo === 'id' ? 'checked' : ''}> Campaña que ya existe</label>
+      <label class="crear-op"><input type="radio" value="crear" ${modo === 'crear' ? 'checked' : ''}> Omnic la crea con valores por defecto</label>
+      <label class="oper-op" title="Cada cliente va a la campaña predictivo destino de su operación u operador en ⚙️ Ajustes"><input type="radio" value="operacion" ${modo === 'operacion' ? 'checked' : ''}> Predictivo de su operación (Ajustes)</label>
+    </div>
+    <div class="sms-f"><div class="t"><i class="fas fa-comment-sms"></i> Mensaje del SMS</div>
+      <div class="fila"><label>Proveedor<select class="form-control form-control-sm" name="proveedor">${opcionesHtml(PROVEEDORES_SMS, p.proveedor || PROVEEDORES_SMS[0])}</select></label></div>
+      <label>Texto (variables con &#123;&#123;nombre&#125;&#125;; se envía una vez a la hora del paso, a los clientes de la rama o de la consulta)<textarea class="form-control form-control-sm" name="mensaje" rows="3" maxlength="480" placeholder="Vacío = cada cliente recibe el mensaje de su operación («Mensajes» del flujo)">${esc(p.mensaje || '')}</textarea></label>
+      <div class="fl-sms"><div class="burbuja"></div><div class="pie"><span><i class="fas fa-mobile-screen"></i> <span class="cnt">0</span> caracteres</span><span>Vista previa</span></div></div></div>
+    <div class="fila modo-id">
+      <label>IDs de campaña en EstaQ<input class="form-control form-control-sm" name="campanas" value="${esc((p.campanas || []).join(', '))}" placeholder="181127"></label>
+      <label>o un texto de su nombre<input class="form-control form-control-sm" name="buscar" maxlength="60" value="${esc(p.buscar || '')}" placeholder="RBK PERDIDOS MUDO"></label></div>
+    <div class="fl-crear modo-crear"><i class="fas fa-wand-magic-sparkles"></i> ${esc(textoDefecto)}. Solo ${esc(CANALES_CREAR.join(' e '))} (no llevan audio). Se crea al activar el flujo.</div>
+    <div class="fila">
+      <label>Hora<input class="form-control form-control-sm" name="hora" maxlength="30" value="${esc(p.hora || '')}" placeholder="08:00 o Puente cada 3 min"></label>
+      <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" name="lineas" value="${esc(String(p.lineas ?? ''))}" placeholder="${DEFECTO.lineas}"></label>
+      <label>Teléfono que marca<select class="form-control form-control-sm" name="telefono">${[1, 2, 3].map(t => `<option value="${t}" ${(p.telefono || 1) === t ? 'selected' : ''}>${t === 1 ? 'Teléfono 1 (el mejor)' : 'Teléfono ' + t}</option>`).join('')}</select></label></div>
+    ${nOps ? `<div class="fl-crear"><i class="fas fa-layer-group"></i> ${nOps} campañas, una por operación (${esc(p.por_operacion.map(o => o.clave).join(', '))}), con la skill y las líneas de Ajustes.</div>` : ''}
+    <div class="fuente-f"><div class="t"><i class="fas fa-database"></i> De dónde salen los datos
+        <span class="obl">obligatorio</span><span class="opc">(opcional en este paso)</span></div>
+      <div class="fila"><label>Nombre corto<input class="form-control form-control-sm" name="fuente" maxlength="80" value="${esc(p.fuente || '')}" placeholder="Consulta 7:00 · caídos de la semana"></label>
+        <label>Subir archivo .sql<input type="file" accept=".sql,.txt" class="form-control form-control-sm" data-subir-sql></label></div>
+      <label>Consulta de BigQuery (debe traer Contacto__c y tel1)<textarea class="form-control form-control-sm" name="consulta" rows="6" placeholder="SELECT Contacto__c, tel1, tel2 FROM …">${esc(p.consulta || '')}</textarea></label></div>
+    <details class="avanzado"><summary><i class="fas fa-sliders"></i> Avanzado: código, resultados → a dónde van y nota</summary>
+      <div class="fila"><label>Código de la campaña<input class="form-control form-control-sm" name="codigo" maxlength="40" value="${esc(p.codigo || '')}" placeholder="JUR-PERD-REC-MUDO-1"></label></div>
+      <div class="ramas-tit">Resultados de este paso → a dónde van <small>(toca los resultados y escoge el paso; lo que no escojas se queda aquí)</small></div>
+      <div class="ramas">${(p.ramas || []).map(ramaForm).join('')}</div>
+      <div><button type="button" class="btn btn-outline-secondary btn-sm" data-mas-rama><i class="fas fa-code-branch"></i> Agregar rama</button></div>
+      <label>Nota (opcional)<input class="form-control form-control-sm" name="que_hacer" maxlength="200" value="${esc(p.que_hacer || '')}" placeholder="Audio 44 · de 9:00 a 12:00"></label>
+    </details></div>`;
+}
+
+function formulario(f = null, titulo = '') {
+  const editar = !!(f && f.id);
+  const caja = $('fl-form-caja');
+  const d = f || { nombre: '', operacion: '', objetivo: '', desde: hoy, hasta: '', notas: '', pasos: [{}] };
+  caja.innerHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-${editar ? 'pen' : 'plus'}"></i> ${editar ? 'Editar flujo' : esc(titulo || 'Nuevo flujo')}</h3></div>
+    <form class="fl-form" id="fl-form">
+      <div class="fila">
+        <label>Nombre<input class="form-control form-control-sm" name="nombre" required maxlength="200" value="${esc(d.nombre)}" placeholder="RBK · Perdidos"></label>
+        <label>Operación<select class="form-control form-control-sm" name="operacion"><option value="">–</option>${opcionesHtml(OPERACIONES, d.operacion)}</select></label>
+        <label>Objetivo<input class="form-control form-control-sm" name="objetivo" maxlength="200" value="${esc(d.objetivo || '')}" placeholder="Encontrar perdidos y pasarlos al asesor"></label>
+        <label>Desde<input type="date" class="form-control form-control-sm" name="desde" value="${esc(d.desde || hoy)}"></label>
+        <label>Hasta (vacío = sigue)<input type="date" class="form-control form-control-sm" name="hasta" value="${esc(d.hasta || '')}"></label>
+      </div>
+      <div id="fl-pasos-f" class="fl-form">${(d.pasos.length ? d.pasos : [{}]).map(pasoForm).join('')}</div>
+      <div><button type="button" class="btn btn-outline-secondary btn-sm" id="fl-mas"><i class="fas fa-plus"></i> Agregar paso</button></div>
+      <label>Notas del flujo<textarea class="form-control form-control-sm" name="notas" rows="2" maxlength="2000">${esc(d.notas || '')}</textarea></label>
+      <p class="err" id="fl-err"></p>
+      <div><button type="submit" class="btn btn-primary btn-sm">Guardar</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="fl-cancelar">Cancelar</button></div>
+    </form></div>`;
+  const pasosF = $('fl-pasos-f');
+  // Numeración, color, modo (ID / crear), destinos posibles y resultados ya usados en otra rama del paso.
+  function refrescar() {
+    const tarjetas = [...pasosF.querySelectorAll('.paso-f')];
+    const nombres = tarjetas.map((t, i) => t.querySelector('[name="nombre"]').value || `Paso ${i + 1}`);
+    const canales = tarjetas.map(t => t.querySelector('[name="canal"]').value);
+    tarjetas.forEach((t, i) => {
+      const canal = t.querySelector('[name="canal"]').value;
+      t.style.setProperty('--c', COLOR_CANAL[canal] || 'var(--s1)');
+      t.querySelector('.num').textContent = i + 1;
+      const radios = t.querySelectorAll('.modo input');
+      radios.forEach(r => { r.name = 'modo-' + i; });
+      const puedeCrear = CANALES_CREAR.includes(canal);
+      const opCrear = t.querySelector('.crear-op'), rCrear = opCrear.querySelector('input');
+      opCrear.classList.toggle('off', !puedeCrear); rCrear.disabled = !puedeCrear;
+      if (!puedeCrear && rCrear.checked) radios[0].checked = true;
+      const opOper = t.querySelector('.oper-op'), rOper = opOper.querySelector('input');
+      opOper.hidden = canal !== 'Predictivo';
+      if (canal !== 'Predictivo' && rOper.checked) radios[0].checked = true;
+      const esSms = canal === 'SMS';
+      const crear = rCrear.checked && !esSms, oper = rOper.checked && !esSms;
+      t.querySelector('.modo').hidden = esSms;
+      t.querySelector('.modo-id').hidden = crear || oper || esSms; t.querySelector('.modo-crear').hidden = !crear;
+      t.querySelector('.sms-f').hidden = !esSms;
+      t.querySelector('[name="lineas"]').closest('label').hidden = esSms;
+      t.querySelector('[name="telefono"]').closest('label').hidden = esSms;
+      previaSms(t);
+      // Un resultado va a una sola rama, salvo hacia un SMS: el SMS sale a la vez que la otra rama.
+      const ramaSms = rf => canales[Number(rf.querySelector('[name="destino"]').value) - 1] === 'SMS';
+      const usadosNo = new Map(), usadosSms = new Map();
+      t.querySelectorAll('.rama-f').forEach((rf, k) => rf.querySelectorAll('.chips .on').forEach(b => (ramaSms(rf) ? usadosSms : usadosNo).set(b.dataset.res, k)));
+      t.querySelectorAll('.rama-f').forEach((rf, k) => {
+        const usados = ramaSms(rf) ? usadosSms : usadosNo;
+        rf.querySelectorAll('.chips button').forEach(b => { b.disabled = usados.has(b.dataset.res) && usados.get(b.dataset.res) !== k; });
+        rf.querySelectorAll('.cajas button').forEach(b => {
+          const res = CAJAS.find(c => c[0] === b.dataset.caja)[2];
+          const mias = res.filter(r => usados.get(r) === k).length, libres = res.filter(r => !usados.has(r) || usados.get(r) === k).length;
+          b.classList.toggle('on', mias === res.length); b.classList.toggle('medio', mias > 0 && mias < res.length);
+          b.disabled = libres === 0;
+        });
+        const sel = rf.querySelector('[name="destino"]'), actual = sel.value || sel.dataset.actual;
+        sel.innerHTML = nombres.map((n, j) => j > i ? `<option value="${j + 1}">Paso ${j + 1}: ${esc(n)}</option>` : '').join('')
+          + '<option value="parar">Dejar de marcar</option>';
+        if ([...sel.options].some(o => o.value === actual)) sel.value = actual;
+      });
+    });
+  }
+  pasosF.addEventListener('click', e => {
+    const chip = e.target.closest('.chips button');
+    if (chip && !chip.disabled) { chip.classList.toggle('on'); return refrescar(); }
+    const cj = e.target.closest('.cajas button');
+    if (cj && !cj.disabled) {   // una caja prende (o apaga) todos sus resultados libres
+      const rf = cj.closest('.rama-f'), res = CAJAS.find(c => c[0] === cj.dataset.caja)[2];
+      const prender = !cj.classList.contains('on');
+      res.forEach(r => { const b = rf.querySelector(`.chips button[data-res="${CSS.escape(r)}"]`); if (b && !b.disabled) b.classList.toggle('on', prender); });
+      return refrescar();
+    }
+    if (e.target.closest('[data-mas-rama]')) {
+      const t = e.target.closest('.paso-f');
+      if (t.querySelectorAll('.rama-f').length < 8) t.querySelector('.ramas').insertAdjacentHTML('beforeend', ramaForm());
+      return refrescar();
+    }
+    if (e.target.closest('[data-quitar-rama]')) { e.target.closest('.rama-f').remove(); return refrescar(); }
+    const b = e.target.closest('[data-quitar]');
+    if (b && pasosF.children.length > 1) { b.closest('.paso-f').remove(); refrescar(); }
+  });
+  pasosF.addEventListener('change', refrescar);
+  pasosF.addEventListener('input', e => { if (e.target.name === 'nombre') refrescar();
+    if (e.target.name === 'mensaje') previaSms(e.target.closest('.paso-f')); });
+  $('fl-mas').onclick = () => { if (pasosF.children.length < 10) { pasosF.insertAdjacentHTML('beforeend', pasoForm()); refrescar(); } };
+  $('fl-cancelar').onclick = () => { caja.innerHTML = ''; };
+  refrescar();
+  $('fl-form').onsubmit = async e => {
+    e.preventDefault();
+    const fm = e.target, val = n => fm.querySelector(`[name="${n}"]`).value;
+    const cuerpo = { nombre: val('nombre'), operacion: val('operacion'), objetivo: val('objetivo'), desde: val('desde'),
+      hasta: val('hasta'), notas: val('notas'),
+      pasos: [...pasosF.querySelectorAll('.paso-f')].map(t => {
+        const esSms = t.querySelector('[name="canal"]').value === 'SMS';
+        const crear = t.querySelector('.crear-op input').checked && !esSms;
+        const oper = t.querySelector('.oper-op input').checked && !esSms;
+        const v = n => t.querySelector(`[name="${n}"]`).value;
+        let extra = {};
+        try { extra = JSON.parse(t.dataset.extra || '{}'); } catch (e) { extra = {}; }
+        return { ...extra, nombre: v('nombre'), canal: v('canal'), que_hacer: v('que_hacer'), crear,
+          codigo: v('codigo'), hora: v('hora'), lineas: v('lineas'), telefono: v('telefono'), fuente: v('fuente'), consulta: v('consulta'),
+          campanas: crear || oper || esSms ? '' : v('campanas'), buscar: crear || oper || esSms ? '' : v('buscar'),
+          destino_operacion: oper, mensaje: esSms ? v('mensaje') : '', proveedor: esSms ? v('proveedor') : '',
+          ramas: [...t.querySelectorAll('.rama-f')].map(rf => ({
+            resultados: [...rf.querySelectorAll('.chips .on')].map(b => b.dataset.res),
+            destino: rf.querySelector('[name="destino"]').value })) };
+      }) };
+    try {
+      const r = await fetch('/api/flujos' + (editar ? '/' + f.id : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      iniciar();
+    } catch (err) { $('fl-err').textContent = err.message || err; }
+  };
+  caja.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// Lo que le falta a la ruedita para este flujo (no impide guardarlo; sí impedirá «Activar»).
+function avisoFaltan(faltan) {
+  if (!faltan || !faltan.length) return '';
+  setTimeout(() => document.querySelectorAll('[data-abrir-ajustes]').forEach(b => { b.onclick = () => formAjustes(); }));
+  return `<div class="fl-falta"><b><i class="fas fa-gear"></i> Para activar este flujo falta llenar en Ajustes:</b>
+    <ul>${faltan.map(x => `<li>${esc(x)}</li>`).join('')}</ul><button type="button" data-abrir-ajustes>Abrir Ajustes</button></div>`;
+}
+
+// ---------- ⚙️ Ajustes de Flujos, la «ruedita» (solo Admin) ----------
+// Skill, campaña predictivo destino (puente), líneas, reintentos, remarcado y código corto por operación
+// (y por operador solo donde haga falta) + horas de los pasos, % de control y minutos del puente.
+// Se guarda en app.db (AjusteFlujos); las recetas leen de aquí. No llama a EstaQ: la skill se escribe.
+async function formAjustes() {
+  const caja = $('fl-form-caja');
+  caja.innerHTML = '<div class="panel"><p class="fl-aviso"><i class="fas fa-spinner fa-spin"></i> Leyendo ajustes…</p></div>';
+  let d;
+  try { d = await api('/api/flujos/ajustes'); } catch (e) { caja.innerHTML = `<div class="panel"><p class="err">${esc(e.message || e)}</p></div>`; return; }
+  const a = d.ajustes, g = a.general;
+  const num = (cls, v, min, max, extra = '') => `<input type="number" class="form-control form-control-sm" data-k="${cls}" min="${min}" max="${max}" value="${esc(v ?? '')}" ${extra}>`;
+  const txt = (cls, v, ph, extra = '') => `<input class="form-control form-control-sm ${extra}" data-k="${cls}" value="${esc(v || '')}" placeholder="${esc(ph)}">`;
+  const celdas = x => `<td>${txt('codigo', x.codigo, 'código')}</td><td>${txt('skill', x.skill, 'número')}</td>
+    <td>${txt('campana_destino', x.campana_destino, 'ID EstaQ', 'aj-largo')}</td><td>${num('lineas', x.lineas, 1, MAX_LINEAS)}</td>
+    <td>${num('reintentos', x.reintentos, 0, 10)}</td><td>${num('remarcado_min', x.remarcado_min, 1, 120)}</td>`;
+  const cab = `<th>Código</th><th>Skill</th><th>Predictivo destino (puente)</th><th>Líneas</th><th>Reintentos</th><th>Remarcar (min)</th>`;
+  const filaOp = op => { const x = a.operaciones[op];
+    return `<tr data-op="${esc(op)}" class="${x.activa ? '' : 'off'}"><td><label style="display:flex;gap:6px;align-items:center;margin:0">
+      <input type="checkbox" data-k="activa" ${x.activa ? 'checked' : ''}> <b>${esc(d.nombres[op] || op)}</b></label></td>${celdas(x)}</tr>`; };
+  const filaOpr = (nombre = '', x = { operacion: 'SATELITES', codigo: '', skill: '', campana_destino: '', lineas: a.operaciones.SATELITES.lineas,
+      reintentos: a.operaciones.SATELITES.reintentos, remarcado_min: a.operaciones.SATELITES.remarcado_min }) =>
+    `<tr data-opr><td>${txt('operador', nombre, 'QNT_COBRO', 'aj-largo')}</td>
+      <td><select class="form-control form-control-sm" data-k="operacion">${d.operaciones.map(o => `<option value="${esc(o)}" ${o === x.operacion ? 'selected' : ''}>${esc(d.nombres[o] || o)}</option>`).join('')}</select></td>
+      ${celdas(x)}<td><button type="button" class="btn btn-link btn-sm" data-quitar title="Quitar"><i class="fas fa-xmark"></i></button></td></tr>`;
+  caja.innerHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-gear"></i> Ajustes de Flujos</h3></div>
+    <p class="rc-desc">Lo que las recetas ponen solas en cada flujo. Se llena una vez; si algo falta, el flujo lo dice. No carga ni crea nada.</p>
+    <div class="aj-h">Generales</div>
+    <div class="rc-fila" id="aj-general">
+      <label>Paso de la mañana<input type="time" class="form-control form-control-sm" data-k="hora_inicio" value="${esc(g.hora_inicio)}"></label>
+      <label>Segunda ola<input type="time" class="form-control form-control-sm" data-k="hora_segunda" value="${esc(g.hora_segunda)}"></label>
+      <label>Por debajo (máquinas)<input type="time" class="form-control form-control-sm" data-k="hora_por_debajo" value="${esc(g.hora_por_debajo)}"></label>
+      <label>% de control (no se carga)${num('control_pct', g.control_pct, 0, 50)}</label>
+      <label>Puente cada (min)${num('puente_min', g.puente_min, 1, 60)}</label>
+    </div>
+    <div class="aj-h">Por operación</div>
+    <div class="tbl-wrap"><table class="aj-tabla" id="aj-ops"><thead><tr><th>Operación</th>${cab}</tr></thead>
+      <tbody>${d.operaciones.map(filaOp).join('')}</tbody></table></div>
+    <div class="aj-h">Por operador <small style="text-transform:none;letter-spacing:0;font-weight:400">(solo si ese operador tiene su propia skill o campaña; si no, usa la de su operación)</small></div>
+    <div class="tbl-wrap"><table class="aj-tabla" id="aj-oprs"><thead><tr><th>Operador</th><th>Operación</th>${cab}<th></th></tr></thead>
+      <tbody>${Object.entries(a.operadores).map(([n, x]) => filaOpr(n, x)).join('')}</tbody></table></div>
+    <div><button type="button" class="btn btn-outline-secondary btn-sm" id="aj-mas"><i class="fas fa-plus"></i> Operador</button></div>
+    <p class="err" id="aj-err" style="color:var(--critical)"></p>
+    <div><button type="button" class="btn btn-primary btn-sm" id="aj-ok">Guardar ajustes</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="aj-cancelar">Cerrar</button>
+      <span class="aj-pie">${d.actualizado ? `Último cambio: ${esc(d.actualizado)}${d.usuario ? ' · ' + esc(d.usuario) : ''}` : 'Todavía sin guardar: son los valores por defecto.'}</span></div></div>`;
+  const quitar = () => caja.querySelectorAll('[data-quitar]').forEach(b => { b.onclick = () => b.closest('tr').remove(); });
+  quitar();
+  caja.querySelectorAll('#aj-ops [data-k="activa"]').forEach(c => { c.onchange = () => c.closest('tr').classList.toggle('off', !c.checked); });
+  $('aj-mas').onclick = () => { $('aj-oprs').querySelector('tbody').insertAdjacentHTML('beforeend', filaOpr()); quitar(); };
+  $('aj-cancelar').onclick = () => { caja.innerHTML = ''; };
+  const leer = tr => Object.fromEntries([...tr.querySelectorAll('[data-k]')].map(el => [el.dataset.k, el.type === 'checkbox' ? el.checked : el.value.trim()]));
+  $('aj-ok').onclick = async () => {
+    $('aj-err').textContent = '';
+    const datos = { general: leer($('aj-general')),
+      operaciones: Object.fromEntries([...caja.querySelectorAll('#aj-ops tr[data-op]')].map(tr => [tr.dataset.op, leer(tr)])),
+      operadores: [...caja.querySelectorAll('#aj-oprs tr[data-opr]')].map(leer).filter(x => x.operador) };
+    try {
+      const r = await fetch('/api/flujos/ajustes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      await formAjustes();   // vuelve a pintar con «Último cambio: …»
+      $('aj-err').insertAdjacentHTML('beforebegin', '<p class="fl-aviso" style="color:var(--good)"><i class="fas fa-check"></i> Guardado.</p>');
+    } catch (e) { $('aj-err').textContent = e.message || e; }
+  };
+  caja.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ---------- recetas (solo Admin) ----------
+// Escoge receta, operación, segmento y líneas → el servidor arma el flujo (no guarda) → se ve el diagrama
+// y «Revisar y guardar» lo abre en el formulario de siempre.
+function formReceta() {
+  const caja = $('fl-form-caja');
+  const ops = OPERACIONES.filter(o => o !== 'OTRA');
+  caja.innerHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-wand-magic-sparkles"></i> Nuevo flujo desde receta</h3></div>
+    <div class="rc-fila">
+      <label>Receta<select class="form-control form-control-sm" id="rc-receta">${RECETAS.map(r => `<option value="${esc(r.clave)}">${esc(r.nombre)}</option>`).join('')}</select></label>
+      <label>Operación<select class="form-control form-control-sm" id="rc-op">${ops.filter(o => o !== 'TODAS').map(o => `<option>${esc(o)}</option>`).join('')}
+        <option value="TODAS">Todas las operaciones (una consulta, una campaña por operación)</option></select></label>
+      <label>Segmento<select class="form-control form-control-sm" id="rc-seg"></select></label>
+      <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" id="rc-lineas" placeholder="las de Ajustes"></label>
+    </div>
+    <p class="rc-desc" id="rc-desc"></p>
+    <p class="err" id="rc-err" style="color:var(--critical)"></p>
+    <div id="rc-falta"></div>
+    <div id="rc-vista"></div>
+    <div><button type="button" class="btn btn-primary btn-sm" id="rc-seguir" disabled>Revisar y guardar</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="rc-cancelar">Cancelar</button></div></div>`;
+  let armado = null, turno = 0;
+  const receta = () => RECETAS.find(r => r.clave === $('rc-receta').value);
+  function segmentos() {
+    const r = receta();
+    $('rc-seg').innerHTML = r.segmentos.map(s => `<option value="${esc(s.clave)}">${esc(s.nombre)} · ${esc(s.detalle)}</option>`).join('');
+    $('rc-desc').textContent = r.descripcion;
+  }
+  async function armar() {
+    const t = ++turno;
+    $('rc-err').textContent = ''; $('rc-seguir').disabled = true;
+    try {
+      const r = await fetch('/api/flujos/receta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ receta: $('rc-receta').value, operacion: $('rc-op').value, segmento: $('rc-seg').value, lineas: $('rc-lineas').value }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      if (t !== turno) return;
+      armado = j.flujo;
+      $('rc-falta').innerHTML = avisoFaltan(armado.faltan) + (armado.rutas_puente ? `<p class="rc-desc"><i class="fas fa-route"></i> El puente manda a cada cliente
+        al predictivo de su operación: ${armado.rutas_puente.length ? armado.rutas_puente.map(r => `${esc(r.clave)} → #${esc(r.campana)}`).join(' · ') : 'todavía ninguna tiene campaña destino en Ajustes'}.</p>` : '');
+      const vista = $('rc-vista');
+      vista.innerHTML = `<h4 style="margin:6px 0">${esc(armado.nombre)}</h4><div class="fl-lienzo"><svg class="fl-svg"></svg><div class="fl-cols">
+        ${armado.pasos.map((p, i) => pasoHtml(armado, p, i, { vista: true })).join('')}</div></div>`;
+      requestAnimationFrame(() => flechas(vista));
+      $('rc-seguir').disabled = false;
+    } catch (e) { if (t === turno) { $('rc-err').textContent = e.message || e; $('rc-vista').innerHTML = ''; } }
+  }
+  $('rc-receta').onchange = () => { segmentos(); armar(); };
+  ['rc-op', 'rc-seg', 'rc-lineas'].forEach(id => { $(id).onchange = armar; });
+  $('rc-cancelar').onclick = () => { caja.innerHTML = ''; };
+  $('rc-seguir').onclick = () => { if (armado) formulario(armado, 'Revisar flujo de la receta'); };
+  segmentos(); armar();
+  caja.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// Copiar a otra operación: el servidor lo guarda como flujo nuevo y se abre para editarlo.
+function copiar(f) {
+  const caja = $('fl-form-caja');
+  const ops = OPERACIONES.filter(o => !['OTRA', 'TODAS', f.operacion].includes(o));
+  caja.innerHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-copy"></i> Copiar «${esc(f.nombre)}» a otra operación</h3></div>
+    <div class="rc-fila"><label>Operación<select class="form-control form-control-sm" id="cp-op">${ops.map(o => `<option>${esc(o)}</option>`).join('')}</select></label></div>
+    <p class="rc-desc">Se copian los pasos, las horas y las ramas. Los IDs de campaña no se copian (son de ${esc(f.operacion || 'la otra operación')}): esos pasos quedan para que Omnic cree la campaña o buscan la campaña por su código.</p>
+    <p class="err" id="cp-err" style="color:var(--critical)"></p>
+    <div><button type="button" class="btn btn-primary btn-sm" id="cp-ok">Copiar</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="cp-cancelar">Cancelar</button></div></div>`;
+  $('cp-cancelar').onclick = () => { caja.innerHTML = ''; };
+  $('cp-ok').onclick = async () => {
+    try {
+      const r = await fetch(`/api/flujos/${f.id}/copiar`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operacion: $('cp-op').value }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      await iniciar();
+      if (j.avisos && j.avisos.length) {
+        $('fl-form-caja').innerHTML = `<div class="panel"><p class="fl-aviso"><i class="fas fa-circle-info"></i> Copiado. Falta: ${j.avisos.map(esc).join(' ')}</p></div>`;
+      }
+      document.querySelector(`[data-flujo="${j.flujo.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) { $('cp-err').textContent = e.message || e; }
+  };
+  caja.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+if ($('btn-receta')) $('btn-receta').addEventListener('click', () => formReceta());
+if ($('btn-nuevo')) $('btn-nuevo').addEventListener('click', () => formulario());
+if ($('btn-ajustes')) $('btn-ajustes').addEventListener('click', () => formAjustes());
+$('btn-refrescar').addEventListener('click', () => iniciar());
+iniciar();
+})();
+</script>
+{% endblock %}

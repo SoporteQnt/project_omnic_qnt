@@ -1,0 +1,786 @@
+{% extends "layouts/adminlte.html" %}
+
+{# Programaciones › Centro de control (bcrodriguez 22/12/2026): lo de HOY de programaciones y puentes en
+   una sola vista, por operación y operador. Arriba lo de siempre (pestañas de operación, operador, Ver
+   Todo/Programaciones/Puentes, canal, PC, tarjetas de resumen) y abajo cuatro formas de mirarlo: Resumen
+   (necesita atención + por operación), Acordeón (operación › operador › cada cosa), Línea del día (las
+   horas de 07 a 19) y Bandeja (atención / pasando / faltan / listo). Datos: /api/programaciones/centro
+   (lo mismo de General y de Puente en vivo, con la operación de cada uno: centro_control.py). Las
+   acciones son las de esas páginas: Reenviar, Pausar/Reanudar…, Correr el puente y las órdenes a otro PC. #}
+
+{% block title %}Centro de control{% endblock %}
+{% block page_title %}Centro de control{% endblock %}
+{% block page_subtitle %}Qué corrió hoy, qué no y por qué, por operación y operador: programaciones y puentes juntos{% endblock %}
+
+{% block extra_css %}
+<style>
+  .cc-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: var(--sp-3); margin-bottom: var(--sp-3); }
+  .cc-cab h2 { margin: 0; font-size: var(--fs-2xl); font-weight: var(--fw-black); color: var(--text); }
+  .cc-cab .cc-sub { font-size: var(--fs-sm); color: var(--text-2); margin-top: 2px; }
+  .cc-mono { font-family: var(--font-mono); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+  .cc-s { font-size: var(--fs-xs); color: var(--text-2); }
+  .cc-muted { color: var(--text-3); }
+
+  /* Pestañas de operación */
+  .cc-tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin-bottom: var(--sp-3); }
+  .cc-tab { font: inherit; border: 0; background: transparent; padding: 10px 14px; font-weight: var(--fw-bold); color: var(--text-2);
+            cursor: pointer; display: flex; gap: 8px; align-items: center; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+  .cc-tab:hover { color: var(--text); }
+  .cc-tab.on { color: var(--primary-700); border-bottom-color: var(--primary-600); }
+  .cc-bad { background: var(--danger-fg); color: var(--text-on-primary); border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: var(--fw-black); padding: 0 7px; }
+  .cc-bad.amb { background: var(--warning-fg); }
+
+  /* Filtros */
+  .cc-filtros { display: flex; flex-direction: column; gap: 8px; margin-bottom: var(--sp-4); }
+  .cc-fila { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .cc-lbl { font-size: var(--fs-xs); font-weight: var(--fw-bold); color: var(--text-2); min-width: 64px; text-transform: uppercase; letter-spacing: .04em; }
+  .cc-lbl.sep { margin-left: 12px; min-width: 0; }
+  .cc-pill { font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); border: 1px solid var(--border); background: var(--surface);
+             color: var(--text); border-radius: var(--r-pill); padding: 4px 12px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+  .cc-pill.on { background: var(--primary-50); border-color: var(--primary-600); color: var(--primary-700); }
+  .cc-pill.fuerte.on { background: var(--primary-600); color: var(--text-on-primary); }
+  .cc-seg { display: inline-flex; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-md); padding: 2px; }
+  .cc-seg button { font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-bold); border: 0; background: transparent; color: var(--text-2);
+                   border-radius: var(--r-sm); padding: 4px 12px; cursor: pointer; }
+  .cc-seg button.on { background: var(--surface); color: var(--primary-700); box-shadow: var(--shadow-sm); }
+
+  /* Tarjetas de resumen */
+  .cc-tarjetas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(520px, 100%), 1fr)); gap: var(--sp-4); margin-bottom: var(--sp-4); }
+  .cc-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
+  .cc-sum { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .cc-sum-cab { display: flex; justify-content: space-between; align-items: center; font-weight: var(--fw-black); }
+  .cc-cajas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .cc-caja { border-radius: var(--r-md); padding: 10px 12px; }
+  .cc-caja b { display: block; font-size: var(--fs-kpi); line-height: var(--lh-kpi); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; }
+  .cc-caja span { font-size: var(--fs-xs); font-weight: var(--fw-bold); }
+  .t-ok { background: var(--success-bg); color: var(--success-fg); }
+  .t-mal { background: var(--danger-bg); color: var(--danger-fg); }
+  .t-amb { background: var(--warning-bg); color: var(--warning-fg); }
+  .t-info { background: var(--info-bg); color: var(--info-fg); }
+  .t-gris { background: var(--surface-2); color: var(--text-2); }
+
+  .cc-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--r-pill); font-size: var(--fs-xs);
+             font-weight: var(--fw-bold); white-space: nowrap; }
+  .cc-tipo { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); }
+  .cc-avisos { background: var(--warning-bg); color: var(--warning-fg); border: 1px solid var(--warning-border); border-radius: var(--r-md);
+               padding: 8px 12px; font-size: var(--fs-sm); margin-bottom: var(--sp-3); }
+
+  /* Selector de vista */
+  .cc-vistas { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: var(--sp-3); }
+  .cc-vistas h3 { margin: 0; font-size: var(--fs-lg); font-weight: var(--fw-black); }
+
+  /* Paneles y tablas */
+  .cc-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; margin-bottom: var(--sp-4); min-width: 0; }
+  .cc-ph { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .cc-ph b { font-size: var(--fs-md); }
+  .cc-panel.mal { border-color: var(--danger-border); }
+  .cc-panel.mal .cc-ph { background: var(--danger-bg); color: var(--danger-fg); }
+  .cc-bien { padding: 12px 16px; display: flex; gap: 10px; align-items: center; background: var(--success-bg); border: 1px solid var(--success-border);
+             border-radius: var(--r-lg); margin-bottom: var(--sp-4); }
+  .cc-t { width: 100%; font-size: var(--fs-sm); border-collapse: separate; border-spacing: 0; }
+  .cc-t th { text-align: left; font-size: var(--fs-xs); font-weight: var(--fw-bold); letter-spacing: .04em; text-transform: uppercase; color: var(--text-2);
+             padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); white-space: nowrap; }
+  .cc-t td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .cc-t tbody tr:last-child td { border-bottom: 0; }
+  .cc-t tbody tr:hover td { background: var(--surface-2); }
+  .cc-t .min { min-width: 900px; }
+  .cc-nom { font-weight: var(--fw-bold); color: var(--text); cursor: pointer; }
+  .cc-nom:hover { text-decoration: underline; }
+  .cc-pb { display: inline-flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--n-200); width: 120px; vertical-align: middle; }
+  .cc-pb span { display: block; height: 100%; }
+  .pb-ok { background: var(--success-fg); } .pb-sin { background: var(--n-400); } .pb-mal { background: var(--danger-fg); } .pb-amb { background: var(--warning-fg); }
+  .cc-dos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(520px, 100%), 1fr)); gap: var(--sp-4); align-items: start; }
+  .cc-turnos { display: flex; flex-wrap: wrap; gap: 4px; }
+
+  /* Acordeón */
+  .cc-acc { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); margin-bottom: 8px; overflow: hidden; }
+  .cc-acc > button { font: inherit; width: 100%; border: 0; background: transparent; text-align: left; cursor: pointer; padding: 12px 16px;
+                     display: grid; grid-template-columns: 20px minmax(140px, 1.3fr) minmax(170px, 1.4fr) 1fr 1fr minmax(130px, 1fr); gap: 12px; align-items: center; }
+  .cc-acc > button:hover { background: var(--surface-2); }
+  .cc-acc-cuerpo { border-top: 1px solid var(--border); padding: 12px 16px; display: flex; flex-direction: column; gap: 14px; background: var(--bg); }
+  .cc-oper { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; }
+  .cc-oper b { font-size: var(--fs-sm); }
+  .cc-it { display: grid; grid-template-columns: 72px minmax(180px, 1.6fr) minmax(120px, .9fr) minmax(160px, 1.6fr) 60px 120px; gap: 10px; align-items: center;
+           background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 8px 12px; margin-bottom: 6px; font-size: var(--fs-sm); }
+  .cc-it.mal { border-color: var(--danger-border); background: var(--danger-bg); }
+  @media (max-width: 900px) { .cc-acc > button, .cc-it { grid-template-columns: 1fr 1fr; } }
+
+  /* Línea del día */
+  .cc-linea { min-width: 980px; }
+  .cc-row { display: grid; grid-template-columns: 280px 1fr 170px; gap: 12px; align-items: center; padding: 5px 16px; border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
+  .cc-row.op { background: var(--surface-2); font-weight: var(--fw-black); cursor: pointer; }
+  .cc-row.oper { font-weight: var(--fw-bold); color: var(--text-2); }
+  .cc-row .lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cc-tr { position: relative; height: 22px; }
+  .cc-tr .hr { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--border); }
+  .cc-tr .now { position: absolute; top: -4px; bottom: -4px; border-left: 2px solid var(--primary-600); z-index: 2; }
+  .cc-tr .d { position: absolute; top: 5px; width: 12px; height: 12px; border-radius: 50%; margin-left: -6px; border: 2px solid var(--surface); z-index: 1; cursor: pointer; }
+  .cc-tr .b { position: absolute; top: 8px; height: 6px; border-radius: 3px; }
+  .cc-tr .b.ya { background: var(--primary-600); } .cc-tr .b.va { background: var(--primary-100); } .cc-tr .b.err { background: var(--danger-fg); }
+  .d.ok { background: var(--success-fg); } .d.sin { background: var(--n-400); } .d.mal { background: var(--danger-fg); } .d.amb { background: var(--warning-fg); }
+  .d.fal { background: var(--surface); border-color: var(--primary-600); } .d.run { background: var(--primary-600); }
+  .cc-horas { display: flex; justify-content: space-between; }
+  .cc-ley { display: flex; flex-wrap: wrap; gap: 14px; padding: 10px 16px; font-size: var(--fs-xs); color: var(--text-2); }
+  .cc-ley span { display: inline-flex; gap: 6px; align-items: center; }
+  .cc-ley i.d { position: static; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0; }
+
+  /* Bandeja */
+  .cc-bandeja { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap: var(--sp-3); align-items: start; }
+  .cc-col { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .cc-col-cab { display: flex; justify-content: space-between; font-weight: var(--fw-black); padding: 2px 4px; }
+  .cc-col.mal { background: var(--danger-bg); border-color: var(--danger-border); }
+  .cc-tj { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; font-size: var(--fs-sm); }
+  .cc-tj-cab { display: flex; justify-content: space-between; gap: 6px; }
+
+  /* Detalle */
+  .cc-fondo { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: var(--z-modal); display: none; justify-content: flex-end; }
+  .cc-fondo.activo { display: flex; }
+  .cc-det { width: min(560px, 100%); height: 100%; background: var(--surface); box-shadow: var(--shadow-lg); overflow-y: auto; padding: 18px 20px;
+            display: flex; flex-direction: column; gap: 12px; }
+  .cc-det h4 { margin: 0; font-size: var(--fs-xl); font-weight: var(--fw-black); }
+  .cc-det dl { display: grid; grid-template-columns: 130px 1fr; gap: 6px 10px; margin: 0; font-size: var(--fs-sm); }
+  .cc-det dt { color: var(--text-2); font-weight: var(--fw-semibold); }
+  .cc-det dd { margin: 0; word-break: break-word; }
+  .cc-acciones { display: flex; flex-wrap: wrap; gap: 6px; }
+
+  .cc-toasts { position: fixed; right: 16px; top: 72px; z-index: var(--z-toast); display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
+  .cc-toast { padding: 10px 14px; border-radius: var(--r-md); box-shadow: var(--shadow-md); font-size: var(--fs-sm); border: 1px solid var(--border); background: var(--surface); }
+  .cc-toast.success { background: var(--success-bg); color: var(--success-fg); border-color: var(--success-border); }
+  .cc-toast.danger { background: var(--danger-bg); color: var(--danger-fg); border-color: var(--danger-border); }
+  .cc-toast.warning { background: var(--warning-bg); color: var(--warning-fg); border-color: var(--warning-border); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="cc-cab">
+  <div>
+    <h2 id="ccTitulo">Hoy</h2>
+    <div class="cc-sub" id="ccSub">Cargando…</div>
+  </div>
+  <div class="d-flex" style="gap:8px">
+    <a class="btn btn-sm btn-outline-secondary" href="/programaciones/general"><i class="fas fa-list-check mr-1"></i>General</a>
+    <a class="btn btn-sm btn-outline-secondary" href="/programaciones/horarios"><i class="fas fa-clock mr-1"></i>Horarios</a>
+    <a class="btn btn-sm btn-outline-secondary" href="/ivr/puente"><i class="fas fa-bridge mr-1"></i>Puentes</a>
+    <button class="btn btn-sm btn-primary" id="ccActualizar" type="button"><i class="fas fa-rotate mr-1"></i>Actualizar</button>
+  </div>
+</div>
+
+<div id="ccAvisos"></div>
+<div class="cc-tabs" id="ccTabs" role="tablist" aria-label="Operación"></div>
+
+<div class="cc-filtros">
+  <div class="cc-fila" id="ccOperadores" hidden></div>
+  <div class="cc-fila">
+    <span class="cc-lbl">Ver</span>
+    <div class="cc-seg" id="ccTipo">
+      <button type="button" data-tipo="todo" class="on">Todo</button><button type="button" data-tipo="prog">Programaciones</button><button type="button" data-tipo="puente">Puentes</button>
+    </div>
+    <span class="cc-lbl sep">Canal</span><span id="ccCanales" class="cc-fila"></span>
+    <span class="cc-lbl sep">PC</span><span id="ccPcs" class="cc-fila"></span>
+  </div>
+</div>
+
+<div class="cc-tarjetas" id="ccTarjetas"></div>
+
+<div class="cc-vistas">
+  <h3 id="ccVistaTitulo"></h3>
+  <div class="cc-seg" id="ccVistas">
+    <button type="button" data-vista="resumen"><i class="fas fa-gauge mr-1"></i>Resumen</button>
+    <button type="button" data-vista="acordeon"><i class="fas fa-layer-group mr-1"></i>Acordeón</button>
+    <button type="button" data-vista="linea"><i class="fas fa-timeline mr-1"></i>Línea del día</button>
+    <button type="button" data-vista="bandeja"><i class="fas fa-table-columns mr-1"></i>Bandeja</button>
+  </div>
+</div>
+<div id="ccVista"><div class="cc-muted p-3">Cargando…</div></div>
+
+<div class="cc-fondo" id="ccFondo"><div class="cc-det" id="ccDet" role="dialog" aria-modal="true"></div></div>
+<div class="cc-toasts" id="ccToasts"></div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const ES_ADMIN = {{ 'true' if usuario_actual and usuario_actual.perfil == 'admin' else 'false' }};
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const nf = n => Number(n || 0).toLocaleString('es-CO');
+
+  const OPS = [['todas', 'Todas'], ['DIGITAL', 'Digital'], ['RBK', 'RBK'], ['JURIDICO', 'Jurídico'], ['RECAUDO', 'Recaudo'],
+               ['MANTENIMIENTO', 'Mantenimiento'], ['SATELITES', 'Satélites'], ['OTROS', 'Otros']];
+  const NOMBRE_OP = Object.fromEntries(OPS);
+  const CANALES = [['todos', 'Todos'], ['marcador', 'Marcador'], ['robot', 'Robot'], ['sms', 'SMS'], ['email', 'Email']];
+  const NOMBRE_CANAL = { marcador: 'Marcador', robot: 'Robot', sms: 'SMS', email: 'Email', puente: 'Puente EstaQ' };
+  const MALOS = ['fallo', 'no_corrio', 'atrasado', 'parcial'];
+  const TURNO = {
+    corrio: ['t-ok', 'Corrió', 'ok'], parcial: ['t-amb', 'Parcial', 'amb'], sin_clientes: ['t-gris', 'Sin clientes', 'sin'],
+    fallo: ['t-mal', 'Falló', 'mal'], no_corrio: ['t-mal', 'No corrió', 'mal'], atrasado: ['t-amb', 'Atrasado', 'amb'],
+    pendiente: ['t-info', 'Falta', 'fal'], corriendo: ['t-info', 'Corriendo', 'run']
+  };
+  const VISTAS = { resumen: 'Resumen', acordeon: 'Acordeón: operación › operador', linea: 'Línea del día', bandeja: 'Bandeja del día' };
+  const SIN_OPERADOR = 'Sin operador';
+
+  const est = { op: 'todas', opr: 'todos', tipo: 'todo', canal: 'todos', pc: 'todos',
+                vista: localStorage.getItem('ccVista') || 'resumen', abiertos: new Set() };
+  if (!VISTAS[est.vista]) est.vista = 'resumen';
+  let datos = null, items = [], ahoraHM = '', ventana = ['07:00', '19:00'], cargadoEn = 0;
+
+  // ───────────── avisos ─────────────
+  function showToast(message, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
+    const t = document.createElement('div');
+    t.className = 'cc-toast ' + (type || '');
+    t.textContent = message;
+    $('ccToasts').appendChild(t);
+    setTimeout(() => t.remove(), type === 'danger' ? 12000 : 6000);
+  }
+  async function leerJson(resp) {
+    const texto = await resp.text();
+    let d;
+    try { d = JSON.parse(texto); } catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}). Revisa la consola de la app.`); }
+    if (d.success === false || d.ok === false) throw new Error(d.message || d.error || 'Error');
+    if (!resp.ok) throw new Error(d.message || d.error || `HTTP ${resp.status}`);
+    return d;
+  }
+  const post = (url, cuerpo) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo || {}) });
+
+  // ───────────── armar los elementos de hoy ─────────────
+  const minutos = hm => { const m = String(hm || '').match(/(\d{1,2}):(\d{2})/); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+
+  function progItem(p) {
+    const ts = p.turnos || [];
+    const malos = ts.filter(t => MALOS.includes(t.estado));
+    const pend = ts.filter(t => t.estado === 'pendiente');
+    const corriendo = ts.some(t => t.estado === 'corriendo');
+    const ult = [...ts].reverse().find(t => t.estado !== 'pendiente');
+    const grupo = malos.length ? 'atencion' : corriendo ? 'pasando' : pend.length ? 'falta' : 'listo';
+    const peor = malos.find(t => t.estado !== 'atrasado') || malos[0];
+    const ref = peor || ult || pend[0] || ts[0];
+    const [cl, txt] = TURNO[ref.estado] || ['t-gris', ref.estado];
+    return {
+      k: 'p|' + (p.clave || p.canal + ':' + p.id), tipo: 'prog', src: p, nombre: p.nombre || '(sin nombre)', canal: p.canal,
+      ops: p.operaciones || ['OTROS'], opers: p.operadores || {}, pc: p.copia || '', propia: !!p.propia, grupo,
+      chipCl: cl, chipTxt: txt + (ref.estado !== 'pendiente' && ts.length > 1 ? ' ' + ref.hora : ''),
+      motivo: peor ? (peor.motivo || '') : ult ? (ult.motivo || (ult.total != null ? `${nf(ult.total)} ${p.canal === 'marcador' ? 'cargados' : 'enviados'}` : '')) : `Programada para las ${pend[0]?.hora || ''}`,
+      hora: (peor || ult || pend[0] || {}).hora || '', proxima: pend[0]?.hora || '',
+      clientes: ts.reduce((s, t) => s + (t.estado === 'corrio' || t.estado === 'parcial' ? Number(t.total || 0) : 0), 0),
+      turnos: ts, malos, sub: `${NOMBRE_CANAL[p.canal] || p.canal} · ${ts.map(t => t.hora).join(', ')}`
+    };
+  }
+
+  function puenteItem(p) {
+    const ini = p.hora_inicio || '00:00', fin = p.hora_fin || '23:59';
+    const enVentana = ini <= ahoraHM && ahoraHM < fin;
+    let grupo, cl, txt;
+    if (!p.activo) { grupo = 'listo'; cl = 't-gris'; txt = 'Pausado'; }
+    else if (p.ultimo_error) { grupo = 'atencion'; cl = 't-mal'; txt = 'Con error'; }
+    else if (p.corriendo) { grupo = 'pasando'; cl = 't-info'; txt = 'En una vuelta'; }
+    else if (enVentana) { grupo = 'pasando'; cl = 't-info'; txt = 'Pasando'; }
+    else if (ahoraHM < ini) { grupo = 'falta'; cl = 't-info'; txt = 'Empieza ' + ini; }
+    else { grupo = 'listo'; cl = 't-ok'; txt = 'Terminó hoy'; }
+    const cada = p.cada_minutos ? `cada ${p.cada_minutos} min` : '';
+    return {
+      k: 'u|' + (p.copia || '') + '|' + p.id, tipo: 'puente', src: p, nombre: p.nombre || `Puente #${p.id}`, canal: 'puente',
+      ops: p.operaciones || ['OTROS'], opers: p.operadores || {}, pc: p.copia || '', propia: !!p.propia, grupo,
+      chipCl: cl, chipTxt: txt, enVentana, ini, fin,
+      motivo: p.ultimo_error || p.resumen_vuelta || `${nf(p.enviados_hoy)} pasados hoy`,
+      hora: (p.ultima_vuelta || '').slice(11, 16), proxima: p.activo && enVentana ? String(p.proxima || '').slice(0, 5) : '',
+      clientes: Number(p.enviados_hoy || 0),
+      sub: `${p.fuente === 'consulta' ? 'Consulta' : 'EstaQ'} · ${cada}${p.destino_texto ? ' · → ' + p.destino_texto : ''}`
+    };
+  }
+
+  function armar(d) {
+    ahoraHM = String(d.ahora || '').slice(0, 5);
+    ventana = (d.hoy && d.hoy.ventana) || ['07:00', '19:00'];
+    items = [];
+    for (const p of d.programaciones || []) if ((p.turnos || []).length) items.push(progItem(p));
+    // Pausados que hoy no pasaron a nadie no se muestran: no son de hoy.
+    for (const p of d.puentes || []) if (p.activo || Number(p.enviados_hoy || 0) > 0) items.push(puenteItem(p));
+  }
+
+  // ───────────── filtros ─────────────
+  const operadoresDe = (it, op) => (it.opers[op] && it.opers[op].length) ? it.opers[op] : [SIN_OPERADOR];
+  const pasaBase = it => (est.tipo === 'todo' || est.tipo === it.tipo)
+    && (est.canal === 'todos' || it.canal === est.canal || (it.canal === 'puente' && est.canal === 'marcador'))
+    && (est.pc === 'todos' || it.pc === est.pc);
+  const enOp = (it, op) => op === 'todas' || it.ops.includes(op);
+  const pasa = it => pasaBase(it) && enOp(it, est.op)
+    && (est.op === 'todas' || est.opr === 'todos' || operadoresDe(it, est.op).includes(est.opr));
+  const visibles = () => items.filter(pasa);
+  const alcance = () => est.op === 'todas' ? 'todas las operaciones'
+    : NOMBRE_OP[est.op] + (est.opr !== 'todos' ? ' › ' + est.opr : '');
+
+  function operadoresDeOp(op) {
+    const cuenta = {};
+    for (const it of items.filter(it => pasaBase(it) && enOp(it, op)))
+      for (const o of operadoresDe(it, op)) cuenta[o] = (cuenta[o] || 0) + 1;
+    return cuenta;
+  }
+
+  // ───────────── pintar ─────────────
+  function chip(cl, txt) { return `<span class="cc-chip ${cl}">${esc(txt)}</span>`; }
+  const tipoChip = it => `<span class="cc-chip cc-tipo">${it.tipo === 'prog' ? 'Prog.' : 'Puente'}</span>`;
+  const operTexto = it => {
+    const ops = est.op === 'todas' ? it.ops : [est.op];
+    return ops.map(o => NOMBRE_OP[o] + (it.opers[o] && it.opers[o].length ? ' › ' + it.opers[o].join(', ') : '')).join(' · ');
+  };
+  const pcTexto = it => it.propia ? 'este PC' : it.pc;
+
+  function accionPrincipal(it, clase) {
+    if (!ES_ADMIN) return '';
+    if (it.tipo === 'puente' && it.src.activo)
+      return `<button type="button" class="btn btn-sm ${clase || 'btn-outline-primary'}" data-correr="${esc(it.k)}"><i class="fas fa-bolt mr-1"></i>Correr vuelta</button>`;
+    if (it.tipo === 'prog' && it.src.reenviar)
+      return `<button type="button" class="btn btn-sm ${clase || 'btn-outline-primary'}" data-reenviar="${esc(it.k)}"><i class="fas fa-paper-plane mr-1"></i>Reenviar</button>`;
+    return '';
+  }
+  const detalleBtn = it => `<button type="button" class="btn btn-sm btn-outline-secondary" data-det="${esc(it.k)}">Detalle</button>`;
+
+  function pintarCabecera() {
+    const h = datos.hoy || {};
+    const f = h.fecha ? new Date(h.fecha + 'T12:00:00') : new Date();
+    $('ccTitulo').textContent = 'Hoy, ' + f.toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' });
+    const v = h.ventana ? `Ventana de contacto ${h.ventana[0]} – ${h.ventana[1]}` : 'Hoy no hay ventana de contacto';
+    $('ccSub').innerHTML = `${esc(v)}${h.cerrado_ahora ? ' · <b>' + esc(h.cerrado_ahora) + '</b>' : ''} · son las <span class="cc-mono">${esc(ahoraHM)}</span> · <span id="ccHace"></span>`;
+    pintarHace();
+    $('ccAvisos').innerHTML = (datos.avisos || []).length
+      ? `<div class="cc-avisos"><i class="fas fa-triangle-exclamation mr-1"></i>${datos.avisos.map(esc).join('<br>')}</div>` : '';
+  }
+  function pintarHace() {
+    const el = $('ccHace'); if (!el || !cargadoEn) return;
+    const s = Math.round((Date.now() - cargadoEn) / 1000);
+    el.textContent = s < 60 ? `actualizado hace ${s} s` : `actualizado hace ${Math.round(s / 60)} min`;
+  }
+
+  function pintarTabs() {
+    $('ccTabs').innerHTML = OPS.map(([op, nombre]) => {
+      const de = items.filter(it => pasaBase(it) && enOp(it, op));
+      const rojos = de.filter(it => it.grupo === 'atencion' && (it.malos ? it.malos.some(t => t.estado !== 'atrasado') : true)).length;
+      const amb = de.filter(it => it.grupo === 'atencion').length - rojos;
+      const bad = rojos ? `<span class="cc-bad">${rojos}</span>` : amb ? `<span class="cc-bad amb">${amb}</span>` : '';
+      const vacio = op !== 'todas' && !de.length ? ' style="opacity:.55"' : '';
+      return `<button type="button" role="tab" class="cc-tab ${est.op === op ? 'on' : ''}" data-op="${op}"${vacio}>${esc(nombre)} ${bad}</button>`;
+    }).join('');
+    // Operadores de la operación abierta (si tiene más de uno)
+    const box = $('ccOperadores');
+    const cuenta = est.op === 'todas' ? {} : operadoresDeOp(est.op);
+    const nombres = Object.keys(cuenta).sort((a, b) => (a === SIN_OPERADOR) - (b === SIN_OPERADOR) || a.localeCompare(b));
+    if (est.opr !== 'todos' && !cuenta[est.opr]) est.opr = 'todos';
+    box.hidden = nombres.length < 2;
+    const total = items.filter(it => pasaBase(it) && enOp(it, est.op)).length;
+    box.innerHTML = `<span class="cc-lbl">Operador</span>
+      <button type="button" class="cc-pill fuerte ${est.opr === 'todos' ? 'on' : ''}" data-opr="todos">Todos · ${total}</button>`
+      + nombres.map(o => {
+        const malos = items.filter(it => pasaBase(it) && enOp(it, est.op) && operadoresDe(it, est.op).includes(o) && it.grupo === 'atencion').length;
+        return `<button type="button" class="cc-pill fuerte ${est.opr === o ? 'on' : ''}" data-opr="${esc(o)}">${esc(o)} · ${cuenta[o]}${malos ? ` <span class="cc-bad">${malos}</span>` : ''}</button>`;
+      }).join('');
+    $('ccCanales').innerHTML = CANALES.map(([c, n]) => `<button type="button" class="cc-pill ${est.canal === c ? 'on' : ''}" data-canal="${c}">${n}</button>`).join('');
+    const pcs = [...new Set(items.map(it => it.pc).filter(Boolean))].sort();
+    if (est.pc !== 'todos' && !pcs.includes(est.pc)) est.pc = 'todos';
+    $('ccPcs').innerHTML = [['todos', 'Todos'], ...pcs.map(p => [p, p + (items.find(it => it.pc === p && it.propia) ? ' (este)' : '')])]
+      .map(([v, n]) => `<button type="button" class="cc-pill ${est.pc === v ? 'on' : ''}" data-pc="${esc(v)}">${esc(n)}</button>`).join('');
+    document.querySelectorAll('#ccTipo button').forEach(b => b.classList.toggle('on', b.dataset.tipo === est.tipo));
+    document.querySelectorAll('#ccVistas button').forEach(b => b.classList.toggle('on', b.dataset.vista === est.vista));
+  }
+
+  function cuentas(lista) {
+    const c = { turnos: 0, ok: 0, sin: 0, mal: 0, falta: 0, progs: 0, revisar: 0, pActivos: 0, pPasando: 0, pAlDia: 0, pError: 0, pasados: 0, clientes: 0 };
+    for (const it of lista) {
+      c.clientes += it.clientes;
+      if (it.tipo === 'prog') {
+        c.progs++;
+        if (it.grupo === 'atencion') c.revisar++;
+        for (const t of it.turnos) {
+          c.turnos++;
+          if (t.estado === 'corrio') c.ok++;
+          else if (t.estado === 'sin_clientes') c.sin++;
+          else if (MALOS.includes(t.estado)) c.mal++;
+          else c.falta++;
+        }
+      } else {
+        c.pasados += it.clientes;
+        if (!it.src.activo) continue;
+        c.pActivos++;
+        if (it.src.ultimo_error) { c.pError++; c.revisar++; }
+        else if (it.grupo === 'pasando') c.pPasando++;
+        else c.pAlDia++;
+      }
+    }
+    return c;
+  }
+
+  function pintarTarjetas(lista) {
+    const c = cuentas(lista), a = esc(alcance());
+    const prog = `<div class="cc-card cc-sum">
+        <div class="cc-sum-cab"><span>Programaciones <span class="cc-s">· ${a}</span></span><span class="cc-s"><b>${nf(c.turnos)}</b> turnos hoy en ${nf(c.progs)}</span></div>
+        <div class="cc-cajas">
+          <div class="cc-caja t-ok"><b>${nf(c.ok)}</b><span>Corrieron</span></div>
+          <div class="cc-caja t-gris"><b>${nf(c.sin)}</b><span>Sin clientes</span></div>
+          <div class="cc-caja t-mal"><b>${nf(c.mal)}</b><span>No corrió / falló</span></div>
+          <div class="cc-caja t-info"><b>${nf(c.falta)}</b><span>Faltan</span></div>
+        </div></div>`;
+    const pue = `<div class="cc-card cc-sum">
+        <div class="cc-sum-cab"><span>Puentes <span class="cc-s">· ${a}</span></span><span class="cc-s"><b>${nf(c.pActivos)}</b> activos</span></div>
+        <div class="cc-cajas">
+          <div class="cc-caja t-info"><b>${nf(c.pPasando)}</b><span>Pasando ahora</span></div>
+          <div class="cc-caja t-ok"><b>${nf(c.pAlDia)}</b><span>Al día / fuera de su horario</span></div>
+          <div class="cc-caja t-mal"><b>${nf(c.pError)}</b><span>Con error</span></div>
+          <div class="cc-caja t-gris"><b>${nf(c.pasados)}</b><span>Clientes pasados hoy</span></div>
+        </div></div>`;
+    $('ccTarjetas').innerHTML = (est.tipo !== 'puente' ? prog : '') + (est.tipo !== 'prog' ? pue : '');
+  }
+
+  // ── Resumen (Centro de control A4) ──
+  function filasAtencion(lista) {
+    const filas = [];
+    for (const it of lista.filter(it => it.grupo === 'atencion')) {
+      if (it.tipo === 'prog') {
+        for (const t of it.malos) filas.push({ it, cl: (TURNO[t.estado] || [])[0], txt: (TURNO[t.estado] || [, t.estado])[1], hora: t.hora, motivo: t.motivo || '' });
+      } else filas.push({ it, cl: 't-mal', txt: 'Puente con error', hora: it.hora, motivo: it.src.ultimo_error });
+    }
+    return filas.sort((a, b) => String(a.hora).localeCompare(String(b.hora)));
+  }
+
+  function htmlAtencion(lista) {
+    const filas = filasAtencion(lista);
+    if (!filas.length) return `<div class="cc-bien">${chip('t-ok', 'Todo bien')}<span>Nada por revisar en ${esc(alcance())}.</span></div>`;
+    return `<div class="cc-panel mal"><div class="cc-ph"><b>Necesita atención · ${filas.length}</b><span class="cc-s">Lo que no corrió, falló o está atascado, con el motivo. Se corre desde aquí.</span></div>
+      <div class="tbl-wrap" style="overflow-x:auto"><table class="cc-t" style="min-width:1000px">
+      <thead><tr><th>Estado</th><th>Qué</th><th>Operación › operador</th><th>Hora</th><th>Motivo</th><th>PC</th><th>Acción</th></tr></thead><tbody>
+      ${filas.map(f => `<tr>
+        <td>${chip(f.cl, f.txt)}</td>
+        <td><span class="cc-nom" data-det="${esc(f.it.k)}">${esc(f.it.nombre)}</span><div class="cc-s">${esc(NOMBRE_CANAL[f.it.canal] || f.it.canal)} · #${esc(f.it.src.id)}</div></td>
+        <td>${esc(operTexto(f.it))}</td>
+        <td class="cc-mono">${esc(f.hora || '—')}</td>
+        <td style="max-width:360px">${esc(f.motivo || '—')}</td>
+        <td>${esc(pcTexto(f.it))}</td>
+        <td><div class="cc-acciones">${accionPrincipal(f.it, 'btn-primary') || detalleBtn(f.it)}</div></td></tr>`).join('')}
+      </tbody></table></div></div>`;
+  }
+
+  function barra(c) {
+    const tot = c.turnos || 1, w = n => (100 * n / tot).toFixed(1) + '%';
+    return `<span class="cc-pb"><span class="pb-ok" style="width:${w(c.ok)}"></span><span class="pb-sin" style="width:${w(c.sin)}"></span><span class="pb-mal" style="width:${w(c.mal)}"></span></span>
+      <span class="cc-mono ml-1">${c.ok + c.sin}/${c.turnos}</span>`;
+  }
+  const proximoDe = lista => {
+    const p = lista.filter(it => it.proxima).sort((a, b) => a.proxima.localeCompare(b.proxima))[0];
+    return p ? `${esc(p.nombre.length > 26 ? p.nombre.slice(0, 26) + '…' : p.nombre)} · <span class="cc-mono">${esc(p.proxima)}</span>` : '<span class="cc-s">nada más hoy</span>';
+  };
+  const puentesTexto = c => c.pActivos ? `${c.pActivos}${c.pPasando ? ' · ' + c.pPasando + ' pasando' : ''}${c.pError ? ` · <b style="color:var(--danger-fg)">${c.pError} con error</b>` : ''}` : '0';
+
+  function htmlPorOperacion() {
+    const filas = OPS.slice(1).map(([op, nombre]) => {
+      const lista = items.filter(it => pasaBase(it) && enOp(it, op));
+      if (!lista.length) return '';
+      const c = cuentas(lista), opers = Object.keys(operadoresDeOp(op)).filter(o => o !== SIN_OPERADOR);
+      return `<tr><td><b>${esc(nombre)}</b><div class="cc-s">${opers.length ? opers.length + (opers.length === 1 ? ' operador' : ' operadores') : 'sin operador en la consulta'}</div></td>
+        <td>${c.turnos ? barra(c) : '<span class="cc-s">—</span>'}</td>
+        <td>${c.revisar ? chip('t-mal', c.revisar) : '<span class="cc-s">—</span>'}</td>
+        <td>${puentesTexto(c)}</td><td>${nf(c.clientes)}</td><td>${proximoDe(lista)}</td>
+        <td><button type="button" class="btn btn-sm btn-outline-primary" data-op="${op}">Abrir</button></td></tr>`;
+    }).join('');
+    return `<div class="cc-panel"><div class="cc-ph"><b>Por operación</b><span class="cc-s">Abre una operación para ver sus operadores y todo lo que tiene. Una programación o un puente de varias operaciones sale en cada una.</span></div>
+      <div class="tbl-wrap" style="overflow-x:auto"><table class="cc-t" style="min-width:980px">
+      <thead><tr><th>Operación</th><th>Turnos de programaciones</th><th>Por revisar</th><th>Puentes activos</th><th>Clientes hoy</th><th>Próximo</th><th></th></tr></thead>
+      <tbody>${filas || '<tr><td colspan="7" class="cc-muted">Nada hoy con estos filtros.</td></tr>'}</tbody></table></div></div>`;
+  }
+
+  function turnosHtml(it) {
+    return `<div class="cc-turnos">${it.turnos.map(t => { const [cl, txt] = TURNO[t.estado] || ['t-gris', t.estado];
+      return `<span class="cc-chip ${cl}" title="${esc(txt + (t.motivo ? ': ' + t.motivo : '') + (t.total != null ? ' · ' + t.total : ''))}">${esc(t.hora)}</span>`; }).join('')}</div>`;
+  }
+
+  function htmlPaneles(lista) {
+    const progs = lista.filter(it => it.tipo === 'prog'), pts = lista.filter(it => it.tipo === 'puente');
+    const a = esc(alcance());
+    const pp = `<div class="cc-panel"><div class="cc-ph"><b>Programaciones · ${a}</b><span class="cc-s">${progs.length} con turnos hoy</span></div>
+      <div class="tbl-wrap" style="overflow-x:auto"><table class="cc-t" style="min-width:560px">
+      <thead><tr><th>Nombre</th><th>Turnos hoy</th><th>Último resultado</th><th></th></tr></thead><tbody>
+      ${progs.map(it => `<tr><td><span class="cc-nom" data-det="${esc(it.k)}">${esc(it.nombre)}</span><div class="cc-s">${esc(NOMBRE_CANAL[it.canal])} · ${esc(operTexto(it))} · ${esc(pcTexto(it))}</div></td>
+        <td>${turnosHtml(it)}</td><td>${chip(it.chipCl, it.chipTxt)}<div class="cc-s" style="max-width:240px">${esc(it.motivo)}</div></td>
+        <td><div class="cc-acciones">${it.grupo === 'atencion' ? accionPrincipal(it, 'btn-primary') : ''}${detalleBtn(it)}</div></td></tr>`).join('')
+        || '<tr><td colspan="4" class="cc-muted">No hay programaciones hoy.</td></tr>'}
+      </tbody></table></div></div>`;
+    const pu = `<div class="cc-panel"><div class="cc-ph"><b>Puentes · ${a}</b><span class="cc-s">${pts.filter(it => it.src.activo).length} activos</span></div>
+      <div class="tbl-wrap" style="overflow-x:auto"><table class="cc-t" style="min-width:560px">
+      <thead><tr><th>Nombre</th><th>Estado</th><th>Pasados hoy</th><th>Próxima</th><th></th></tr></thead><tbody>
+      ${pts.map(it => `<tr><td><span class="cc-nom" data-det="${esc(it.k)}">${esc(it.nombre)}</span><div class="cc-s">${esc(it.sub)} · ${esc(pcTexto(it))}</div></td>
+        <td>${chip(it.chipCl, it.chipTxt)}${it.src.ultimo_error ? `<div class="cc-s" style="max-width:220px">${esc(it.src.ultimo_error)}</div>` : ''}</td>
+        <td>${nf(it.clientes)}</td><td class="cc-mono">${esc(it.proxima || '—')}</td>
+        <td><div class="cc-acciones">${accionPrincipal(it)}${detalleBtn(it)}</div></td></tr>`).join('')
+        || '<tr><td colspan="5" class="cc-muted">No hay puentes hoy.</td></tr>'}
+      </tbody></table></div></div>`;
+    return `<div class="cc-dos">${est.tipo !== 'puente' ? pp : ''}${est.tipo !== 'prog' ? pu : ''}</div>`;
+  }
+
+  function vistaResumen(lista) {
+    return htmlAtencion(lista) + (est.op === 'todas' ? htmlPorOperacion() : htmlPaneles(lista));
+  }
+
+  // ── Acordeón (B) ──
+  function gruposPorOperador(lista, op) {
+    const g = {};
+    for (const it of lista) for (const o of operadoresDe(it, op)) {
+      if (est.opr !== 'todos' && est.op === op && o !== est.opr) continue;
+      (g[o] = g[o] || []).push(it);
+    }
+    return Object.entries(g).sort(([a], [b]) => (a === SIN_OPERADOR) - (b === SIN_OPERADOR) || a.localeCompare(b));
+  }
+  const ORDEN_GRUPO = { atencion: 0, pasando: 1, falta: 2, listo: 3 };
+  const ordenar = l => [...l].sort((a, b) => ORDEN_GRUPO[a.grupo] - ORDEN_GRUPO[b.grupo] || a.tipo.localeCompare(b.tipo) || a.nombre.localeCompare(b.nombre));
+
+  function estadoOp(c, lista) {
+    const mal = lista.filter(it => it.grupo === 'atencion');
+    if (mal.length) return chip('t-mal', `${mal.length} por revisar`);
+    if (lista.some(it => it.grupo === 'pasando')) return chip('t-info', 'Corriendo');
+    if (lista.some(it => it.grupo === 'falta')) return chip('t-info', 'Faltan turnos');
+    return chip('t-ok', 'Al día');
+  }
+
+  function vistaAcordeon(lista) {
+    const ops = (est.op === 'todas' ? OPS.slice(1).map(o => o[0]) : [est.op]);
+    const html = ops.map(op => {
+      const de = lista.filter(it => enOp(it, op));
+      if (!de.length) return '';
+      const c = cuentas(de);
+      const abierto = est.op !== 'todas' || est.abiertos.has(op);
+      const cuerpo = abierto ? `<div class="cc-acc-cuerpo">${gruposPorOperador(de, op).map(([o, l]) => {
+        const np = l.filter(it => it.tipo === 'prog').length, nu = l.length - np;
+        return `<div><div class="cc-oper"><b>${esc(o)}</b><span class="cc-s">${np} ${np === 1 ? 'programación' : 'programaciones'} · ${nu} ${nu === 1 ? 'puente' : 'puentes'}</span></div>
+          ${ordenar(l).map(it => `<div class="cc-it ${it.grupo === 'atencion' ? 'mal' : ''}">
+            ${tipoChip(it)}<span><span class="cc-nom" data-det="${esc(it.k)}">${esc(it.nombre)}</span><br><span class="cc-s">${esc(it.sub)}${it.propia ? '' : ' · ' + esc(it.pc)}</span></span>
+            <span>${chip(it.chipCl, it.chipTxt)}</span><span class="cc-s">${esc(it.motivo)}</span>
+            <span class="cc-mono">${esc(it.proxima || '—')}</span>
+            <span class="cc-acciones">${it.grupo === 'atencion' ? accionPrincipal(it, 'btn-primary') || detalleBtn(it) : detalleBtn(it)}</span></div>`).join('')}</div>`;
+      }).join('')}</div>` : '';
+      return `<div class="cc-acc"><button type="button" data-abrir="${op}" aria-expanded="${abierto}">
+          <span>${abierto ? '▾' : '▸'}</span><b>${esc(NOMBRE_OP[op])}</b>
+          <span>${c.turnos ? barra(c) : '<span class="cc-s">sin programaciones</span>'}</span>
+          <span>${c.pActivos} ${c.pActivos === 1 ? 'puente activo' : 'puentes activos'}</span><span>${nf(c.clientes)} clientes</span>
+          <span>${estadoOp(c, de)}</span></button>${cuerpo}</div>`;
+    }).join('');
+    return `<div class="cc-s mb-2" style="display:grid;grid-template-columns:20px minmax(140px,1.3fr) minmax(170px,1.4fr) 1fr 1fr minmax(130px,1fr);gap:12px;padding:0 16px">
+        <span></span><span>Operación</span><span>Turnos de programaciones</span><span>Puentes</span><span>Clientes hoy</span><span>Estado</span></div>`
+      + (html || '<div class="cc-muted p-3">Nada hoy con estos filtros.</div>');
+  }
+
+  // ── Línea del día (C) ──
+  function vistaLinea(lista) {
+    const h0 = Math.floor(minutos(ventana[0]) / 60), h1 = Math.ceil(minutos(ventana[1]) / 60);
+    const span = (h1 - h0) * 60;
+    const pos = hm => { const m = minutos(hm); return m == null ? null : Math.max(0, Math.min(100, (m - h0 * 60) / span * 100)); };
+    const horas = []; for (let h = h0; h <= h1; h++) horas.push(h);
+    const guias = horas.map(h => `<span class="hr" style="left:${((h - h0) * 60 / span * 100).toFixed(2)}%"></span>`).join('');
+    const ahora = pos(ahoraHM);
+    const now = ahora != null && ahora > 0 && ahora < 100 ? `<span class="now" style="left:${ahora.toFixed(2)}%"></span>` : '';
+    const puntos = it => it.turnos.map(t => { const p = pos(t.hora); const cl = (TURNO[t.estado] || [, , 'sin'])[2];
+      return p == null ? '' : `<span class="d ${cl}" style="left:${p.toFixed(2)}%" title="${esc(t.hora + ' · ' + ((TURNO[t.estado] || [])[1] || t.estado) + (t.motivo ? ': ' + t.motivo : ''))}" data-det="${esc(it.k)}"></span>`; }).join('');
+    const barraPuente = it => {
+      const a = pos(it.ini), b = pos(it.fin);
+      if (a == null || b == null || !it.src.activo) return '';
+      const corte = ahora == null ? a : Math.max(a, Math.min(b, ahora));
+      const cl = it.src.ultimo_error ? 'err' : 'ya';
+      return `<span class="b ${cl}" style="left:${a.toFixed(2)}%;width:${(corte - a).toFixed(2)}%"></span><span class="b va" style="left:${corte.toFixed(2)}%;width:${(b - corte).toFixed(2)}%"></span>`;
+    };
+    const pista = (contenido) => `<div class="cc-tr">${guias}${now}${contenido}</div>`;
+    const filaItem = it => `<div class="cc-row"><span class="lab" style="padding-left:28px">${tipoChip(it)} <span class="cc-nom" data-det="${esc(it.k)}">${esc(it.nombre)}</span></span>
+      ${pista(it.tipo === 'prog' ? puntos(it) : barraPuente(it))}
+      <span class="cc-s">${it.grupo === 'atencion' ? chip(it.chipCl, it.chipTxt) : esc(it.tipo === 'puente' ? `${nf(it.clientes)} hoy${it.proxima ? ' · vuelta ' + it.proxima : ''}` : it.proxima ? 'próximo ' + it.proxima : it.chipTxt)}</span></div>`;
+
+    const ops = est.op === 'todas' ? OPS.slice(1).map(o => o[0]) : [est.op];
+    const filas = ops.map(op => {
+      const de = lista.filter(it => enOp(it, op));
+      if (!de.length) return '';
+      const abierto = est.op !== 'todas' || est.abiertos.has(op);
+      const c = cuentas(de);
+      const opers = gruposPorOperador(de, op);
+      let html = `<div class="cc-row op" data-abrir="${op}"><span class="lab">${abierto ? '▾' : '▸'} ${esc(NOMBRE_OP[op])} <span class="cc-s">· ${opers.map(([o]) => o).join(', ')}</span></span>
+        ${pista(de.filter(it => it.tipo === 'prog').map(puntos).join('') + de.filter(it => it.tipo === 'puente').slice(0, 1).map(barraPuente).join(''))}
+        <span>${estadoOp(c, de)}</span></div>`;
+      if (abierto) for (const [o, l] of opers) {
+        html += `<div class="cc-row oper"><span class="lab" style="padding-left:14px">▾ ${esc(o)} <span class="cc-s">· ${l.length}</span></span>${pista('')}<span></span></div>`;
+        html += ordenar(l).map(filaItem).join('');
+      }
+      return html;
+    }).join('');
+    return `<div class="cc-panel"><div class="tbl-wrap" style="overflow-x:auto"><div class="cc-linea">
+      <div class="cc-row" style="font-weight:700"><span class="cc-s">Operación › operador › qué</span>
+        <div class="cc-horas cc-mono">${horas.map(h => `<span>${String(h).padStart(2, '0')}</span>`).join('')}</div><span class="cc-s">Ahora</span></div>
+      ${filas || '<div class="cc-muted p-3">Nada hoy con estos filtros.</div>'}
+      </div></div>
+      <div class="cc-ley"><span><i class="d ok"></i>Corrió</span><span><i class="d sin"></i>Sin clientes</span><span><i class="d mal"></i>No corrió / falló</span>
+        <span><i class="d amb"></i>Atrasado / parcial</span><span><i class="d fal" style="border:2px solid var(--primary-600)"></i>Falta</span>
+        <span><i class="d run"></i>Corriendo</span><span><i style="display:inline-block;width:22px;height:6px;border-radius:3px;background:var(--primary-600)"></i>Puente activo (claro = lo que le falta hoy)</span>
+        <span><i style="display:inline-block;width:2px;height:12px;background:var(--primary-600)"></i>Ahora ${esc(ahoraHM)}</span></div></div>`;
+  }
+
+  // ── Bandeja (D) ──
+  function vistaBandeja(lista) {
+    const cols = [['atencion', 'Necesita atención', 'mal'], ['pasando', 'Pasando ahora', ''], ['falta', 'Faltan hoy', ''], ['listo', 'Listo', '']];
+    const tarjeta = it => `<div class="cc-tj">
+      <div class="cc-tj-cab">${tipoChip(it)}${it.grupo === 'falta' && it.proxima ? `<span class="cc-mono">${esc(it.proxima)}</span>` : chip(it.chipCl, it.chipTxt)}</div>
+      <span class="cc-nom" data-det="${esc(it.k)}">${esc(it.nombre)}</span>
+      <span class="cc-s">${esc(operTexto(it))} · ${esc(pcTexto(it))}</span>
+      ${it.motivo ? `<span class="cc-s" style="color:var(--text)">${esc(it.motivo)}</span>` : ''}
+      ${it.grupo === 'atencion' || it.grupo === 'falta' ? `<div class="cc-acciones">${accionPrincipal(it, it.grupo === 'atencion' ? 'btn-primary' : '')}${detalleBtn(it)}</div>` : ''}</div>`;
+    const otras = est.op === 'todas' ? '' : OPS.slice(1).filter(([op]) => op !== est.op).map(([op, n]) => {
+      const k = items.filter(it => pasaBase(it) && enOp(it, op) && it.grupo === 'atencion').length; return k ? `${n} ${k}` : ''; }).filter(Boolean).join(' · ');
+    return `<div class="cc-bandeja">${cols.map(([g, titulo, cl]) => {
+      const l = ordenar(lista.filter(it => it.grupo === g));
+      if (g === 'falta') l.sort((a, b) => String(a.proxima).localeCompare(String(b.proxima)));
+      return `<div class="cc-col ${cl}"><div class="cc-col-cab"><span>${titulo}</span><span>${l.length}</span></div>
+        ${l.map(tarjeta).join('') || '<span class="cc-s p-1">Nada.</span>'}
+        ${g === 'atencion' && otras ? `<span class="cc-s">En otras operaciones: ${esc(otras)}</span>` : ''}</div>`;
+    }).join('')}</div>`;
+  }
+
+  function pintar() {
+    if (!datos) return;
+    pintarTabs();
+    const lista = visibles();
+    pintarTarjetas(lista);
+    $('ccVistaTitulo').textContent = VISTAS[est.vista];
+    $('ccVista').innerHTML = { resumen: vistaResumen, acordeon: vistaAcordeon, linea: vistaLinea, bandeja: vistaBandeja }[est.vista](lista);
+    if ($('ccFondo').classList.contains('activo')) abrirDetalle($('ccFondo').dataset.k, true);
+  }
+
+  // ───────────── detalle ─────────────
+  function abrirDetalle(k, refresco) {
+    const it = items.find(x => x.k === k);
+    const fondo = $('ccFondo');
+    if (!it) { if (refresco) fondo.classList.remove('activo'); return; }
+    fondo.dataset.k = k;
+    const p = it.src;
+    let filas = `<dt>Operación</dt><dd>${esc(it.ops.map(o => NOMBRE_OP[o] + (it.opers[o] ? ' › ' + it.opers[o].join(', ') : '')).join(' · '))}${p.adivinada === false ? ' <span class="cc-s">(no se pudo saber por la consulta ni el nombre)</span>' : ''}</dd>
+      <dt>PC</dt><dd>${esc(pcTexto(it))}</dd>`;
+    let extra = '', botones = '';
+    if (it.tipo === 'prog') {
+      filas += `<dt>Canal</dt><dd>${esc(NOMBRE_CANAL[it.canal])} · #${esc(p.id)}</dd><dt>Destino</dt><dd>${esc(p.destino || '—')}</dd>
+        <dt>Horario</dt><dd>${esc(p.horario || p.cuando || '—')}</dd><dt>Creada por</dt><dd>${esc(p.usuario || '—')}</dd>
+        ${p.ultimo_error ? `<dt>Último error</dt><dd style="color:var(--danger-fg)">${esc(p.ultimo_error)}</dd>` : ''}`;
+      extra = `<div><b>Turnos de hoy</b><table class="cc-t mt-1"><thead><tr><th>Hora</th><th>Resultado</th><th>Clientes</th><th>Motivo</th></tr></thead><tbody>
+        ${it.turnos.map(t => { const [cl, txt] = TURNO[t.estado] || ['t-gris', t.estado];
+          return `<tr><td class="cc-mono">${esc(t.hora)}</td><td>${chip(cl, txt)}</td><td>${t.total != null ? nf(t.total) : '—'}</td><td>${esc(t.motivo || '')}</td></tr>`; }).join('')}
+        </tbody></table></div>`;
+      if (ES_ADMIN) {
+        botones = accionPrincipal(it, 'btn-primary')
+          + (p.acciones || []).map((a, i) => `<button type="button" class="btn btn-sm btn-outline-secondary" data-accion="${i}" data-k="${esc(k)}">${esc(a.texto)}</button>`).join('');
+        if (p.editar && p.propia) botones += `<a class="btn btn-sm btn-outline-secondary" href="${esc(p.editar)}">Editar</a>`;
+      }
+      botones += `<a class="btn btn-sm btn-outline-secondary" href="/programaciones/general?ver=${encodeURIComponent(p.clave || p.canal + ':' + p.id)}">Ver en General</a>`;
+    } else {
+      filas += `<dt>Origen</dt><dd>${esc(p.origen_nombre || p.origen_ids || (p.fuente === 'consulta' ? 'Consulta' : '—'))}</dd>
+        <dt>Destino</dt><dd>${esc(p.destino_texto || p.campana_destino || '—')}</dd>
+        <dt>Horario</dt><dd>${esc(it.ini)} – ${esc(it.fin)} · cada ${esc(p.cada_minutos)} min</dd>
+        <dt>Pasados hoy</dt><dd>${nf(p.enviados_hoy)}${Object.keys(p.enviados_por_destino || {}).length ? ' (' + Object.entries(p.enviados_por_destino).map(([c, n]) => esc(c) + ': ' + nf(n)).join(', ') + ')' : ''}</dd>
+        <dt>Última vuelta</dt><dd>${esc(p.ultima_vuelta || '—')}${p.resumen_vuelta ? '<br>' + esc(p.resumen_vuelta) : ''}</dd>
+        <dt>Próxima</dt><dd>${esc(p.proxima || '—')}</dd>
+        ${p.ultimo_error ? `<dt>Último error</dt><dd style="color:var(--danger-fg)">${esc(p.ultimo_error)}</dd>` : ''}
+        <dt>Creado por</dt><dd>${esc(p.usuario || '—')}</dd>`;
+      if (ES_ADMIN) botones = accionPrincipal(it, 'btn-primary');
+      botones += `<a class="btn btn-sm btn-outline-secondary" href="/ivr/puente">Abrir en Puentes</a>`;
+    }
+    $('ccDet').innerHTML = `<div class="d-flex justify-content-between align-items-start" style="gap:8px">
+        <div><div class="cc-s">${it.tipo === 'prog' ? 'Programación' : 'Puente'} · ${esc(operTexto(it))}</div><h4>${esc(it.nombre)}</h4></div>
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="ccCerrar" aria-label="Cerrar">&times;</button></div>
+      <div>${chip(it.chipCl, it.chipTxt)}</div>
+      ${it.motivo ? `<div style="background:var(--surface-2);border-radius:var(--r-md);padding:10px 12px"><b>Motivo:</b> ${esc(it.motivo)}</div>` : ''}
+      <dl>${filas}</dl>${extra}<div class="cc-acciones">${botones}</div>`;
+    fondo.classList.add('activo');
+  }
+  const cerrarDetalle = () => $('ccFondo').classList.remove('activo');
+
+  // ───────────── acciones (las mismas de General y Puente en vivo) ─────────────
+  function pedirRemoto(p, accion) {
+    return post('/api/programaciones/remoto/accion', { copia: p.copia, canal: p.canal, id: p.id, accion });
+  }
+
+  async function reenviar(it, b) {
+    const p = it.src, r = p.reenviar;
+    const destino = p.canal === 'marcador' ? 'carga en EstaQ' : 'envía';
+    const quienes = r.vueltas ? ' solo a los clientes que hoy no recibieron por esta programación' : ' (los que ya recibieron hoy se excluyen solos)';
+    if (!window.confirm(`¿Reenviar lo que no salió a las ${r.turnos.join(', ')} en «${it.nombre}»?\n\n`
+      + `Vuelve a correr la consulta ahora y ${destino}${p.canal === 'marcador' && !r.vueltas ? '' : quienes}.`
+      + (p.propia ? '' : `\n\nCorre en ${p.copia}: se le envía y ese PC lo reenvía en menos de un minuto.`))) return;
+    b.disabled = true;
+    try {
+      const d = await leerJson(p.propia ? await fetch(r.url, { method: 'POST' }) : await pedirRemoto(p, 'reenviar'));
+      showToast(d.message || 'Reenviando.', 'success');
+      setTimeout(cargar, 5000);
+    } catch (err) { showToast(err.message, 'danger'); b.disabled = false; }
+  }
+
+  async function correrPuente(it, b) {
+    const p = it.src;
+    if (!window.confirm(`¿Correr ya una vuelta del puente «${it.nombre}»?\n\nPasa a ${p.destino_texto || 'su destino'} a los que cumplan ahora (los que ya pasó hoy no se repiten).`
+      + (p.propia ? '' : `\n\nCorre en ${p.copia}: se le envía y ese PC la corre en menos de un minuto.`))) return;
+    b.disabled = true;
+    try {
+      const d = await leerJson(p.propia ? await post(`/api/ivr/puente/${p.id}/correr`, { fondo: true })
+        : await post('/api/ivr/puente/remoto/accion', { copia: p.copia, id: p.id, accion: 'correr', activo: !p.activo }));
+      showToast(d.message || 'La vuelta arrancó.', 'success');
+      setTimeout(cargar, 60 * 1000);
+    } catch (err) { showToast(err.message, 'danger'); b.disabled = false; }
+  }
+
+  async function accionProg(it, i, b) {
+    const p = it.src, a = (p.acciones || [])[i];
+    if (!a || !window.confirm(a.pregunta + (p.propia ? '' : `\n\nCorre en ${p.copia}: se le envía y ese PC lo aplica en menos de un minuto.`))) return;
+    b.disabled = true;
+    try {
+      const d = await leerJson(p.propia ? await fetch(a.url, { method: a.metodo || 'POST' }) : await pedirRemoto(p, a.accion));
+      showToast(d.message || `${a.texto}: listo.`, 'success');
+      await cargar();
+    } catch (err) { showToast(err.message, 'danger'); } finally { b.disabled = false; }
+  }
+
+  document.addEventListener('click', e => {
+    const t = e.target;
+    const b = t.closest('button, [data-det], [data-abrir]');
+    if (!b) { if (t === $('ccFondo')) cerrarDetalle(); return; }
+    if (b.id === 'ccCerrar') return cerrarDetalle();
+    if (b.dataset.op) { est.op = b.dataset.op; est.opr = 'todos'; return pintar(); }
+    if (b.dataset.opr) { est.opr = b.dataset.opr; return pintar(); }
+    if (b.dataset.tipo) { est.tipo = b.dataset.tipo; return pintar(); }
+    if (b.dataset.canal) { est.canal = b.dataset.canal; return pintar(); }
+    if (b.dataset.pc) { est.pc = b.dataset.pc; return pintar(); }
+    if (b.dataset.vista) { est.vista = b.dataset.vista; localStorage.setItem('ccVista', est.vista); return pintar(); }
+    if (b.dataset.abrir) { const op = b.dataset.abrir; est.abiertos.has(op) ? est.abiertos.delete(op) : est.abiertos.add(op); return pintar(); }
+    const item = k => items.find(x => x.k === k);
+    if (b.dataset.reenviar) { const it = item(b.dataset.reenviar); if (it) reenviar(it, b); return; }
+    if (b.dataset.correr) { const it = item(b.dataset.correr); if (it) correrPuente(it, b); return; }
+    if (b.dataset.accion !== undefined && b.dataset.k) { const it = item(b.dataset.k); if (it) accionProg(it, +b.dataset.accion, b); return; }
+    if (b.dataset.det) return abrirDetalle(b.dataset.det);
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarDetalle(); });
+
+  // ───────────── carga ─────────────
+  let cargando = false;
+  async function cargar() {
+    if (cargando) return;
+    cargando = true;
+    $('ccActualizar').disabled = true;
+    try {
+      datos = await leerJson(await fetch('/api/programaciones/centro?dias=7'));
+      cargadoEn = Date.now();
+      armar(datos);
+      // Al entrar: las operaciones con algo por revisar quedan abiertas en Acordeón y Línea.
+      if (!est.abiertos.size) items.filter(it => it.grupo === 'atencion').forEach(it => it.ops.forEach(o => est.abiertos.add(o)));
+      pintarCabecera();
+      pintar();
+    } catch (err) {
+      showToast('No se pudo leer el centro de control: ' + err.message, 'danger');
+      if (!datos) $('ccVista').innerHTML = `<div class="cc-avisos">${esc(err.message)}</div>`;
+    } finally {
+      cargando = false;
+      $('ccActualizar').disabled = false;
+    }
+  }
+  $('ccActualizar').addEventListener('click', cargar);
+  cargar();
+  setInterval(cargar, 2 * 60 * 1000);   // como General; pausa-refresco.js lo para de noche o sin usar
+  setInterval(pintarHace, 10 * 1000);
+})();
+</script>
+{% endblock %}

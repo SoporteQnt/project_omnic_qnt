@@ -1,7 +1,7 @@
 import json
 import os
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 
 from campaigns import has_pending_campaigns_for_server, pending_campaigns_for_server
 
@@ -101,7 +101,7 @@ def save_server(name: str, url: str, token: str, original_name: str = None) -> d
                     "name": name,
                     "url": url,
                     "token": token,
-                    "created_at": datetime.utcnow().isoformat(),
+                    "created_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
                 })
             else:
                 if name != original_name and any(
@@ -113,7 +113,7 @@ def save_server(name: str, url: str, token: str, original_name: str = None) -> d
                 entry["name"] = name
                 entry["url"] = url
                 entry["token"] = token
-                entry["updated_at"] = datetime.utcnow().isoformat()
+                entry["updated_at"] = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
 
                 if name != original_name:
                     _rename_server_in_campaigns(original_name, name)

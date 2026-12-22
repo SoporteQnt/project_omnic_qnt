@@ -1,0 +1,187 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Reportes SMS{% endblock %}
+{% block page_title %}Reportes de SMS{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Se elige el reporte y las fechas, se revisa la vista previa y se descarga en CSV (se abre en Excel).</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Reportes SMS</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .rs-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .rs-filtros .form-group { margin: 0; }
+  .rs-filtros label { font-size: .8rem; margin-bottom: 2px; }
+  .rs-tabla-caja { max-height: 62vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-md); }
+  .rs-tabla { font-size: .85rem; margin: 0; }
+  .rs-tabla thead th { position: sticky; top: 0; background: var(--surface-2, var(--surface)); z-index: 1; white-space: nowrap; }
+  .rs-tabla td { white-space: nowrap; }
+  .rs-tabla td.texto { white-space: normal; min-width: 280px; }
+  .rs-tabla .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .rs-tabla tr.total td { font-weight: 700; border-top: 2px solid var(--border-strong); }
+  .rs-desc { font-size: .85rem; color: var(--text-2); }
+  .rs-oculto { display: none !important; }
+</style>
+{% endblock %}
+
+{% block content %}
+{% with grupo='reportes', activa='reportes' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}
+<div class="card card-outline card-primary">
+  <div class="card-body">
+    <div class="rs-filtros">
+      <div class="form-group">
+        <label for="rsTipo">Reporte</label>
+        <select id="rsTipo" class="form-control form-control-sm">
+          {% for clave, r in reportes.items() %}<option value="{{ clave }}" data-descripcion="{{ r.descripcion }}" data-max="{{ r.max_dias }}" {% if clave == tipo %}selected{% endif %}>{{ r.titulo }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="rsDesde">Desde</label>
+        <input id="rsDesde" type="date" class="form-control form-control-sm" value="{{ hoy }}" max="{{ hoy }}">
+      </div>
+      <div class="form-group">
+        <label for="rsHasta">Hasta</label>
+        <input id="rsHasta" type="date" class="form-control form-control-sm" value="{{ hoy }}" max="{{ hoy }}">
+      </div>
+      <div class="form-group" id="rsCajaCampana">
+        <label for="rsCampana">Campaña (opcional)</label>
+        <input id="rsCampana" type="search" class="form-control form-control-sm" placeholder="Solo envíos de la app">
+      </div>
+      <div class="form-group form-check mb-1 rs-oculto" id="rsCajaClic">
+        <input id="rsSoloClic" type="checkbox" class="form-check-input">
+        <label for="rsSoloClic" class="form-check-label">Solo clientes con clic</label>
+      </div>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="rsVer"><i class="fas fa-eye mr-1"></i> Ver</button>
+      <button type="button" class="btn btn-primary btn-sm" id="rsDescargar"><i class="fas fa-download mr-1"></i> Descargar CSV</button>
+    </div>
+    <div class="rs-desc mt-2" id="rsDescripcion"></div>
+    <div class="small mt-1" id="rsEstado"></div>
+  </div>
+</div>
+
+<div class="card card-outline card-info">
+  <div class="card-header"><h3 class="card-title" id="rsTitulo"><i class="fas fa-table mr-1"></i> Vista previa</h3></div>
+  <div class="card-body">
+    <div class="rs-tabla-caja"><table class="table table-sm table-striped rs-tabla"><thead id="rsCabeza"></thead><tbody id="rsCuerpo"></tbody></table></div>
+    <div class="small text-muted mt-2" id="rsNota"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n, dec = 0) => Number(n || 0).toLocaleString('es-CO', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const NUMERICAS = new Set(['sms', 'partes', 'entregados', 'fallidos', 'pendientes', 'sin_reporte', 'envios', 'clientes',
+                             'clics', 'contactos', 'ventas', 'mensajes']);
+  const PESOS = new Set(['costo', 'precio']);
+  const PCT = new Set(['tasa_entrega', 'tasa_clic']);
+  const SUMABLES = ['sms', 'partes', 'entregados', 'fallidos', 'pendientes', 'sin_reporte', 'costo', 'envios', 'clientes', 'clics', 'contactos', 'ventas'];
+  const INICIO_MES = '{{ inicio_mes }}', HOY = '{{ hoy }}';
+
+  function celda(col, v) {
+    if (v === null || v === undefined || v === '') return '<td></td>';
+    if (PESOS.has(col)) return `<td class="num">$${fmt(v, col === 'precio' || v % 1 ? 2 : 0)}</td>`;
+    if (PCT.has(col)) return `<td class="num">${fmt(v, col === 'tasa_clic' ? 2 : 1)} %</td>`;
+    if (NUMERICAS.has(col)) return `<td class="num">${fmt(v)}</td>`;
+    return `<td class="${col === 'texto' ? 'texto' : ''}">${esc(v)}</td>`;
+  }
+
+  function filtros() {
+    const p = new URLSearchParams({ tipo: $('rsTipo').value, desde: $('rsDesde').value, hasta: $('rsHasta').value });
+    if ($('rsTipo').value !== 'embudo' && $('rsCampana').value.trim()) p.set('campana', $('rsCampana').value.trim());
+    if ($('rsTipo').value === 'embudo' && $('rsSoloClic').checked) p.set('solo_clic', '1');
+    return p;
+  }
+
+  function alCambiarTipo(inicial) {
+    const op = $('rsTipo').selectedOptions[0];
+    $('rsDescripcion').textContent = `${op.dataset.descripcion} Máximo ${op.dataset.max} días por descarga.`;
+    const tipo = op.value;
+    $('rsCajaCampana').classList.toggle('rs-oculto', tipo === 'embudo');
+    $('rsCajaClic').classList.toggle('rs-oculto', tipo !== 'embudo');
+    // El resumen sirve por mes; el detalle y el embudo son pesados: un día.
+    if (!inicial) {
+      $('rsDesde').value = tipo === 'resumen' ? INICIO_MES : HOY;
+      $('rsHasta').value = HOY;
+    }
+    const url = new URL(location.href);
+    url.searchParams.set('tipo', tipo);
+    history.replaceState(null, '', url);
+    $('rsCabeza').innerHTML = $('rsCuerpo').innerHTML = $('rsNota').textContent = '';
+    ver();
+  }
+
+  async function ver() {
+    $('rsEstado').className = 'small mt-1 text-primary';
+    $('rsEstado').textContent = '⏳ Consultando BigQuery…';
+    $('rsVer').disabled = true;
+    try {
+      const r = await fetch('/api/sms/reportes/vista?' + filtros());
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message);
+      const cols = d.columnas;
+      $('rsCabeza').innerHTML = '<tr>' + cols.map(([c, t]) => `<th class="${NUMERICAS.has(c) || PESOS.has(c) || PCT.has(c) ? 'num' : ''}">${esc(t)}</th>`).join('') + '</tr>';
+      let html = d.filas.map(f => '<tr>' + cols.map(([c]) => celda(c, f[c])).join('') + '</tr>').join('');
+      if ($('rsTipo').value === 'resumen' && d.filas.length > 1) {
+        const tot = Object.fromEntries(SUMABLES.map(c => [c, d.filas.reduce((s, f) => s + (Number(f[c]) || 0), 0)]));
+        tot.fecha = 'Total';
+        tot.tasa_entrega = tot.sms ? tot.entregados / tot.sms * 100 : null;
+        tot.tasa_clic = tot.clientes ? tot.clics / tot.clientes * 100 : null;
+        html += '<tr class="total">' + cols.map(([c]) => celda(c, tot[c])).join('') + '</tr>';
+      }
+      $('rsCuerpo').innerHTML = html || `<tr><td colspan="${cols.length}" class="text-muted">Sin datos para estas fechas.</td></tr>`;
+      $('rsTitulo').innerHTML = `<i class="fas fa-table mr-1"></i> ${esc($('rsTipo').selectedOptions[0].textContent)} · ${fmt(d.total)} renglones`;
+      const notas = [];
+      if (d.total > d.filas.length) notas.push(`Se ven los primeros ${fmt(d.filas.length)} de ${fmt(d.total)}; el CSV los trae todos.`);
+      if (d.total > d.max_filas) notas.push(`Ojo: el CSV llega hasta ${fmt(d.max_filas)} renglones (Excel abre hasta 1.048.576); acorta las fechas.`);
+      if ($('rsTipo').value === 'resumen') notas.push('El costo y los estados salen de Infobip (desde el 5 oct 2026). Clientes, clics, contactos y ventas salen del embudo diario, que llega con un día de atraso. La campaña solo filtra los SMS, no el embudo.');
+      if ($('rsTipo').value === 'embudo') notas.push('Una fila por cliente y día que recibió SMS. El embudo llega con un día de atraso.');
+      $('rsNota').textContent = notas.join(' ');
+      $('rsEstado').className = 'small mt-1 text-muted';
+      $('rsEstado').textContent = '';
+    } catch (e) {
+      $('rsEstado').className = 'small mt-1 text-danger';
+      $('rsEstado').textContent = 'Error: ' + e.message;
+    } finally {
+      $('rsVer').disabled = false;
+    }
+  }
+
+  async function descargar() {
+    // Primero se valida (fechas, rango) para mostrar el error aquí y no en una pestaña aparte.
+    $('rsEstado').className = 'small mt-1 text-primary';
+    $('rsEstado').textContent = '⏳ Armando el archivo… (un día de detalle puede tardar un par de minutos)';
+    $('rsDescargar').disabled = true;
+    try {
+      const r = await fetch('/api/sms/reportes/descargar?' + filtros());
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        throw new Error(d.message || `HTTP ${r.status}`);
+      }
+      const blob = await r.blob();
+      const nombre = (r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'reporte_sms.csv';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = nombre;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      $('rsEstado').className = 'small mt-1 text-success';
+      $('rsEstado').textContent = `✓ Descargado ${nombre}`;
+    } catch (e) {
+      $('rsEstado').className = 'small mt-1 text-danger';
+      $('rsEstado').textContent = 'Error: ' + e.message;
+    } finally {
+      $('rsDescargar').disabled = false;
+    }
+  }
+
+  $('rsTipo').addEventListener('change', () => alCambiarTipo(false));
+  $('rsVer').addEventListener('click', ver);
+  $('rsDescargar').addEventListener('click', descargar);
+  $('rsDesde').addEventListener('change', () => { if ($('rsHasta').value < $('rsDesde').value) $('rsHasta').value = $('rsDesde').value; });
+  if ($('rsTipo').value === 'resumen') $('rsDesde').value = INICIO_MES;
+  alCambiarTipo(true);
+})();
+</script>
+{% endblock %}

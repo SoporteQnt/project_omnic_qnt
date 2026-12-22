@@ -1,0 +1,363 @@
+{% extends "layouts/adminlte.html" %}
+{# Marcador › Bitácora: efectividad del mes de las campañas de Analítica (bitacora.py).
+   Datos: /api/bitacora?corte= ; Excel: /api/bitacora/excel?corte=&filas= ; prueba: POST /api/bitacora/prueba.
+   Filtro de página como el de Google Sheets (por valores y por condición) en cada encabezado de la
+   tabla Bitácora: filtra campañas (filas día × campaña) y todo se recalcula aquí, también el Excel. #}
+{% block title %}Bitácora{% endblock %}
+{% block page_title %}Bitácora de Analítica{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Efectividad del mes de las campañas de Analítica, del día 1 a la fecha de corte</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Bitácora</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .bi-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .bi-filtros .form-group { margin-bottom: 0; }
+  .bi-activos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .bi-chip { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 2px 10px; font-size: .78rem; }
+  .bi-chip button { border: 0; background: none; color: var(--text-3); padding: 0 0 0 6px; cursor: pointer; }
+  .bi-embudo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 10px; padding: 16px;
+               border-radius: var(--r-md); margin-bottom: 16px; }
+  .bi-paso .l { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; opacity: .85; }
+  .bi-paso .v { font-size: 1.45rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .bi-paso .s { font-size: .75rem; opacity: .85; }
+  .bi-pcts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
+  .bi-pct { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; }
+  .bi-pct .v { font-size: 1.6rem; font-weight: 700; color: var(--acento); }
+  .bi-pct .s { font-size: .78rem; color: var(--text-3); }
+  .bi-tabla td, .bi-tabla th { font-size: .8rem; white-space: nowrap; vertical-align: middle; }
+  .bi-tabla .r { text-align: right; font-variant-numeric: tabular-nums; }
+  .bi-tabla .s { font-size: .74rem; color: var(--text-3); }
+  .bi-caja { max-height: 65vh; overflow: auto; }
+  .bi-jer thead th { position: sticky; top: 0; z-index: 2; background: #1F2D4D; color: #fff; font-weight: 600; }
+  .bi-jer tr.op td { background: var(--surface); font-weight: 600; }
+  .bi-jer tr.dia td { background: var(--surface-2, var(--surface)); font-weight: 700; border-top: 2px solid var(--border-strong); }
+  .bi-jer tr.gen td { font-weight: 700; border-top: 2px solid var(--border-strong); }
+  .bi-jer .plegar { cursor: pointer; user-select: none; }
+  .bi-jer .plegar i { width: 14px; color: var(--text-3); }
+  .bi-jer tr.tot td { font-weight: 700; border-top: 2px solid var(--border-strong); }
+  .bi-th { display: inline-flex; align-items: center; gap: 4px; }
+  .bi-fbtn { border: 0; background: none; color: rgba(255,255,255,.6); padding: 0 2px; cursor: pointer; line-height: 1; }
+  .bi-fbtn.activo { color: #fff; }
+  /* Ventana del filtro (como Google Sheets) */
+  .bi-pop { position: absolute; z-index: 1060; width: 260px; background: var(--bg, #fff); border: 1px solid var(--border);
+            border-radius: var(--r-md); box-shadow: 0 8px 24px rgba(16, 24, 40, .18); font-size: .82rem; color: var(--text); }
+  .bi-pop .sec { border-bottom: 1px solid var(--border); padding: 8px 12px; }
+  .bi-pop summary { cursor: pointer; font-weight: 600; }
+  .bi-pop .lista { max-height: 220px; overflow: auto; margin-top: 6px; }
+  .bi-pop .lista label { display: flex; gap: 8px; align-items: center; margin: 0; padding: 3px 2px; font-weight: 400; cursor: pointer; }
+  .bi-pop .lista label:hover { background: var(--surface); }
+  .bi-pop .links { display: flex; justify-content: space-between; margin: 6px 0; font-size: .78rem; }
+  .bi-pop .links a { cursor: pointer; }
+  .bi-pop .pie { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-primary">
+  <div class="card-body">
+    <div class="bi-filtros">
+      <div class="form-group">
+        <label for="biCorte">Fecha de corte</label>
+        <input type="date" id="biCorte" class="form-control form-control-sm" value="{{ hoy }}" max="{{ hoy }}">
+      </div>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="biRefrescar"><i class="fas fa-sync-alt mr-1"></i> Actualizar</button>
+      <button type="button" class="btn btn-success btn-sm" id="biExcel"><i class="fas fa-file-excel mr-1"></i> Excel</button>
+      {% if usuario_actual and usuario_actual.perfil == 'admin' %}
+      <div class="btn-group">
+        <button type="button" class="btn btn-primary btn-sm" data-prueba="inicio"><i class="fas fa-paper-plane mr-1"></i> Prueba inicio de jornada</button>
+        <button type="button" class="btn btn-primary btn-sm" data-prueba="actualizada">Prueba actualizada</button>
+      </div>
+      {% endif %}
+    </div>
+    <div class="bi-activos" id="biActivos"></div>
+    <div id="biEstado" class="mt-2 small text-muted">Cargando…</div>
+  </div>
+</div>
+
+<div class="bi-embudo franja-kpis" id="biEmbudo"></div>
+<div class="bi-pcts" id="biPcts"></div>
+
+<div class="card card-outline card-secondary">
+  <div class="card-header d-flex align-items-center justify-content-between">
+    <h3 class="card-title"><i class="fas fa-sitemap mr-1"></i> Bitácora · fecha → operador → campaña</h3>
+    <button type="button" class="btn btn-outline-secondary btn-sm" id="biJerarquias"><i class="fas fa-sitemap mr-1"></i> Expandir jerarquías</button>
+  </div>
+  <div class="card-body p-0"><div class="table-responsive bi-caja"><table class="table table-sm bi-tabla bi-jer mb-0" id="biJer"></table></div></div>
+</div>
+<div class="card card-outline card-secondary">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-layer-group mr-1"></i> Por operación · acumulado del mes</h3></div>
+  <div class="card-body"><div class="table-responsive"><table class="table table-sm bi-tabla" id="biOperacion"></table></div></div>
+</div>
+<div class="card card-outline card-secondary">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-calendar-alt mr-1"></i> Por día</h3></div>
+  <div class="card-body"><div class="table-responsive bi-caja"><table class="table table-sm bi-tabla" id="biDia"></table></div></div>
+</div>
+<div class="small text-muted mb-3">Solo campañas con nombre de Analítica subidas por el equipo de Analítica. Los filtros de los encabezados
+  (<i class="fas fa-filter"></i>) filtran toda la página y el Excel. BigQuery llega con ~30 min de atraso.</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const n = v => (v === null || v === undefined) ? '—' : Math.round(v).toLocaleString('es-CO');
+  const p = v => (v === null || v === undefined) ? '—' : `${v.toLocaleString('es-CO', {minimumFractionDigits: 1, maximumFractionDigits: 1})} %`;
+  const plata = v => '$ ' + n(v);
+  const fechaCorta = iso => iso.split('-').reverse().join('/');
+  const SUMABLES = ['base', 'toma', 'contestado', 'intentos', 'gestion_m', 'ivr', 'robot', 'sms', 'wsp', 'tipificacion', 'contactos',
+    'localizacion', 'cierre', 'valor_acuerdos', 'recaudo', 'cierre_7d', 'recaudo_7d'];
+  // Columnas de la tabla Bitácora (mismo orden que el Excel). tipo: texto | fecha | num | pct
+  const COLS = [['fecha_corte', 'Fecha', 'fecha'], ['operador', 'Operador', 'texto'],
+    ['campana', 'ID campaña', 'texto'], ['nombre', 'Campaña', 'texto'], ['base', 'Total registros', 'num'],
+    ['toma', 'Procesado', 'num'], ['contestado', 'Contestado', 'num'], ['no_contestado', 'No contestado', 'num'],
+    ['no_marcado', 'No marcado', 'num'], ['pct_contestado', 'Contactabilidad', 'pct'], ['intentos', 'Llamadas', 'num'], ['gestion_m', 'Con asesor', 'num'], ['tipificacion', 'Gestiones', 'num'],
+    ['contactos', 'Contactados', 'num'], ['localizacion', 'Nuevos localizados', 'num'], ['cierre', 'Acuerdos', 'num'],
+    ['recaudo', 'Recaudo', 'plata'], ['cierre_7d', 'Acuerdos 7 días', 'num'], ['recaudo_7d', 'Recaudo 7 días', 'plata'],
+    ['pct_contacto_base', '% contactados', 'pct'], ['pct_contacto_gestion', '% contacto por llamada', 'pct']];
+  const SIN_DATO = '<span class="s" title="La fuente todavía no trae este día">sin dato</span>';
+  const fmt = (tipo, v) => (v === null && ['num', 'plata'].includes(tipo)) ? SIN_DATO
+    : tipo === 'pct' ? p(v) : tipo === 'plata' ? plata(v) : tipo === 'num' ? n(v) : esc(v ?? '');
+  const RESUMEN = [['Campañas', 'campanas', n], ['Total registros', 'base', n], ['Procesado', 'toma', n],
+    ['Contestado', 'contestado', n], ['Contactabilidad', 'pct_contestado', p], ['Llamadas', 'intentos', n],
+    ['Con asesor', 'gestion_m', n], ['Gestiones', 'tipificacion', n], ['Contactados', 'contactos', n],
+    ['% contactados', 'pct_contacto_base', p], ['% contacto por llamada', 'pct_contacto_gestion', p],
+    ['Nuevos localizados', 'localizacion', n], ['Acuerdos', 'cierre', n], ['Recaudo', 'recaudo', plata]];
+
+  let todas = [], resumen = null;
+  const filtros = {};          // col → {cond: {op, a, b}, valores: Set | null}
+  const abiertos = new Set();  // grupos abiertos: "d|fecha" o "o|fecha|operador" (arranca comprimida: solo totales por día)
+
+  // ---------- Totales (los mismos de bitacora.total) ----------
+  function total(filas) {
+    const t = {campanas: new Set(filas.map(f => f.campana)).size};
+    // Sin dato en todas las filas → sin dato (null); si no, la suma de las que tienen dato.
+    SUMABLES.forEach(k => { t[k] = filas.length && filas.every(f => f[k] === null) ? null : filas.reduce((s, f) => s + (f[k] || 0), 0); });
+    // La base es de la campaña (total en EstaQ): si marca varios días, cuenta una sola vez.
+    const bases = {};
+    filas.forEach(f => { bases[f.campana] = Math.max(bases[f.campana] || 0, f.base || 0); });
+    if (t.base !== null) t.base = Object.values(bases).reduce((s, v) => s + v, 0);
+    t.no_contestado = Math.max((t.toma || 0) - (t.contestado || 0), 0);
+    t.no_marcado = Math.max((t.base || 0) - (t.toma || 0), 0);
+    t.pct_contestado = t.toma ? 100 * (t.contestado || 0) / t.toma : null;
+    t.pct_contacto_base = t.base ? 100 * t.contactos / t.base : null;
+    t.pct_contacto_gestion = t.intentos ? 100 * t.contactos / t.intentos : null;
+    return t;
+  }
+  function agrupar(filas, clave) {
+    const g = {};
+    filas.forEach(f => (g[f[clave]] = g[f[clave]] || []).push(f));
+    return Object.keys(g).sort().map(k => Object.assign(total(g[k]), {clave: k}));
+  }
+
+  // ---------- Filtro ----------
+  const valorDe = (f, col) => col === 'fecha_corte' ? fechaCorta(f[col]) : String(f[col] ?? '');
+  const CONDICIONES = {
+    texto: [['', 'Ninguno'], ['vacia', 'La celda está vacía'], ['no_vacia', 'La celda no está vacía'],
+      ['contiene', 'El texto contiene'], ['no_contiene', 'El texto no contiene'], ['empieza', 'El texto comienza por'],
+      ['termina', 'El texto termina en'], ['exacto', 'El texto es exactamente']],
+    fecha: [['', 'Ninguno'], ['f_es', 'La fecha es'], ['f_antes', 'La fecha es anterior'], ['f_despues', 'La fecha es posterior']],
+    num: [['', 'Ninguno'], ['mayor', 'Mayor que'], ['mayor_igual', 'Mayor o igual que'], ['menor', 'Menor que'],
+      ['menor_igual', 'Menor o igual que'], ['igual', 'Es igual a'], ['distinto', 'No es igual a'],
+      ['entre', 'Está entre'], ['no_entre', 'No está entre']],
+  };
+  const tipoCond = tipo => tipo === 'fecha' ? 'fecha' : tipo === 'texto' ? 'texto' : 'num';
+  function cumple(f, col, tipo, c) {
+    if (!c || !c.op) return true;
+    const v = f[col], a = c.a, b = c.b;
+    if (tipoCond(tipo) === 'num') {
+      const x = Number(v), na = Number(a), nb = Number(b);
+      return {mayor: x > na, mayor_igual: x >= na, menor: x < na, menor_igual: x <= na, igual: x === na, distinto: x !== na,
+        entre: x >= Math.min(na, nb) && x <= Math.max(na, nb), no_entre: x < Math.min(na, nb) || x > Math.max(na, nb)}[c.op];
+    }
+    if (tipo === 'fecha') return {f_es: v === a, f_antes: v < a, f_despues: v > a}[c.op];
+    const s = String(v ?? '').toLowerCase(), q = String(a ?? '').toLowerCase();
+    return {vacia: !s, no_vacia: !!s, contiene: s.includes(q), no_contiene: !s.includes(q), empieza: s.startsWith(q),
+      termina: s.endsWith(q), exacto: s === q}[c.op];
+  }
+  const visibles = () => todas.filter(f => COLS.every(([col, , tipo]) => {
+    const fl = filtros[col];
+    return !fl || ((!fl.valores || fl.valores.has(valorDe(f, col))) && cumple(f, col, tipo, fl.cond));
+  }));
+
+  let pop = null;
+  function cerrarPop() { if (pop) { pop.remove(); pop = null; } }
+  function abrirFiltro(btn, col, titulo, tipo) {
+    cerrarPop();
+    const actual = filtros[col] || {};
+    // Valores de la columna entre las filas que pasan los OTROS filtros (como Google Sheets).
+    const otros = todas.filter(f => COLS.every(([c2, , t2]) => {
+      if (c2 === col) return true;
+      const fl = filtros[c2];
+      return !fl || ((!fl.valores || fl.valores.has(valorDe(f, c2))) && cumple(f, c2, t2, fl.cond));
+    }));
+    const etiqueta = {};
+    otros.forEach(f => { etiqueta[valorDe(f, col)] = col === 'campana' ? `${f.campana} · ${f.nombre}` : valorDe(f, col); });
+    const orden = tipo === 'texto' ? (a, b) => a.localeCompare(b) : (a, b) => (Number(a) - Number(b)) || a.localeCompare(b);
+    const valores = Object.keys(etiqueta).sort(col === 'fecha_corte' ? (a, b) => b.split('/').reverse().join().localeCompare(a.split('/').reverse().join()) : orden);
+    const marcados = new Set(actual.valores ? [...actual.valores] : valores);
+    const tc = tipoCond(tipo), cond = actual.cond || {};
+    pop = document.createElement('div');
+    pop.className = 'bi-pop';
+    pop.innerHTML = `
+      <div class="sec"><details ${cond.op ? 'open' : ''}><summary>Filtrar por condición</summary>
+        <select class="form-control form-control-sm mt-2" data-op>${CONDICIONES[tc].map(([v, t]) => `<option value="${v}" ${v === (cond.op || '') ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <input class="form-control form-control-sm mt-2" data-a type="${tc === 'fecha' ? 'date' : tc === 'num' ? 'number' : 'text'}" placeholder="Valor" value="${esc(cond.a ?? '')}">
+        <input class="form-control form-control-sm mt-2" data-b type="number" placeholder="Hasta" value="${esc(cond.b ?? '')}">
+      </details></div>
+      <div class="sec"><details open><summary>Filtrar por valores</summary>
+        <div class="links"><span><a data-todos>Seleccionar todo ${valores.length}</a> - <a data-borrar>Borrar</a></span><span class="text-muted" data-cuenta></span></div>
+        <input class="form-control form-control-sm" data-buscar placeholder="Buscar">
+        <div class="lista" data-lista></div>
+      </details></div>
+      <div class="pie"><button type="button" class="btn btn-outline-secondary btn-sm" data-cancelar>Cancelar</button>
+        <button type="button" class="btn btn-success btn-sm" data-aceptar>Aceptar</button></div>`;
+    document.body.appendChild(pop);
+    const caja = btn.getBoundingClientRect();
+    pop.style.top = `${window.scrollY + caja.bottom + 4}px`;
+    pop.style.left = `${Math.max(8, Math.min(window.scrollX + caja.left - 120, window.scrollX + document.documentElement.clientWidth - 270))}px`;
+    const q = s => pop.querySelector(s);
+    const verB = () => { q('[data-b]').hidden = !['entre', 'no_entre'].includes(q('[data-op]').value); q('[data-a]').hidden = !q('[data-op]').value || ['vacia', 'no_vacia'].includes(q('[data-op]').value); };
+    q('[data-op]').addEventListener('change', verB); verB();
+    function lista() {
+      const texto = q('[data-buscar]').value.toLowerCase();
+      const ver = valores.filter(v => etiqueta[v].toLowerCase().includes(texto));
+      q('[data-lista]').innerHTML = ver.map(v => `<label><input type="checkbox" value="${esc(v)}" ${marcados.has(v) ? 'checked' : ''}> ${esc(etiqueta[v] || '(Vacío)')}</label>`).join('');
+      q('[data-cuenta]').textContent = `Mostrando ${ver.length}`;
+    }
+    lista();
+    q('[data-buscar]').addEventListener('input', lista);
+    q('[data-lista]').addEventListener('change', e => { e.target.checked ? marcados.add(e.target.value) : marcados.delete(e.target.value); });
+    q('[data-todos]').addEventListener('click', () => { valores.forEach(v => marcados.add(v)); lista(); });
+    q('[data-borrar]').addEventListener('click', () => { marcados.clear(); lista(); });
+    q('[data-cancelar]').addEventListener('click', cerrarPop);
+    q('[data-aceptar]').addEventListener('click', () => {
+      const op = q('[data-op]').value;
+      const nuevo = {cond: op ? {op, a: q('[data-a]').value, b: q('[data-b]').value} : null,
+        valores: marcados.size === valores.length ? null : new Set(marcados)};
+      if (nuevo.cond || nuevo.valores) filtros[col] = Object.assign(nuevo, {titulo}); else delete filtros[col];
+      cerrarPop();
+      pintar();
+    });
+    pop.addEventListener('click', e => e.stopPropagation());
+  }
+  document.addEventListener('click', cerrarPop);
+
+  function pintarActivos() {
+    const cols = Object.keys(filtros);
+    $('biActivos').innerHTML = cols.map(c => {
+      const fl = filtros[c];
+      const partes = [fl.valores ? `${fl.valores.size} valor(es)` : '', fl.cond ? (CONDICIONES[tipoCond(COLS.find(x => x[0] === c)[2])].find(x => x[0] === fl.cond.op) || [, ''])[1] + (fl.cond.a ? ` ${fl.cond.a}` : '') + (fl.cond.b ? ` y ${fl.cond.b}` : '') : ''].filter(Boolean);
+      return `<span class="bi-chip"><b>${esc(fl.titulo)}</b>: ${esc(partes.join(' · '))}<button type="button" data-quitar="${c}" title="Quitar">×</button></span>`;
+    }).join('') + (cols.length ? '<span class="bi-chip"><a href="#" data-quitar-todo>Quitar filtros</a></span>' : '');
+  }
+  $('biActivos').addEventListener('click', e => {
+    const b = e.target.closest('[data-quitar]');
+    if (b) delete filtros[b.dataset.quitar];
+    if (e.target.closest('[data-quitar-todo]')) { e.preventDefault(); Object.keys(filtros).forEach(k => delete filtros[k]); }
+    if (b || e.target.closest('[data-quitar-todo]')) pintar();
+  });
+
+  // ---------- Pintar ----------
+  function tablaResumen(el, primera, grupos, tot, etiqueta) {
+    const cab = `<thead><tr><th>${esc(primera)}</th>${RESUMEN.map(([t]) => `<th class="r">${esc(t)}</th>`).join('')}</tr></thead>`;
+    const fila = (g, cls = '') => `<tr class="${cls}"><td>${etiqueta(g)}</td>${RESUMEN.map(([, k, fn]) => `<td class="r">${fn(g[k])}</td>`).join('')}</tr>`;
+    el.innerHTML = cab + '<tbody>' + grupos.map(g => fila(g)).join('') + fila(Object.assign({}, tot, {clave: 'Total'}), 'tot') + '</tbody>';
+  }
+
+  function tablaJerarquia(filas) {
+    const cab = '<thead><tr>' + COLS.map(([col, titulo, tipo]) =>
+      `<th class="${['texto', 'fecha'].includes(tipo) ? '' : 'r'}"><span class="bi-th">${esc(titulo)}<button type="button" class="bi-fbtn ${filtros[col] ? 'activo' : ''}" data-filtro="${col}" title="Filtrar"><i class="fas fa-filter"></i></button></span></th>`).join('') + '</tr></thead>';
+    const celdas = (d, overrides) => COLS.map(([col, , tipo]) => {
+      const v = overrides && col in overrides ? overrides[col] : fmt(tipo, d[col]);
+      return `<td class="${['texto', 'fecha'].includes(tipo) ? '' : 'r'}">${v}</td>`;
+    }).join('');
+    const porDia = {};
+    filas.forEach(f => { ((porDia[f.fecha_corte] = porDia[f.fecha_corte] || {})[f.operador || 'Sin operador'] = (porDia[f.fecha_corte][f.operador || 'Sin operador'] || [])).push(f); });
+    // El total va ARRIBA de su grupo: día → operadores → campañas (igual que el Excel).
+    let html = filas.length ? `<tr class="gen">${celdas(total(filas), {fecha_corte: 'Total general', operador: '', campana: '', nombre: ''})}</tr>` : '';
+    Object.keys(porDia).sort().reverse().forEach(dia => {
+      const kd = `d|${dia}`, ad = abiertos.has(kd);
+      const todasDia = Object.values(porDia[dia]).flat();
+      html += `<tr class="dia">${celdas(total(todasDia), {fecha_corte: `<span class="plegar" data-plegar="${esc(kd)}"><i class="fas fa-${ad ? 'minus' : 'plus'}-square"></i> Total ${fechaCorta(dia)}</span>`, operador: '', campana: `<span class="s">${new Set(todasDia.map(f => f.campana)).size} camp.</span>`, nombre: ''})}</tr>`;
+      if (!ad) return;
+      Object.keys(porDia[dia]).sort().forEach(op => {
+        const ko = `o|${dia}|${op}`, ao = abiertos.has(ko);
+        const camps = porDia[dia][op].slice().sort((a, b) => a.nombre.localeCompare(b.nombre));
+        html += `<tr class="op">${celdas(total(camps), {fecha_corte: '', operador: `<span class="plegar" data-plegar="${esc(ko)}"><i class="fas fa-${ao ? 'minus' : 'plus'}-square"></i> Total ${esc(op)}</span>`, campana: `<span class="s">${camps.length} camp.</span>`, nombre: ''})}</tr>`;
+        if (ao) camps.forEach(f => { html += `<tr>${celdas(f, {fecha_corte: '', operador: esc(op)})}</tr>`; });
+      });
+    });
+    $('biJer').innerHTML = cab + '<tbody>' + (html || `<tr><td colspan="${COLS.length}" class="text-muted">No hay campañas con estos filtros.</td></tr>`) + '</tbody>';
+  }
+  $('biJer').addEventListener('click', e => {
+    const f = e.target.closest('[data-filtro]');
+    if (f) { e.stopPropagation(); const c = COLS.find(x => x[0] === f.dataset.filtro); abrirFiltro(f, c[0], c[1], c[2]); return; }
+    const pl = e.target.closest('[data-plegar]');
+    if (pl) { abiertos.has(pl.dataset.plegar) ? abiertos.delete(pl.dataset.plegar) : abiertos.add(pl.dataset.plegar); tablaJerarquia(visibles()); botonJerarquias(); }
+  });
+  // Jerarquías: abre todos los días con sus operadores y campañas, o vuelve a los totales por día.
+  function botonJerarquias() {
+    $('biJerarquias').innerHTML = abiertos.size
+      ? '<i class="fas fa-compress-alt mr-1"></i> Comprimir jerarquías' : '<i class="fas fa-sitemap mr-1"></i> Expandir jerarquías';
+  }
+  $('biJerarquias').addEventListener('click', () => {
+    if (abiertos.size) abiertos.clear();
+    else visibles().forEach(f => { abiertos.add(`d|${f.fecha_corte}`); abiertos.add(`o|${f.fecha_corte}|${f.operador || 'Sin operador'}`); });
+    tablaJerarquia(visibles());
+    botonJerarquias();
+  });
+
+  function pintar() {
+    const filas = visibles(), t = total(filas);
+    const pasos = [['Clientes', n(t.base), `${n(t.campanas)} campañas`], ['Marcados', n(t.toma), `${n(t.intentos)} llamadas`],
+      ['Gestiones', n(t.tipificacion), `${n(t.gestion_m)} con asesor`], ['Contactados', n(t.contactos), `${p(t.pct_contacto_base)} de los clientes`],
+      ['Nuevos localizados', n(t.localizacion), 'no estaban localizados'], ['Acuerdos', n(t.cierre), `${n(t.cierre_7d)} en 7 días`],
+      ['Recaudo', plata(t.recaudo), `${plata(t.recaudo_7d)} en 7 días`]];
+    $('biEmbudo').innerHTML = pasos.map(([l, v, s]) => `<div class="bi-paso"><div class="l">${l}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join('');
+    $('biPcts').innerHTML = `<div class="bi-pct"><div class="v">${p(t.pct_contacto_base)}</div><div class="s">% contactados · de los clientes de las campañas</div></div>`
+      + `<div class="bi-pct"><div class="v">${p(t.pct_contacto_gestion)}</div><div class="s">% contacto por llamada · contactados por cada 100 llamadas</div></div>`;
+    tablaJerarquia(filas);
+    tablaResumen($('biOperacion'), 'Operación', agrupar(filas, 'operacion'), t, g => esc(g.clave));
+    tablaResumen($('biDia'), 'Día', agrupar(filas, 'fecha_corte').reverse(), t, g => g.clave === 'Total' ? 'Total' : esc(fechaCorta(g.clave).slice(0, 5)));
+    pintarActivos();
+    const filtrado = Object.keys(filtros).length ? ` · filtro: ${n(t.campanas)} de ${n(total(todas).campanas)} campañas` : '';
+    $('biEstado').textContent = `${resumen.mes[0].toUpperCase() + resumen.mes.slice(1)} · del 1 al ${fechaCorta(resumen.corte)} · ${n(total(todas).campanas)} campañas de Analítica${filtrado} · generada ${resumen.generado}${resumen.datos_hasta ? ' · ' + resumen.datos_hasta : ''}`;
+  }
+
+  async function cargar(refrescar) {
+    $('biEstado').textContent = 'Consultando EstaQ y BigQuery… (~20 s; la primera vez del mes ~2 min)';
+    try {
+      const r = await fetch(`/api/bitacora?corte=${$('biCorte').value}${refrescar ? '&refrescar=1' : ''}`);
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      todas = d.filas; resumen = d.resumen;
+      pintar();
+    } catch (e) {
+      $('biEstado').textContent = e.message;
+    }
+  }
+
+  $('biCorte').addEventListener('change', () => cargar(false));
+  $('biRefrescar').addEventListener('click', () => cargar(true));
+  $('biExcel').addEventListener('click', () => {
+    const filtro = Object.keys(filtros).length ? '&filas=' + encodeURIComponent(visibles().map(f => `${f.fecha_corte}|${f.campana}`).join(',')) : '';
+    location.href = `/api/bitacora/excel?corte=${$('biCorte').value}${filtro}`;
+  });
+  document.querySelectorAll('[data-prueba]').forEach(b => b.addEventListener('click', async () => {
+    b.disabled = true;
+    $('biEstado').textContent = 'Armando y enviando la prueba…';
+    try {
+      const r = await fetch(`/api/bitacora/prueba?momento=${b.dataset.prueba}`, {method: 'POST'});
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      $('biEstado').textContent = `Prueba (${d.momento}) al ${d.corte}: ${d.campanas} campañas · enviada a ${d.para.join(', ')}`;
+    } catch (e) {
+      $('biEstado').textContent = e.message;
+    }
+    b.disabled = false;
+  }));
+  cargar(false);
+})();
+</script>
+{% endblock %}

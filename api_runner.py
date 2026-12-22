@@ -166,6 +166,37 @@ def build_request_headers_preview(
     return build_wolkvox_headers(token, json_body=json_body)
 
 
+def _motivo_bloqueo_copia_prueba(payload: dict, api_config: dict):
+    """En copia de prueba, por qué no se puede invocar el handler (o None)."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from modo_prueba import es_copia_prueba, motivo_bloqueo_campana, motivo_bloqueo_destino, motivo_bloqueo_objetivo
+    from invocation_utils import get_server_name
+
+    if not es_copia_prueba():
+        return None
+    motivo = motivo_bloqueo_objetivo(get_server_name(payload, api_config), payload.get("campaign_id"))
+    if motivo:
+        return motivo
+    try:
+        url = build_request_url_preview(api_config.get("url") or "", payload, api_config)
+    except ValueError:
+        url = ""
+    motivo = motivo_bloqueo_destino(url)
+    if motivo:
+        return motivo
+    # La URL final no debe llevar otra campaña (p. ej. un campaign_id fijo en la API configurada).
+    try:
+        campanas_en_url = parse_qs(urlsplit(url).query).get("campaign_id", [])
+    except ValueError:
+        campanas_en_url = ["(URL inválida)"]
+    for campana in campanas_en_url:
+        motivo = motivo_bloqueo_campana(campana)
+        if motivo:
+            return motivo
+    return None
+
+
 def invoke_handler(archivo: str, metodo: str, api_config: dict, payload: dict | None = None) -> dict:
     """Invoca dinamicamente api_handlers.<archivo>.<metodo>(api_config, payload)."""
     check = validate_handler(archivo, metodo)
@@ -175,6 +206,12 @@ def invoke_handler(archivo: str, metodo: str, api_config: dict, payload: dict | 
     archivo = archivo.strip()
     metodo = metodo.strip().lower()
     payload = enrich_invocation_payload(payload or {}, api_config or {})
+
+    # Copia de prueba: el servidor debe ser 'prueba' y la URL final debe ir a
+    # su mismo host (cubre URLs fijas o una URL explícita en 'servidor').
+    motivo_copia = _motivo_bloqueo_copia_prueba(payload, api_config or {})
+    if motivo_copia:
+        return {"success": False, "message": motivo_copia}
 
     try:
         module = importlib.import_module(f"api_handlers.{archivo}")

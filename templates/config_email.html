@@ -1,14 +1,14 @@
 {% extends "layouts/adminlte.html" %}
 
-{% block title %}Campañas Email{% endblock %}
+{% block title %}Enviar email{% endblock %}
 
 {% block page_title %}
   <div class="d-flex align-items-center">
-    <div class="mr-3" style="font-size:2rem; color: var(--primary);">
+    <div class="mr-3" style="font-size:2rem; color: var(--acento);">
       <i class="fas fa-envelope-open-text"></i>
     </div>
     <div>
-      <h1 class="m-0" style="font-weight:700;">Campañas Email</h1>
+      <h1 class="m-0" style="font-weight:700;">Enviar email</h1>
       <small class="text-muted">Destinatarios desde BigQuery · Envío vía Email Marketing API</small>
     </div>
   </div>
@@ -31,7 +31,7 @@
 
   .em-tabs {
     display: flex; gap: 2px; background: var(--border-light);
-    border-radius: 10px; padding: 4px; margin-bottom: 22px;
+    border-radius: var(--r-md); padding: 4px; margin-bottom: 22px;
   }
   .em-tabs .tab {
     flex: 1; padding: 10px 16px; border: none; border-radius: 8px;
@@ -50,7 +50,7 @@
   }
   .em-field label .badge-required {
     background: var(--danger); color: #fff; font-size: 0.6rem;
-    padding: 1px 8px; border-radius: 20px;
+    padding: 1px 8px; border-radius: var(--r-md);
   }
   .em-help {
     font-size: 0.76rem; color: var(--text-secondary); margin-top: 5px;
@@ -71,7 +71,7 @@
   .em-schedule-row {
     display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;
     background: var(--bg-code); border: 1.5px dashed var(--border);
-    border-radius: 12px; padding: 16px 18px; margin-bottom: 20px;
+    border-radius: var(--r-md); padding: 16px 18px; margin-bottom: 20px;
   }
   .em-schedule-row .form-group {
     margin-bottom: 0; flex: 1; min-width: 180px;
@@ -82,7 +82,7 @@
   }
   .em-schedule-row .btn-schedule {
     background: transparent; border: 1.5px solid var(--border);
-    border-radius: 10px; padding: 8px 18px; font-weight: 600;
+    border-radius: var(--r-md); padding: 8px 18px; font-weight: 600;
     font-size: 0.82rem; color: var(--text-secondary);
     transition: var(--transition); cursor: pointer; white-space: nowrap;
   }
@@ -91,37 +91,63 @@
     background: var(--primary-light);
   }
 
+  /* Recurrente: una vez al día o cada N minutos (static/omnic/intervalo-programacion.js) */
+  .em-recurrente { background: var(--bg-code); border: 1.5px dashed var(--border); border-radius: var(--r-md);
+                   padding: 14px 18px; margin-bottom: 20px; }
+  .em-recurrente-tit { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 0.82rem; color: var(--text-secondary); margin: 0; cursor: pointer; }
+  .em-recurrente-cuerpo { margin-top: 12px; display: flex; flex-direction: column; gap: 12px; }
+  .em-recurrente-fila { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .em-recurrente-fila label { font-weight: 600; font-size: 0.72rem; color: var(--text-muted); margin-bottom: 2px; }
+  .em-recurrente-nota { font-size: 0.72rem; color: var(--text-muted); }
+  @media (max-width: 560px) { .em-recurrente-fila { grid-template-columns: 1fr; } }
+
   .em-side { position: sticky; top: 84px; display: flex; flex-direction: column; gap: 16px; }
 
   /* FLAG DE DUPLICADOS */
   .em-duplicate-flag {
     display: flex; gap: 10px; align-items: flex-start;
-    background: #FDF2E1; border: 1.5px solid #F3DFAE;
-    border-radius: 10px; padding: 12px 16px;
-    font-size: 0.82rem; color: #8A5A00;
+    background: var(--warning-bg); border: 1.5px solid var(--warning-border);
+    border-radius: var(--r-md); padding: 12px 16px;
+    font-size: 0.82rem; color: var(--text);
     margin-bottom: 20px; transition: all 0.3s ease;
   }
   .em-duplicate-flag.warning {
-    background: #FCEAEA; border-color: #F5C6CB; color: #721C24;
+    background: var(--danger-bg); border-color: var(--danger-border); color: var(--text);
   }
   .em-duplicate-flag.success {
-    background: #E7F8F1; border-color: #C3E6CB; color: #155724;
+    background: var(--success-bg); border-color: var(--success-border); color: var(--text);
   }
   .em-duplicate-flag input { margin-top: 2px; flex-shrink: 0; }
 
   /* PREVIEW HTML - ORIGINAL INTACTO */
   .em-preview-box {
-    background: #fff; border: 1px solid var(--border);
+    background: var(--surface); border: 1px solid var(--border);
     border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
   }
   .em-preview-box .preview-header {
-    background: linear-gradient(135deg, #1B1F3B, #262B52); color: #fff;
+    background: linear-gradient(135deg, var(--text), var(--text)); color: #fff;
     padding: 12px 16px; font-size: 0.8rem; font-weight: 700;
     display: flex; justify-content: space-between; align-items: center;
   }
   .em-preview-box .preview-body {
     padding: 0; max-height: 600px; overflow-y: auto; font-size: 0.8rem;
   }
+  .em-preview-box .preview-nav { display: flex; align-items: center; gap: 6px; }
+  .em-preview-box .preview-nav button {
+    background: rgba(255,255,255,0.15); border: 0; color: #fff; border-radius: 4px;
+    width: 26px; height: 24px; cursor: pointer;
+  }
+  .em-preview-box .preview-nav button:disabled { opacity: 0.35; cursor: default; }
+  .em-preview-box .preview-meta {
+    padding: 10px 16px; border-bottom: 1px solid var(--border); font-size: 0.8rem;
+    background: var(--n-50); word-break: break-word;
+  }
+  .em-preview-box .preview-meta div + div { margin-top: 3px; }
+  .em-preview-box .preview-aviso {
+    padding: 8px 16px; font-size: 0.78rem; background: var(--warning-bg); color: var(--warning-fg);
+    border-bottom: 1px solid var(--border);
+  }
+  .em-preview-box iframe { width: 100%; height: 560px; border: 0; display: block; background: var(--surface); }
 
   /* ESTADÍSTICAS */
   .em-stats {
@@ -170,6 +196,7 @@
     .em-schedule-row { flex-direction: column; align-items: stretch; }
   }
 </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/intervalo-programacion.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -204,6 +231,27 @@
           </div>
         </div>
 
+        <!-- PLANTILLA GUARDADA -->
+        <div class="em-field">
+          <label for="plantillaSel">
+            <i class="fas fa-file-alt"></i> Plantilla
+          </label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <select id="plantillaSel" class="form-control" style="flex:1;min-width:220px;">
+              <option value="">— Sin plantilla (escribir a mano) —</option>
+            </select>
+            <button type="button" id="guardarPlantillaBtn" class="btn btn-outline-secondary">
+              <i class="fas fa-save"></i> Guardar como plantilla
+            </button>
+            <a href="/email/plantillas" class="btn btn-outline-secondary" title="Crear y editar plantillas">
+              <i class="fas fa-list"></i> Plantillas
+            </a>
+          </div>
+          <div class="em-help">
+            <span>Al elegirla se llenan asunto y HTML; puedes ajustarlos solo para este envío.</span>
+          </div>
+        </div>
+
         <!-- DATOS DEL EMAIL -->
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
           <div class="em-field">
@@ -211,7 +259,7 @@
               <i class="fas fa-heading"></i> Asunto 
               <span class="badge-required">requerido</span>
             </label>
-            <input type="text" id="asunto" class="form-control" placeholder="Aviso importante - {{nombre}}">
+            <input type="text" id="asunto" class="form-control" placeholder="Aviso importante - {{'{{'}}nombre{{'}}'}}">
             <div class="em-help">
               <span>Usa <code>{{'{{'}}variable{{'}}'}}</code> para personalizar.</span>
             </div>
@@ -230,10 +278,14 @@
             <i class="fas fa-code"></i> Contenido HTML 
             <span class="badge-required">requerido</span>
           </label>
-          <textarea id="plantilla" class="form-control textarea-html" placeholder="<h1>Hola {{nombre}}</h1><p>Tienes un pago pendiente de ${{monto}}.</p>"></textarea>
+          <textarea id="plantilla" class="form-control textarea-html" placeholder="<h1>Hola {{'{{'}}nombre{{'}}'}}</h1><p>Tienes un pago pendiente de ${{'{{'}}monto{{'}}'}}.</p>"></textarea>
           <div class="em-help">
             <span>Usa <code>{{'{{'}}variable{{'}}'}}</code> para personalizar. Estilos inline recomendados.</span>
             <span id="charCounter">0 caracteres</span>
+          </div>
+          <div class="em-help" id="variablesBox" style="display:none;flex-wrap:wrap;gap:6px;align-items:center;">
+            <span><i class="fas fa-tags"></i> Variables:</span>
+            <span id="variablesLista"></span>
           </div>
         </div>
 
@@ -273,6 +325,23 @@
           <button id="scheduleBtn" class="btn-schedule">
             <i class="fas fa-clock"></i> Programar
           </button>
+        </div>
+
+        <!-- RECURRENTE: una vez al día o cada N minutos -->
+        <div class="em-recurrente">
+          <label class="em-recurrente-tit"><input type="checkbox" id="esRecurrente"> <i class="fas fa-sync-alt"></i> Repetir (recurrente)</label>
+          <div class="em-recurrente-cuerpo" id="recurrenteCuerpo" hidden>
+            <div class="em-recurrente-fila">
+              <div><label for="horaRecurrente">Hora (o de inicio)</label><input id="horaRecurrente" type="time" class="form-control form-control-sm" value="08:00"></div>
+              <div><label for="fechaInicioRec">Desde (opcional)</label><input id="fechaInicioRec" type="date" class="form-control form-control-sm"></div>
+              <div><label for="fechaFinRec">Hasta (opcional)</label><input id="fechaFinRec" type="date" class="form-control form-control-sm"></div>
+            </div>
+            <div id="intervaloEmail"></div>
+            <div class="em-recurrente-nota"><i class="fas fa-info-circle"></i> Cada vez vuelve a correr la consulta. Solo dentro del horario de
+              contacto (lunes a viernes 07:00–19:00, sábado 08:00–15:00, sin domingos ni festivos). "Confirmo el reenvío"
+              decide si entran los que recibieron otro email hoy.</div>
+            <div><button id="scheduleRecurrentBtn" class="btn btn-primary btn-sm"><i class="fas fa-sync-alt"></i> Programar recurrente</button></div>
+          </div>
         </div>
 
         <!-- BOTONES -->
@@ -353,10 +422,19 @@
     <!-- VISTA PREVIA - ORIGINAL INTACTO -->
     <div class="em-preview-box" id="previewBox" style="display:none;">
       <div class="preview-header">
-        <span><i class="fas fa-eye"></i> Vista previa</span>
-        <span id="previewCount" style="font-size:0.75rem;opacity:0.8;"></span>
+        <span><i class="fas fa-eye"></i> Vista previa con datos de la consulta</span>
+        <span class="preview-nav">
+          <button type="button" id="previewPrev" title="Cliente anterior">&lsaquo;</button>
+          <span id="previewCount" style="font-size:0.75rem;opacity:0.85;"></span>
+          <button type="button" id="previewNext" title="Cliente siguiente">&rsaquo;</button>
+        </span>
       </div>
-      <div class="preview-body" id="previewContent"></div>
+      <div class="preview-meta">
+        <div><strong>Para:</strong> <span id="previewPara"></span></div>
+        <div><strong>Asunto:</strong> <span id="previewAsunto"></span></div>
+      </div>
+      <div class="preview-aviso" id="previewAviso" style="display:none;"></div>
+      <div class="preview-body"><iframe id="previewContent" sandbox="" title="Vista previa del correo"></iframe></div>
     </div>
   </div>
 
@@ -364,6 +442,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
 <script>
 (function() {
   'use strict';
@@ -377,6 +456,8 @@
   const replyEmailEl = document.getElementById('replyEmail');
   const confirmarReenvioEl = document.getElementById('confirmarReenvio');
   const fechaProgramadaEl = document.getElementById('fechaProgramada');
+  const plantillaSelEl = document.getElementById('plantillaSel');
+  let plantillasGuardadas = [];
   
   const previewBtn = document.getElementById('previewBtn');
   const sendBtn = document.getElementById('sendBtn');
@@ -406,6 +487,9 @@
 
   let previewData = null;
   let totalAEnviar = 0;
+  let vistaPrevia = [];
+  let vistaIndice = 0;
+  let variablesConProblema = 0;
 
   function escapeHtml(str) {
     const div = document.createElement('div');
@@ -422,11 +506,13 @@
       usuario: usuarioEl.value.trim(),
       reply_email: replyEmailEl.value.trim(),
       confirmar_reenvio: confirmarReenvioEl.checked,
-      fecha_programada: fechaProgramadaEl.value || null
+      fecha_programada: fechaProgramadaEl.value || null,
+      plantilla_id: plantillaSelEl.value || null
     };
   }
 
   function showToast(message, type = 'info', duration = 6000) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
     const area = document.getElementById('emToastArea');
     const icons = {
       success: 'fa-check-circle',
@@ -487,6 +573,121 @@
     charCounter.textContent = `${len.toLocaleString()} caracteres`;
   }
 
+  // ========== PLANTILLAS GUARDADAS ==========
+  function pintarVariables(lista) {
+    const box = document.getElementById('variablesBox');
+    const cont = document.getElementById('variablesLista');
+    cont.innerHTML = '';
+    if (!lista || !lista.length) { box.style.display = 'none'; return; }
+    lista.forEach(v => {
+      const span = document.createElement('span');
+      const estado = v.en_consulta === undefined ? 'secondary'
+        : (!v.en_consulta ? 'danger' : (v.sin_campo ? 'warning' : 'success'));
+      span.className = 'badge badge-' + estado;
+      span.style.marginRight = '4px';
+      span.textContent = v.nombre;
+      span.title = v.en_consulta === undefined ? 'Prueba la consulta para revisarla'
+        : (!v.en_consulta ? 'La consulta NO trae esta columna'
+          : (v.sin_campo ? 'No tiene campo personalizado en la cuenta de email: saldría como texto'
+            : 'La consulta trae esta columna'));
+      cont.appendChild(span);
+    });
+    box.style.display = 'flex';
+  }
+
+  async function cargarPlantillas(seleccionar) {
+    try {
+      const resp = await fetch('/api/email/plantillas');
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.message || 'Error leyendo plantillas');
+      plantillasGuardadas = data.plantillas;
+      const actual = seleccionar || plantillaSelEl.value;
+      plantillaSelEl.innerHTML = '<option value="">— Sin plantilla (escribir a mano) —</option>';
+      plantillasGuardadas.forEach(p => plantillaSelEl.add(new Option(p.usos ? `${p.nombre} (usada ${p.usos})` : p.nombre, p.id)));
+      plantillaSelEl.value = actual && plantillasGuardadas.some(p => String(p.id) === String(actual)) ? actual : '';
+    } catch (err) {
+      showToast(`❌ ${escapeHtml(err.message)}`, 'danger');
+    }
+  }
+
+  plantillaSelEl.addEventListener('change', () => {
+    const p = plantillasGuardadas.find(x => String(x.id) === plantillaSelEl.value);
+    if (!p) { pintarVariables([]); return; }
+    asuntoEl.value = p.asunto;
+    plantillaEl.value = p.html;
+    updateCharCounter();
+    pintarVariables(p.variables.map(v => ({ nombre: v })));
+    vistaPreviaVencida();  // hay que volver a probar la consulta con la plantilla
+    showToast(`📄 Plantilla "${escapeHtml(p.nombre)}" cargada. Prueba la consulta antes de enviar.`, 'info', 4000);
+  });
+
+  document.getElementById('guardarPlantillaBtn').addEventListener('click', async () => {
+    if (!plantillaEl.value.trim()) { showToast('⚠️ Escribe el HTML antes de guardarlo', 'warning'); return; }
+    const nombre = (prompt('Nombre de la plantilla:', campanaEl.value.trim()) || '').trim();
+    if (!nombre) return;
+    try {
+      const resp = await fetch('/api/email/plantillas', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nombre, asunto: asuntoEl.value.trim(), html: plantillaEl.value.trim(), usuario: usuarioEl.value.trim() })
+      });
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.message || 'No se pudo guardar');
+      await cargarPlantillas(data.plantilla.id);
+      showToast(`✅ Plantilla "${escapeHtml(data.plantilla.nombre)}" guardada`, 'success');
+    } catch (err) {
+      showToast(`❌ ${escapeHtml(err.message)}`, 'danger');
+    }
+  });
+
+  // ========== VISTA PREVIA ==========
+  function mostrarVistaPrevia(items) {
+    vistaPrevia = items; vistaIndice = 0;
+    if (!items.length) { previewBox.style.display = 'none'; return; }
+    previewBox.style.display = 'block';
+    pintarVistaPrevia();
+  }
+
+  function pintarVistaPrevia() {
+    const item = vistaPrevia[vistaIndice];
+    previewCount.textContent = `${vistaIndice + 1} de ${vistaPrevia.length}`;
+    document.getElementById('previewPrev').disabled = vistaIndice === 0;
+    document.getElementById('previewNext').disabled = vistaIndice >= vistaPrevia.length - 1;
+    document.getElementById('previewPara').textContent = item.email || '(sin email)';
+    document.getElementById('previewAsunto').textContent = item.asunto || '(Sin asunto)';
+    const aviso = document.getElementById('previewAviso');
+    if (item.vacias && item.vacias.length) {
+      aviso.style.display = 'block';
+      aviso.textContent = `⚠️ Este cliente no tiene dato en: ${item.vacias.join(', ')} (saldría en blanco).`;
+    } else {
+      aviso.style.display = 'none';
+    }
+    // sandbox sin permisos: el HTML se ve tal cual, sin ejecutar scripts ni tocar la página.
+    previewContent.srcdoc = item.contenido || '';
+  }
+
+  function vistaPreviaVencida() {
+    if (!previewData) return;
+    previewData = null;
+    sendBtn.disabled = true;
+    previewCount.textContent = 'desactualizada';
+    const aviso = document.getElementById('previewAviso');
+    aviso.style.display = 'block';
+    aviso.textContent = '✏️ Cambiaste la plantilla o la consulta: vuelve a "Probar consulta" para ver la vista previa y enviar.';
+  }
+
+  document.getElementById('previewPrev').addEventListener('click', () => {
+    if (vistaIndice > 0) { vistaIndice--; pintarVistaPrevia(); }
+  });
+  document.getElementById('previewNext').addEventListener('click', () => {
+    if (vistaIndice < vistaPrevia.length - 1) { vistaIndice++; pintarVistaPrevia(); }
+  });
+  [queryEl, asuntoEl, plantillaEl].forEach(el => el.addEventListener('input', vistaPreviaVencida));
+  confirmarReenvioEl.addEventListener('change', () => {
+    if (previewData && confirmarReenvioEl.checked) {
+      showToast('🔁 Vuelve a "Probar consulta" para incluir a los que ya recibieron correo hoy.', 'info', 5000);
+    }
+  });
+
   // ========== PROBAR CONSULTA ==========
   previewBtn.addEventListener('click', async () => {
     const payload = getPayload();
@@ -511,19 +712,17 @@
       statBlacklist.textContent = data.blacklist || 0;
       statAEnviar.textContent = totalAEnviar;
       rowCount.textContent = `${data.total_consulta || 0} filas`;
+      pintarVariables(data.variables || []);
+      const faltantes = (data.variables || []).filter(v => !v.en_consulta).map(v => v.nombre);
+      if (faltantes.length) showToast(`⚠️ La consulta no trae: ${escapeHtml(faltantes.join(', '))}`, 'warning', 8000);
       
-      // ===== VISTA PREVIA - EXACTAMENTE IGUAL AL ORIGINAL =====
-      if (data.preview_html) {
-        previewBox.style.display = 'block';
-        previewCount.textContent = 'Vista previa completa';
-        previewContent.innerHTML = data.preview_html;
-      } else if (data.preview && data.preview.length > 0) {
-        previewBox.style.display = 'block';
-        previewCount.textContent = `1 de ${data.total_filas}`;
-        previewContent.innerHTML = data.preview[0].contenido;
-      } else {
-        previewBox.style.display = 'none';
-      }
+      const sinCampo = (data.variables || []).filter(v => v.en_consulta && v.sin_campo).map(v => v.nombre);
+      if (sinCampo.length) showToast(`⚠️ Sin campo en la cuenta de email (saldrían como texto): ${escapeHtml(sinCampo.join(', '))}`, 'warning', 10000);
+      if (data.aviso_campos) showToast(`⚠️ ${escapeHtml(data.aviso_campos)}`, 'warning', 8000);
+      variablesConProblema = faltantes.length + sinCampo.length;
+
+      // ===== VISTA PREVIA: la plantilla con los datos de los clientes =====
+      mostrarVistaPrevia(data.preview || []);
       
       // 🆕 Manejar flag de duplicados
       if (data.duplicados > 0 && !payload.confirmar_reenvio) {
@@ -542,7 +741,7 @@
           <span style="display:block;font-size:0.78rem;color:#155724;margin-top:2px;">
             <i class="fas fa-check-circle"></i> ${data.a_enviar || 0} emails listos para enviar.
           </span>`;
-        sendBtn.disabled = (totalAEnviar === 0);
+        sendBtn.disabled = (totalAEnviar === 0) || variablesConProblema > 0;
       }
       
       showToast(totalAEnviar === 0 ? '⚠️ Sin destinatarios' : `✅ ${totalAEnviar} emails listos`, 
@@ -575,6 +774,7 @@
         <div style="grid-column:1/-1;"><strong>📦 ID:</strong> <code>${data.campana_id || 'N/A'}</code></div></div>`);
       showToast(data.enviados ? `✅ ${data.enviados} emails enviados` : '❌ Error', data.enviados ? 'success' : 'danger');
       if (data.enviados) clearResult();
+      cargarPlantillas();
     } catch (e) { 
       showToast(`❌ ${escapeHtml(e.message)}`, 'danger'); 
     } finally { 
@@ -597,6 +797,8 @@
       showToast(`✅ Programado (ID: ${data.id})`, 'success', 5000);
       showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programado</strong><br>ID: <code>${data.id}</code><br>Fecha: ${new Date(data.fecha_programada).toLocaleString()}</div>`);
       fechaProgramadaEl.value = '';
+      cargarPlantillas();
+      loadScheduled();
     } catch (e) { 
       showToast(`❌ ${escapeHtml(e.message)}`, 'danger'); 
     } finally { 
@@ -604,11 +806,55 @@
     }
   });
 
+  // ========== PROGRAMAR RECURRENTE (una vez al día o cada N minutos) ==========
+  const esRecurrenteEl = document.getElementById('esRecurrente');
+  const horaRecurrenteEl = document.getElementById('horaRecurrente');
+  const fechaInicioRecEl = document.getElementById('fechaInicioRec');
+  const fechaFinRecEl = document.getElementById('fechaFinRec');
+  const scheduleRecurrentBtn = document.getElementById('scheduleRecurrentBtn');
+  const intervalo = IntervaloProgramacion(document.getElementById('intervaloEmail'), horaRecurrenteEl);
+  esRecurrenteEl.addEventListener('change', () => {
+    document.getElementById('recurrenteCuerpo').hidden = !esRecurrenteEl.checked;
+  });
+  function limpiarRecurrente() {
+    esRecurrenteEl.checked = false; document.getElementById('recurrenteCuerpo').hidden = true;
+    horaRecurrenteEl.value = '08:00'; fechaInicioRecEl.value = ''; fechaFinRecEl.value = '';
+    intervalo.limpiar();
+  }
+
+  scheduleRecurrentBtn.addEventListener('click', async () => {
+    const payload = getPayload();
+    if (!payload.query || !payload.plantilla) { showToast('⚠️ Completa consulta y plantilla', 'warning'); return; }
+    if (!horaRecurrenteEl.value) { showToast('⚠️ Elige la hora', 'warning'); return; }
+    const errorIntervalo = intervalo.error();
+    if (errorIntervalo) { showToast(`⚠️ ${escapeHtml(errorIntervalo)}`, 'warning'); return; }
+    Object.assign(payload, {
+      fecha_programada: null,
+      hora_inicio: horaRecurrenteEl.value,
+      fecha_inicio: fechaInicioRecEl.value || null,
+      fecha_fin: fechaFinRecEl.value || null,
+    }, intervalo.valores());
+    try {
+      setLoading(scheduleRecurrentBtn, true);
+      const data = await callAPI('/api/email/programar-recurrente', payload);
+      showToast(`✅ ${escapeHtml(data.message)}`, 'success', 7000);
+      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Email recurrente</strong><br>ID: <code>${data.id}</code><br>${escapeHtml(data.message)}<br>
+        <a href="/email/programaciones"><i class="fas fa-calendar-alt"></i> Ver en Programaciones</a></div>`);
+      limpiarRecurrente();
+      cargarPlantillas();
+    } catch (e) {
+      showToast(`❌ ${escapeHtml(e.message)}`, 'danger');
+    } finally {
+      setLoading(scheduleRecurrentBtn, false);
+    }
+  });
+
   // ========== LIMPIAR ==========
   clearBtn.addEventListener('click', () => {
     queryEl.value = ''; asuntoEl.value = ''; plantillaEl.value = '';
     campanaEl.value = ''; usuarioEl.value = ''; replyEmailEl.value = '';
-    confirmarReenvioEl.checked = false; fechaProgramadaEl.value = '';
+    confirmarReenvioEl.checked = false; fechaProgramadaEl.value = ''; limpiarRecurrente();
+    plantillaSelEl.value = ''; pintarVariables([]);
     clearResult(); rowCount.textContent = '0 filas';
     updateCharCounter();
     document.getElementById('duplicateFlag').className = 'em-duplicate-flag';
@@ -651,6 +897,11 @@
   }
 
   // ========== PROGRAMACIONES ==========
+  // La fecha programada es hora de Colombia: se muestra tal cual, sin convertirla.
+  function colorEstado(estado) {
+    return { pendiente: 'warning', enviando: 'info', enviado: 'success', cancelado: 'secondary' }[estado] || 'danger';
+  }
+
   async function loadScheduled() {
     const c = document.getElementById('scheduledResult');
     c.innerHTML = '<div class="text-center text-muted py-4"><div class="spinner"></div><div class="mt-2">Cargando...</div></div>';
@@ -661,16 +912,21 @@
       c.innerHTML = '<table class="table table-sm"><thead><tr><th>ID</th><th>Fecha</th><th>Campaña</th><th>Estado</th><th></th></tr></thead><tbody>' +
         data.items.map(row => `<tr>
           <td><code>${escapeHtml(row.id||'')}</code></td>
-          <td>${row.fecha_programada ? new Date(row.fecha_programada).toLocaleString() : '—'}</td>
+          <td>${row.fecha_programada ? escapeHtml(row.fecha_programada.slice(0, 16)) : '—'}</td>
           <td>${escapeHtml(row.campana||'—')}</td>
-          <td><span class="badge badge-${row.estado==='pendiente'?'warning':row.estado==='enviado'?'success':'danger'}">${row.estado}</span></td>
+          <td><span class="badge badge-${colorEstado(row.estado)}">${escapeHtml(row.estado||'?')}</span></td>
           <td>${row.estado==='pendiente' ? `<button class="btn btn-sm btn-outline-danger cancelar-btn" data-id="${row.id}"><i class="fas fa-times"></i> Cancelar</button>` : ''}</td>
         </tr>`).join('') + '</tbody></table>';
       
       c.querySelectorAll('.cancelar-btn').forEach(btn => {
         btn.addEventListener('click', async () => {
           if (!confirm('¿Cancelar programación?')) return;
-          await fetch(`/api/email/cancelar/${btn.dataset.id}`, {method:'POST'});
+          try {
+            await callAPI(`/api/email/cancelar/${btn.dataset.id}`, {});
+            showToast('🗑️ Programación cancelada', 'success', 3000);
+          } catch (e) {
+            showToast(`❌ ${escapeHtml(e.message)}`, 'danger');
+          }
           loadScheduled();
         });
       });
@@ -680,7 +936,12 @@
   // Event listeners
   document.getElementById('histFiltrarBtn').addEventListener('click', loadHistory);
   plantillaEl.addEventListener('input', updateCharCounter);
-  
+  // /config-email?plantilla=<id> (botón "Usar" de la galería de plantillas): la deja elegida y cargada.
+  const plantillaPedida = new URLSearchParams(location.search).get('plantilla');
+  cargarPlantillas(plantillaPedida).then(() => {
+    if (plantillaPedida && plantillaSelEl.value === String(plantillaPedida)) plantillaSelEl.dispatchEvent(new Event('change'));
+  });
+
   // Inicialización
   updateCharCounter();
   loadHistory();

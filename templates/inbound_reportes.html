@@ -1,0 +1,191 @@
+{% extends "layouts/adminlte.html" %}
+{# Inbound › Reportes: misma estructura que SMS › Reportes (reporte, fechas, vista previa y CSV).
+   Datos: /api/inbound/reportes/vista y /api/inbound/reportes/descargar (reportes_inbound.py). #}
+{% block title %}Reportes Inbound{% endblock %}
+{% block page_title %}Reportes de Inbound{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Se elige el reporte y las fechas, se revisa la vista previa y se descarga en CSV (se abre en Excel).</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Reportes Inbound</li>{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/filtro-operacion.css') }}">
+<style>
+  .rs-filtros-card { overflow: visible; }  /* la lista de operaciones se sale de la tarjeta */
+  .rs-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .rs-filtros .form-group { margin: 0; }
+  .rs-filtros label { font-size: .8rem; margin-bottom: 2px; display: block; }
+  .rs-tabla-caja { max-height: 62vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-md); }
+  .rs-tabla { font-size: .85rem; margin: 0; }
+  .rs-tabla thead th { position: sticky; top: 0; background: var(--surface-2, var(--surface)); z-index: 1; white-space: nowrap; }
+  .rs-tabla td { white-space: nowrap; }
+  .rs-tabla td.texto { white-space: normal; min-width: 260px; }
+  .rs-tabla .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .rs-tabla tr.total td { font-weight: 700; border-top: 2px solid var(--border-strong); }
+  .rs-desc { font-size: .85rem; color: var(--text-2); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-primary rs-filtros-card">
+  <div class="card-body">
+    <div class="rs-filtros">
+      <div class="form-group">
+        <label for="rsTipo">Reporte</label>
+        <select id="rsTipo" class="form-control form-control-sm">
+          {% for clave, r in reportes.items() %}<option value="{{ clave }}" data-descripcion="{{ r.descripcion }}" data-max="{{ r.max_dias }}" {% if clave == tipo %}selected{% endif %}>{{ r.titulo }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="rsDesde">Desde</label>
+        <input id="rsDesde" type="date" class="form-control form-control-sm" value="{{ inicio_mes }}" max="{{ hoy }}">
+      </div>
+      <div class="form-group">
+        <label for="rsHasta">Hasta</label>
+        <input id="rsHasta" type="date" class="form-control form-control-sm" value="{{ hoy }}" max="{{ hoy }}">
+      </div>
+      <div class="form-group"><label for="rsAtencion">Tipo de atención</label>
+        <select id="rsAtencion" class="form-control form-control-sm">
+          <option value="cobro">Cobro</option><option value="seguimiento">Seguimiento de acuerdo</option>
+          <option value="servicio">Servicio al cliente</option><option value="sin_agente">Sin agente</option>
+          <option value="todos">Todos los tipos</option>
+        </select></div>
+      <div class="form-group"><label>Operación</label><div id="rsOperacion"></div></div>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="rsVer"><i class="fas fa-eye mr-1"></i> Ver</button>
+      <button type="button" class="btn btn-primary btn-sm" id="rsDescargar"><i class="fas fa-download mr-1"></i> Descargar CSV</button>
+    </div>
+    <div class="rs-desc mt-2" id="rsDescripcion"></div>
+    <div class="small mt-1" id="rsEstado"></div>
+  </div>
+</div>
+
+<div class="card card-outline card-info">
+  <div class="card-header"><h3 class="card-title" id="rsTitulo"><i class="fas fa-table mr-1"></i> Vista previa</h3></div>
+  <div class="card-body">
+    <div class="rs-tabla-caja"><table class="table table-sm table-striped rs-tabla"><thead id="rsCabeza"></thead><tbody id="rsCuerpo"></tbody></table></div>
+    <div class="small text-muted mt-2" id="rsNota"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/filtro-operacion.js') }}"></script>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n, dec = 0) => Number(n || 0).toLocaleString('es-CO', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const TEXTO_LARGO = new Set(['observacion', 'explicacion', 'resultado_detalle', 'disparo_campana']);
+  const NOTAS = {
+    resumen: 'Mismas cifras que el Tablero. Acuerdo y pago: del día de la llamada a 7 días después (los últimos 8 días aún pueden sumar). En el total, clientes, acuerdos y pagos son del periodo completo (un cliente que llama varios días cuenta una vez), por eso no es la suma de los días.',
+    llamadas: 'Una fila por llamada (skill 9057, opción 1). La gestión es la primera del cliente ese día desde 5 minutos antes de la llamada, con cualquier etiqueta.',
+    clientes: 'Una fila por cliente; el segmento es el mismo de Positivos.',
+    agentes: 'Solo llamadas contestadas. Minutos = conversación.',
+    gestiones: 'Todas las gestiones de los clientes que llamaron (qnt_GestionOportunidad), del día de su primera llamada a 7 días después. "De la llamada" = la gestión de su llamada; "Devolución" = la que le devolvió una llamada perdida.',
+  };
+  let numericas = new Set(), pesos = new Set(), porcentajes = new Set(), consultaActual = 0;
+  const filtro = FiltroOperacion($('rsOperacion'), () => ver());
+  const INICIO_MES = '{{ inicio_mes }}', HOY = '{{ hoy }}';
+
+  function celda(col, v) {
+    if (v === null || v === undefined || v === '') return '<td></td>';
+    if (typeof v === 'boolean') return `<td>${v ? 'Sí' : 'No'}</td>`;
+    if (pesos.has(col)) return `<td class="num">$${fmt(v)}</td>`;
+    if (porcentajes.has(col)) return `<td class="num">${fmt(v, 1)} %</td>`;
+    if (numericas.has(col)) return `<td class="num">${fmt(v, v % 1 ? 1 : 0)}</td>`;
+    return `<td class="${TEXTO_LARGO.has(col) ? 'texto' : ''}">${esc(v)}</td>`;
+  }
+
+  function filtros() {
+    const p = new URLSearchParams({ tipo: $('rsTipo').value, desde: $('rsDesde').value, hasta: $('rsHasta').value });
+    if (filtro.valor()) p.set('operacion', filtro.valor());
+    p.set('atencion', $('rsAtencion').value);
+    return p;
+  }
+
+  function alCambiarTipo(inicial) {
+    const op = $('rsTipo').selectedOptions[0];
+    $('rsDescripcion').textContent = `${op.dataset.descripcion} Máximo ${op.dataset.max} días por descarga.`;
+    // Gestiones es pesado: arranca en la última semana; los demás, en el mes.
+    if (!inicial) {
+      if (op.value === 'gestiones') {
+        const d = new Date(HOY + 'T12:00:00'); d.setDate(d.getDate() - 6);
+        $('rsDesde').value = d.toISOString().slice(0, 10);
+      } else $('rsDesde').value = INICIO_MES;
+      $('rsHasta').value = HOY;
+    }
+    const url = new URL(location.href);
+    url.searchParams.set('tipo', op.value);
+    history.replaceState(null, '', url);
+    $('rsCabeza').innerHTML = $('rsCuerpo').innerHTML = $('rsNota').textContent = '';
+    ver();
+  }
+
+  async function ver() {
+    const numero = ++consultaActual;
+    $('rsEstado').className = 'small mt-1 text-primary';
+    $('rsEstado').textContent = '⏳ Consultando BigQuery (unos 20 segundos)…';
+    $('rsVer').disabled = true;
+    try {
+      const r = await fetch('/api/inbound/reportes/vista?' + filtros());
+      const d = await r.json();
+      if (numero !== consultaActual) return;
+      if (!d.success) throw new Error(d.message);
+      numericas = new Set(d.numericas); pesos = new Set(d.pesos); porcentajes = new Set(d.porcentajes);
+      filtro.pintar(d.operaciones, d.operacion);
+      const cols = d.columnas;
+      $('rsCabeza').innerHTML = '<tr>' + cols.map(([c, t]) => `<th class="${numericas.has(c) || pesos.has(c) || porcentajes.has(c) ? 'num' : ''}">${esc(t)}</th>`).join('') + '</tr>';
+      let html = d.filas.map(f => '<tr>' + cols.map(([c]) => celda(c, f[c])).join('') + '</tr>').join('');
+      if (d.fila_total && d.filas.length > 1) html += '<tr class="total">' + cols.map(([c]) => celda(c, d.fila_total[c])).join('') + '</tr>';
+      $('rsCuerpo').innerHTML = html || `<tr><td colspan="${cols.length}" class="text-muted">Sin datos para estas fechas.</td></tr>`;
+      $('rsTitulo').innerHTML = `<i class="fas fa-table mr-1"></i> ${esc($('rsTipo').selectedOptions[0].textContent)} · ${fmt(d.total)} renglones`;
+      const notas = [];
+      if (d.total > d.filas.length) notas.push(`Se ven los primeros ${fmt(d.filas.length)} de ${fmt(d.total)}; el CSV los trae todos.`);
+      notas.push(NOTAS[$('rsTipo').value] || '');
+      $('rsNota').textContent = notas.join(' ');
+      $('rsEstado').className = 'small mt-1 text-muted';
+      $('rsEstado').textContent = '';
+    } catch (e) {
+      if (numero !== consultaActual) return;
+      $('rsEstado').className = 'small mt-1 text-danger';
+      $('rsEstado').textContent = 'Error: ' + e.message;
+    } finally {
+      if (numero === consultaActual) $('rsVer').disabled = false;
+    }
+  }
+
+  async function descargar() {
+    $('rsEstado').className = 'small mt-1 text-primary';
+    $('rsEstado').textContent = '⏳ Armando el archivo…';
+    $('rsDescargar').disabled = true;
+    try {
+      const r = await fetch('/api/inbound/reportes/descargar?' + filtros());
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        throw new Error(d.message || `HTTP ${r.status}`);
+      }
+      const blob = await r.blob();
+      const nombre = ((r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'reporte_inbound.csv';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = nombre;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      $('rsEstado').className = 'small mt-1 text-success';
+      $('rsEstado').textContent = `✓ Descargado ${nombre}`;
+    } catch (e) {
+      $('rsEstado').className = 'small mt-1 text-danger';
+      $('rsEstado').textContent = 'Error: ' + e.message;
+    } finally {
+      $('rsDescargar').disabled = false;
+    }
+  }
+
+  $('rsTipo').addEventListener('change', () => alCambiarTipo(false));
+  $('rsAtencion').addEventListener('change', ver);
+  $('rsVer').addEventListener('click', ver);
+  $('rsDescargar').addEventListener('click', descargar);
+  $('rsDesde').addEventListener('change', () => { if ($('rsHasta').value < $('rsDesde').value) $('rsHasta').value = $('rsDesde').value; });
+  alCambiarTipo(true);
+})();
+</script>
+{% endblock %}

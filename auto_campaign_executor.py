@@ -4,12 +4,14 @@ import os
 import re
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional
-
+from logging import getLogger
 import requests
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+logger = getLogger(__name__)
 
 from auto_campaigns import calculate_next_run
 from conexion_bigquery import get_bigquery_client
@@ -19,6 +21,8 @@ from api_handlers.Wolkvox_Carga_Clientes import (
     serialize_clientes_body,
 )
 from services.query_validator import validate_and_normalize
+from consulta_segura import ConsultaNoPermitida, verificar_consulta_lectura
+import wolkvox_filtros  # ESPERA_TRAS_LIMPIAR_SEGUNDOS
 
 BASE_DIR = Path(__file__).resolve().parent
 AUTO_UPLOAD_DIR = BASE_DIR / "uploads" / "auto_campaigns"
@@ -27,6 +31,7 @@ MAX_RECORDS_WOLKVOX = 50000
 
 _running_lock = threading.Lock()
 running_campaigns: dict[int, dict] = {}
+bq_client = get_bigquery_client()
 
 # ===========================================================================
 # UTILIDADES
@@ -92,40 +97,25 @@ def _response_summary(response: requests.Response) -> dict:
 # BIGQUERY
 # ===========================================================================
 
-def fetch_data_from_bigquery(query: str, params=None) -> list[dict]:
-    """Ejecuta una consulta BigQuery y valida campos requeridos."""
-    del params
-    query_text = _render_query(query).strip().rstrip(";")
-    if not re.match(r"^(SELECT|WITH)\b", query_text, re.IGNORECASE):
-        raise ValueError(
-            "Solo se permiten consultas SELECT o WITH para campañas automáticas."
-        )
+def fetch_data_from_bigquery(query):
+    """
+    Ejecuta BigQuery y devuelve TODAS las columnas de la consulta.
+    """
+    try:
+        query = verificar_consulta_lectura(bq_client, query)
+    except ConsultaNoPermitida as e:
+        logger.error(f"❌ Consulta rechazada: {e}")
+        raise ValueError(f"Consulta no permitida: {e}")
+    try:
+        df = bq_client.query(query).to_dataframe()
 
-    client = get_bigquery_client()
-    if client is None:
-        raise RuntimeError("Cliente BigQuery no disponible.")
-
-    rows = []
-    for row in client.query(query_text).result():
-        rows.append(
-            {key: _normalize_bigquery_value(value) for key, value in dict(row).items()}
-        )
-
-    success, normalized_rows, error_msg = validate_and_normalize(rows)
-    if not success:
-        raise ValueError(f"Validación de consulta fallida: {error_msg}")
-
-    if len(normalized_rows) > MAX_RECORDS_WOLKVOX:
-        _log(
-            f"ADVERTENCIA: La consulta retorna {len(normalized_rows)} registros, "
-            f"pero la licencia Wolkvox solo permite {MAX_RECORDS_WOLKVOX}. "
-            f"Se limitará a los primeros {MAX_RECORDS_WOLKVOX} registros.",
-            level="WARN"
-        )
-        normalized_rows = normalized_rows[:MAX_RECORDS_WOLKVOX]
-
-    return normalized_rows
-
+        records = df.to_dict('records')
+        logger.info(f"✅ {len(records)} registros obtenidos de BigQuery")
+        logger.info(f"🔍 Columnas disponibles: {list(records[0].keys()) if records else []}")
+        return records
+    except Exception as e:
+        logger.error(f"❌ Error en BigQuery: {e}")
+        raise ValueError(f"Error ejecutando consulta: {e}")
 
 # ===========================================================================
 # MAPEO Y CSV
@@ -242,55 +232,76 @@ def _build_start_campaign_url(add_record_url: str, campaign_id: str) -> str:
 # WOLKVOX - LIMPIEZA
 # ===========================================================================
 
+def _detener_campana(server_name: str, campaign_id: str, token: str) -> bool:
+    """
+    Detiene la campaña en Wolkvox (api=stop, PUT), como el botón "Detener".
+    Devuelve True si Wolkvox respondió OK. No lanza excepciones.
+    """
+    from wolkvox_filtros import resumen_respuesta_segura
+
+    url = f"{_get_base_url_wolkvox(server_name)}/api/v2/campaign.php?api=stop&campaign_id={campaign_id}"
+    try:
+        response = requests.put(url, headers={"wolkvox-token": token}, timeout=60)
+    except Exception as exc:
+        _log(f"⏹️ No se pudo detener la campaña {campaign_id} en {server_name} ({type(exc).__name__})", level="WARN")
+        return False
+    detalle = resumen_respuesta_segura(response.text, token)
+    if response.ok:
+        _log(f"⏹️ Campaña {campaign_id} detenida en {server_name} (HTTP {response.status_code})")
+        return True
+    _log(
+        f"⏹️ No se pudo detener la campaña {campaign_id} en {server_name}: "
+        f"HTTP {response.status_code} | {detalle}",
+        level="WARN",
+    )
+    return False
+
+
 def _clean_wolkvox_campaign(campaign: AutoCampaign, token: str) -> dict:
-    """Limpia (borra) todos los registros existentes en una campaña de Wolkvox."""
+    """
+    Limpia (borra) todos los registros existentes en una campaña de Wolkvox.
+
+    Usa backend.limpiar_campana_wolkvox_por_id, la misma limpieza que
+    Cargue_Wolkvox (DELETE campaign.php?api=clear_campaign con el tipo de
+    campaña detectado). wolkvox_delete_records_endpoint ya no se usa.
+    """
+    from backend import limpiar_campana_wolkvox_por_id
+
     server_name = (campaign.server_name or "").strip()
-    base_url = _get_base_url_wolkvox(server_name)
     campaign_id = str(campaign.wolkvox_campaign_id or "").strip()
-    headers = {"wolkvox-token": token} if token else {}
 
     if not campaign_id:
         return {"success": False, "message": "No hay ID de campaña Wolkvox configurado"}
 
-    _log(f"Iniciando limpieza de campaña {campaign_id}...")
-
-    # Método 1: Endpoint configurado
-    if campaign.wolkvox_delete_records_endpoint:
-        delete_url = _resolve_wolkvox_url(
-            campaign.wolkvox_delete_records_endpoint, campaign_id, server_name
+    if (campaign.wolkvox_delete_records_endpoint or "").strip():
+        _log(
+            f"Campaña id={campaign.id} tiene wolkvox_delete_records_endpoint configurado; "
+            f"se ignora y se limpia con clear_campaign.",
+            level="WARN",
         )
-        _log(f"Método 1 - Endpoint configurado: {delete_url}")
-        try:
-            response = requests.post(delete_url, headers=headers, timeout=120)
-            if response.ok:
-                _log(f"Campaña {campaign_id} limpiada (método 1)")
-                return {"success": True, "message": "Campaña limpiada con endpoint configurado"}
-        except Exception as exc:
-            _log(f"Error método 1: {exc}", level="WARN")
 
-    # Método 2: Endpoint estándar v2
-    delete_url = f"{base_url}/api/v2/campaigns.php?api=delete_records&campaign_id={campaign_id}"
-    _log(f"Método 2 - Estándar v2: {delete_url}")
-    try:
-        response = requests.post(delete_url, headers=headers, timeout=120)
-        if response.ok:
-            _log(f"Campaña {campaign_id} limpiada (método 2)")
-            return {"success": True, "message": "Campaña limpiada con endpoint estándar v2"}
-    except Exception as exc:
-        _log(f"Error método 2: {exc}", level="WARN")
+    # Campañas del mismo servidor que ya terminaron (en play con 0 registros):
+    # se detienen y limpian para liberar su cupo. No cancela la carga.
+    from backend import liberar_campanas_terminadas
+    liberar_campanas_terminadas(server_name, campaign_id, token=token)
 
-    # Método 3: Endpoint v1
-    delete_url = f"{base_url}/api/campaigns.php?api=delete_records&campaign_id={campaign_id}"
-    _log(f"Método 3 - Estándar v1: {delete_url}")
-    try:
-        response = requests.post(delete_url, headers=headers, timeout=120)
-        if response.ok:
-            _log(f"Campaña {campaign_id} limpiada (método 3)")
-            return {"success": True, "message": "Campaña limpiada con endpoint v1"}
-    except Exception as exc:
-        _log(f"Error método 3: {exc}", level="WARN")
+    # Igual que las recurrentes: detener → limpiar → cargar (la carga con
+    # campaign_status=1 la vuelve a poner en play). Si detener falla, se registra
+    # y se sigue con la limpieza, que es la que decide si se carga.
+    _detener_campana(server_name, campaign_id, token)
 
-    return {"success": False, "message": "No se pudo limpiar la campaña con ningún método"}
+    _log(f"Iniciando limpieza de campaña {campaign_id} en {server_name}...")
+    limpia = limpiar_campana_wolkvox_por_id(
+        server_name=server_name,
+        campaign_id=campaign_id,
+        token=token,
+    )
+    if limpia:
+        return {"success": True, "message": "Campaña limpiada con clear_campaign"}
+    return {
+        "success": False,
+        "message": f"No se pudo limpiar la campaña {campaign_id} en {server_name} (clear_campaign)",
+    }
 
 
 def _check_wolkvox_record_count(campaign: AutoCampaign, token: str) -> int:
@@ -563,7 +574,7 @@ def run_auto_campaign(campaign_id: int) -> dict:
 
     log = AutoCampaignExecutionLog(
         auto_campaign_id=campaign.id,
-        start_time=datetime.utcnow(),
+        start_time=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.session.add(log)
     campaign.running = True
@@ -574,6 +585,7 @@ def run_auto_campaign(campaign_id: int) -> dict:
     full_csv_path = ""
     error_message = ""
     bigquery_result = None
+    clave_reserva = None  # una sola carga a la vez por campaña (wolkvox_filtros)
 
     try:
         _log("=" * 60)
@@ -582,35 +594,126 @@ def run_auto_campaign(campaign_id: int) -> dict:
         _log(f"  Campaña Wolkvox: {campaign.wolkvox_campaign_id}")
         _log("=" * 60)
 
-        # 1. Token
-        _log("Paso 1/6: Obteniendo token...")
-        token = _get_token(campaign)
-        if not token:
-            raise RuntimeError("No se encontró token Wolkvox.")
-        _log("✅ Token obtenido")
+        # 0. Copia de prueba: servidor 'prueba', campaña permitida y destino de
+        # la carga en el host de 'prueba'. Si no, fallo controlado (sin bucle) y
+        # la AutoCampaign se desactiva para que no vuelva a correr.
+        from modo_prueba import motivo_bloqueo_objetivo, motivo_bloqueo_destino
 
-        # 2. Limpiar campaña
-        _log("Paso 2/6: Limpiando campaña...")
-        clean_result = _clean_wolkvox_campaign(campaign, token)
-        if clean_result.get("success"):
-            _log("✅ Campaña limpiada")
-            time.sleep(3)
+        motivo_copia = motivo_bloqueo_objetivo(campaign.server_name, campaign.wolkvox_campaign_id)
+        if not motivo_copia:
+            destino = _resolve_wolkvox_url(
+                campaign.wolkvox_add_record_endpoint,
+                campaign.wolkvox_campaign_id,
+                campaign.server_name or "",
+            )
+            motivo_copia = motivo_bloqueo_destino(destino)
+
+        # 0.1 La URL de carga debe estar en el servidor de la campaña (config.json):
+        # los ID de campaña son distintos en cada servidor. Si no, fallo controlado
+        # antes de limpiar o cargar nada (la AutoCampaign no se modifica).
+        motivo_servidor = None
+        if not motivo_copia:
+            from backend import get_server
+            from wolkvox_filtros import motivo_destino_otro_servidor
+            try:
+                srv = get_server(campaign.server_name) if campaign.server_name else None
+            except Exception:
+                srv = None
+            motivo_servidor = motivo_destino_otro_servidor(
+                _resolve_wolkvox_url(
+                    campaign.wolkvox_add_record_endpoint,
+                    campaign.wolkvox_campaign_id,
+                    campaign.server_name or "",
+                ),
+                (srv or {}).get("url"),
+                campaign.server_name,
+            )
+
+        # 0.3 Una sola carga a la vez por campaña: si ya hay otra en curso,
+        # fallo controlado sin limpiar ni cargar.
+        # 0.2 Horario de contacto (horario_contacto.py): fuera de la ventana no
+        # se detiene, limpia ni carga nada.
+        motivo_horario = None
+        if not motivo_copia and not motivo_servidor:
+            from horario_contacto import motivo_fuera_de_horario
+            import pytz
+            motivo_horario = motivo_fuera_de_horario(
+                datetime.now(pytz.timezone("America/Bogota"))
+            )
+
+        motivo_reserva = None
+        if not motivo_copia and not motivo_servidor and not motivo_horario:
+            from wolkvox_filtros import CargaEnCurso, reservar_carga
+            try:
+                clave_reserva = reservar_carga(campaign.server_name, campaign.wolkvox_campaign_id)
+            except CargaEnCurso as exc:
+                motivo_reserva = str(exc)
+
+        if motivo_copia:
+            error_message = (
+                f"{motivo_copia} Carga cancelada: no se envió ningún registro. "
+                f"AutoCampaign desactivada (bloqueado_copia)."
+            )
+            _log(f"🧪 {error_message}", level="ERROR")
+            campaign.status = False
+            limpieza_fallida = True
+        elif motivo_servidor:
+            error_message = (
+                f"{motivo_servidor} Carga cancelada: no se limpió ni se envió ningún registro."
+            )
+            _log(f"⛔ {error_message}", level="ERROR")
+            limpieza_fallida = True
+        elif motivo_horario:
+            error_message = f"{motivo_horario} Carga cancelada: no se limpió ni se envió nada."
+            _log(f"⛔ {error_message}", level="ERROR")
+            limpieza_fallida = True
+        elif motivo_reserva:
+            error_message = motivo_reserva
+            _log(f"⛔ {error_message}", level="ERROR")
+            limpieza_fallida = True
         else:
-            _log(f"⚠️ No se pudo limpiar: {clean_result.get('message')}", level="WARN")
-            current = _check_wolkvox_record_count(campaign, token)
-            if current > 0:
-                available = MAX_RECORDS_WOLKVOX - current
-                if available <= 0:
-                    raise RuntimeError(f"Campaña llena ({current}/{MAX_RECORDS_WOLKVOX})")
+            # 1. Token
+            _log("Paso 1/6: Obteniendo token...")
+            token = _get_token(campaign)
+            if not token:
+                raise RuntimeError("No se encontró token Wolkvox.")
+            _log("✅ Token obtenido")
+
+            # 2. Limpiar campaña. Si falla, fallo controlado: no se consulta
+            # BigQuery ni se envía nada, pero la ejecución termina por el camino
+            # normal (log + next_run) para no relanzarla en cada ciclo.
+            _log("Paso 2/6: Limpiando campaña...")
+            clean_result = _clean_wolkvox_campaign(campaign, token)
+            limpieza_fallida = not clean_result.get("success")
+            if limpieza_fallida:
+                error_message = (
+                    f"{clean_result.get('message')}. Carga cancelada: no se envió ningún registro."
+                )
+                _log(f"❌ {error_message}", level="ERROR")
+            else:
+                _log("✅ Campaña limpiada")
+                time.sleep(wolkvox_filtros.ESPERA_TRAS_LIMPIAR_SEGUNDOS)
 
         # 3. BigQuery
-        _log("Paso 3/6: Consultando BigQuery...")
-        rows = fetch_data_from_bigquery(campaign.bigquery_query)
-        mapped_rows, columns = map_rows_for_wolkvox(rows, campaign.field_mapping or {})
-        log.records_fetched = len(mapped_rows)
-        _log(f"✅ Registros: {log.records_fetched}")
+        mapped_rows = []
+        if not limpieza_fallida:
+            _log("Paso 3/6: Consultando BigQuery...")
+            rows = fetch_data_from_bigquery(campaign.bigquery_query)
+            # Filtro de cartera (filtro_cartera.py), siempre: etapas judiciales cerradas de Mantenimiento/
+            # Jurídico, asesor de confirmación y mora -99 de Mantenimiento, recaudo del mes. Si no se
+            # puede leer lanza ErrorFiltroCartera y no se envía nada.
+            import filtro_cartera
+            cartera = filtro_cartera.filtrar(bq_client, rows)
+            if cartera["quitados"] or not cartera["aplicado"]:
+                _log(f"🧹 Filtro de cartera: {filtro_cartera.texto(cartera)}")
+            rows = cartera["filas"]
+            mapped_rows, columns = map_rows_for_wolkvox(rows, campaign.field_mapping or {})
+            log.records_fetched = len(mapped_rows)
+            _log(f"✅ Registros: {log.records_fetched}")
 
-        if not mapped_rows:
+        if limpieza_fallida:
+            pass  # Pasos 3-5 omitidos: la campaña no se pudo limpiar.
+        elif not mapped_rows:
             _log("⚠️ Sin registros", level="WARN")
             error_message = "La consulta no retornó registros"
         else:
@@ -671,11 +774,11 @@ def run_auto_campaign(campaign_id: int) -> dict:
         log.records_sent = records_sent
         log.records_failed = records_failed
         log.error_message = error_message or None
-        log.end_time = datetime.utcnow()
+        log.end_time = datetime.now(timezone.utc).replace(tzinfo=None)
 
         # Actualizar campaña
         campaign.running = False
-        campaign.last_run = datetime.utcnow()
+        campaign.last_run = datetime.now(timezone.utc).replace(tzinfo=None)
 
         if campaign.schedule_type == "one_time":
             campaign.next_run = None
@@ -750,11 +853,11 @@ def run_auto_campaign(campaign_id: int) -> dict:
         campaign = AutoCampaign.query.get(campaign_id)
         if campaign:
             campaign.running = False
-            campaign.last_run = datetime.utcnow()
+            campaign.last_run = datetime.now(timezone.utc).replace(tzinfo=None)
 
         log = AutoCampaignExecutionLog.query.get(log.id)
         if log:
-            log.end_time = datetime.utcnow()
+            log.end_time = datetime.now(timezone.utc).replace(tzinfo=None)
             log.records_sent = records_sent
             log.records_failed = records_failed or max(0, log.records_fetched - records_sent)
             log.error_message = error_message
@@ -768,6 +871,9 @@ def run_auto_campaign(campaign_id: int) -> dict:
         }
 
     finally:
+        from wolkvox_filtros import liberar_carga
+        liberar_carga(clave_reserva)
+
         with _running_lock:
             running_campaigns.pop(campaign_id, None)
 

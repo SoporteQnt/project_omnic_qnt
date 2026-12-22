@@ -1,0 +1,1609 @@
+{% extends "layouts/adminlte.html" %}
+{# Campañas EstaQ: todas las campañas del marcador con su calificación del día contra las
+   de su tipo (informe_marcador), operación, líneas, positivos y acciones sobre EstaQ.
+   Datos: /api/ivr/estaq/campanas. Estilos con los tokens de Omnic (static/omnic/tokens.css). #}
+
+{% block title %}Campañas EstaQ{% endblock %}
+
+{% block page_title %}Campañas EstaQ{% endblock %}
+{% block page_subtitle %}Cómo va cada campaña del marcador contra las de su tipo, sus líneas, positivos y acciones{% endblock %}
+
+{% block extra_css %}
+<style>
+  .eq { display: grid; gap: var(--sp-4); color: var(--text); font-size: var(--fs-md); }
+  .eq .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- Franja de indicadores (como Performance) ---------- */
+  .eq .kpis { display: grid; grid-template-columns: minmax(280px, 1.6fr) repeat(4, minmax(140px, 1fr)); gap: var(--sp-3);
+    padding: var(--sp-4); border-radius: var(--r-lg);
+    background: linear-gradient(135deg, var(--n-950) 0%, color-mix(in srgb, var(--acento, #6941c6) 30%, var(--n-950)) 55%,
+                color-mix(in srgb, var(--acento, #6941c6) 70%, var(--n-950)) 100%); }
+  @media (max-width: 1100px) { .eq .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .eq .kpi.lineas-kpi { grid-column: 1 / -1; } }
+  .eq .kpi { background: var(--surface); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: 4px;
+    justify-content: flex-start; box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .45); position: relative; }
+  .eq .kpi .lbl { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-semibold); display: flex; gap: 6px; align-items: center; }
+  .eq .kpi .val { font-size: 30px; line-height: 34px; font-weight: 800; }
+  .eq .kpi .val small { font-size: var(--fs-md); color: var(--text-3); font-weight: var(--fw-semibold); }
+  .eq .kpi .pie { font-size: var(--fs-xs); color: var(--text-3); }
+  .eq .kpi.kc { cursor: pointer; box-shadow: inset 0 3px 0 var(--c), 0 6px 16px -6px rgba(0, 0, 0, .45); transition: transform var(--dur-fast, .12s); }
+  .eq .kpi.kc:hover { transform: translateY(-2px); }
+  .eq .kpi.kc .val { color: var(--c); }
+  .eq .kpi.kc.on { outline: 2px solid var(--c); outline-offset: 2px; }
+  .eq .medidor { height: 10px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; }
+  .eq .medidor > div { height: 100%; border-radius: var(--r-pill); background: var(--success-fg); transition: width .4s var(--ease-out, ease); }
+  .eq .medidor.warn > div { background: var(--warning-fg); }
+  .eq .medidor.crit > div { background: var(--danger-fg); }
+  .eq .kpi.lineas-kpi.crit { box-shadow: inset 0 3px 0 var(--danger-fg), 0 6px 16px -6px rgba(0, 0, 0, .45); }
+  .eq .kpi.lineas-kpi.crit .val { color: var(--danger-fg); }
+  .eq .kpi.lineas-kpi.warn .val { color: var(--warning-fg); }
+
+  .eq .alerta { display: none; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md);
+    border: 1px solid var(--danger-border); background: var(--danger-bg); color: var(--danger-fg); font-weight: var(--fw-semibold); }
+  .eq .alerta.warn { border-color: var(--warning-border); background: var(--warning-bg); color: var(--warning-fg); }
+  .eq .alerta i { font-size: 18px; }
+  /* Predictivos mal configurados (revision_predictivos.py): vueltas, remarcado o estados distintos de lo acordado */
+  .eq .alerta-pred { display: grid; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md);
+    border: 1px solid var(--danger-border); background: var(--danger-bg); color: var(--danger-fg); }
+  .eq .alerta-pred[hidden] { display: none; }
+  .eq .alerta-pred .tit { display: flex; gap: var(--sp-2); align-items: center; font-weight: 800; font-size: var(--fs-md); }
+  .eq .alerta-pred .tit i { font-size: 18px; }
+  .eq .alerta-pred ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .eq .alerta-pred li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 10px; border-radius: var(--r-md);
+    background: var(--surface); border: 1px solid var(--danger-border); color: var(--text); }
+  .eq .alerta-pred li .quien { display: grid; gap: 1px; min-width: min(260px, 100%); }
+  .eq .alerta-pred li .quien b { font-weight: 800; overflow-wrap: anywhere; }
+  .eq .alerta-pred .prob { font-size: var(--fs-xs); font-weight: 700; padding: 2px 9px; border-radius: var(--r-pill);
+    color: var(--danger-fg); background: var(--danger-bg); border: 1px solid var(--danger-border); }
+  .eq .alerta-pred .corregir { margin-left: auto; height: var(--control-h-sm, 32px); border-radius: var(--r-md); border: 1px solid var(--danger-fg);
+    background: var(--surface); color: var(--danger-fg); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold);
+    padding: 0 var(--sp-3); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+  .eq .alerta-pred .corregir:hover { background: var(--danger-bg); }
+  .eq .alerta-pred .regla { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.45; }
+  @media (max-width: 575px) { .eq .alerta-pred .corregir { margin-left: 0; } }
+  .eq .nota-cal { font-size: var(--fs-xs); color: var(--warning-fg); }
+  .eq .nota-cal:empty { display: none; }
+
+  /* ---------- Panel principal ---------- */
+  .eq .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-sm); }
+  .eq .toolbar { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end; justify-content: space-between;
+    padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); background: var(--surface-2); }
+  .eq .grupo-f { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: flex-end; }
+  .eq .campo { display: grid; gap: 3px; }
+  .eq .campo label { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-medium, 500); margin: 0; }
+  .eq .campo input, .eq .campo select { font: inherit; font-size: var(--fs-sm); height: var(--control-h-sm, 32px); padding: 0 var(--sp-2);
+    border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); color: var(--text); }
+  .eq .campo input:focus-visible, .eq .campo select:focus-visible, .eq button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+  .eq .buscar { position: relative; }
+  .eq .buscar i { position: absolute; left: 9px; bottom: 9px; color: var(--text-3); font-size: 12px; }
+  .eq .buscar input { padding-left: 28px; width: 200px; }
+  .eq .btn-buscar { height: var(--control-h-sm, 32px); border-radius: var(--r-md); border: 1px solid var(--primary-600); background: var(--primary-600);
+    color: var(--text-on-primary, #fff); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); padding: 0 var(--sp-3); cursor: pointer;
+    display: inline-flex; gap: 6px; align-items: center; }
+  .eq .btn-buscar:hover { background: var(--primary-700); }
+  .eq .presets { display: inline-flex; height: var(--control-h-sm, 32px); border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; }
+  .eq .presets button { font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); border: 0; background: var(--surface); color: var(--text-2);
+    padding: 0 var(--sp-3); cursor: pointer; }
+  .eq .presets button + button { border-left: 1px solid var(--border); }
+  .eq .presets button:hover { color: var(--text); background: var(--n-50); }
+  .eq .presets button.on { background: var(--primary-600); color: var(--text-on-primary, #fff); }
+  .eq .mostrando { align-self: flex-end; height: var(--control-h-sm, 32px); font-size: var(--fs-sm); color: var(--text-2); display: inline-flex; gap: 6px; align-items: center; }
+  .eq .mostrando b { color: var(--text); }
+  .eq .mostrando.cargando { color: var(--text-3); }
+  .eq .interruptor { display: inline-flex; gap: 6px; align-items: center; font-size: var(--fs-sm); color: var(--text-2); height: var(--control-h-sm, 32px); cursor: pointer; }
+
+  /* Operaciones como pestañas de color */
+  .eq .ops { display: flex; gap: 2px; padding: 0 var(--sp-4); border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .eq .ops button { font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); background: none; border: 0; cursor: pointer;
+    padding: 10px 12px; color: var(--text-2); border-bottom: 3px solid transparent; white-space: nowrap; display: inline-flex; gap: 8px; align-items: center; }
+  .eq .ops button .pt { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .eq .ops button .ct { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); background: var(--n-100); border-radius: var(--r-pill); padding: 0 7px; }
+  .eq .ops button:hover { color: var(--text); }
+  .eq .ops button.on { color: var(--c); border-bottom-color: var(--c); }
+  .eq .ops button.on .ct { background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); }
+  /* Tipificación de todas las campañas que se ven: a la derecha de las pestañas, como acción (no pestaña). */
+  .eq .ops .tip-todas { margin-left: auto; align-self: center; padding: 5px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-md);
+    color: var(--primary-600); background: var(--surface); font-size: var(--fs-xs); }
+  .eq .ops .tip-todas:hover { background: var(--n-50); color: var(--primary-600); }
+  .eq .ops .tip-todas + .tip-todas { margin-left: 6px; }
+  .eq .ops .tip-excel i { color: var(--success-fg); }
+  .eq .ops .tip-todas:disabled { opacity: .6; cursor: wait; }
+  /* Operación sin campaña de Analítica hoy (jtortiz 14/12/2026) */
+  .eq .ops button .sin-ana { color: var(--warning-fg); font-size: var(--fs-xs); }
+  .eq .aviso-ana { display: flex; gap: 10px; align-items: flex-start; margin: var(--sp-3) var(--sp-4) 0; padding: 10px 14px;
+    border: 1px solid var(--warning-border); border-left: 4px solid var(--warning-fg); border-radius: var(--r-md);
+    background: var(--warning-bg); color: var(--text); font-size: var(--fs-sm); }
+  .eq .aviso-ana[hidden] { display: none; }
+  .eq .aviso-ana > i { color: var(--warning-fg); margin-top: 3px; }
+  .eq .aviso-ana b { font-weight: var(--fw-semibold); }
+  .eq .aviso-ana .ops-sin { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .eq .aviso-ana .ops-sin button { font: inherit; font-size: var(--fs-xs); font-weight: var(--fw-semibold); cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: var(--r-pill);
+    border: 1px solid var(--warning-border); background: var(--surface); color: var(--text-2); }
+  .eq .aviso-ana .ops-sin button:hover { color: var(--c); border-color: var(--c); }
+  .eq .aviso-ana .ops-sin .pt { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+  .eq .aviso-ana .nota { font-size: var(--fs-xs); color: var(--text-3); margin-top: 4px; }
+
+  /* Tabla */
+  .eq .tabla-wrap { overflow: auto; max-height: calc(100vh - 220px); }
+  .eq table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
+  .eq thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold);
+    text-transform: uppercase; letter-spacing: .04em; padding: 10px 12px; border-bottom: 1px solid var(--border-strong); text-align: left; white-space: nowrap; }
+  .eq tbody td { padding: 12px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; background: var(--surface); text-align: left; }
+  .eq thead th, .eq tbody td, .eq tbody td * { text-align: left !important; }
+  .eq .kpi, .eq .kpi * { text-align: left !important; }
+  .eq .kpi .val { margin: 2px 0; }
+  .eq .avance { display: grid; gap: 4px; width: 260px; }
+  .eq .avance .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .eq .avance .chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); padding: 1px 8px; border-radius: var(--r-pill);
+                      background: var(--n-100); color: var(--text-2); white-space: nowrap; }
+  .eq .avance .chip i { color: var(--acento, var(--primary-600)); }
+  .eq .avance .fila { display: flex; align-items: center; gap: 8px; }
+  .eq .avance .fila b { min-width: 38px; }
+  .eq .res { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+  .eq .res span { display: inline-flex; align-items: baseline; gap: 3px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); padding: 2px 7px;
+    border-radius: var(--r-md); color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); white-space: nowrap; }
+  .eq .res span b { font-size: var(--fs-md); font-weight: 800; }
+  /* En 0 se ven igual (que no parezca que falta el dato), pero apagados para que resalten los que sí tienen. */
+  .eq .res span.cero { --c: var(--text-3); background: transparent; border-style: dashed; font-weight: 500; }
+  .eq .res span.cero b { font-weight: 600; }
+  .eq .res span small { font-size: var(--fs-xs); font-weight: 700; margin-left: 3px; }
+  /* Acuerdos con valor: clic = cada acuerdo con su valor */
+  .eq .res span.clic { cursor: pointer; }
+  .eq .res span.clic:hover, .eq .res span.clic:focus-visible { background: color-mix(in srgb, var(--c) 22%, transparent); outline: none; }
+  .eq .res .aviso-res { --c: var(--text-3); background: transparent; border-color: transparent; font-weight: 500; padding-left: 0; }
+  .eq .res .aviso-res.error { --c: var(--danger-fg); }
+  /* Resumen de la marcación de EstaQ (en vivo): una fila */
+  .eq .rz { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 4px; padding: 5px 8px;
+    border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); font-size: 11.5px; color: var(--text-3); }
+  .eq .rz span { white-space: nowrap; }
+  .eq .rz:empty { display: none; }
+  .eq .rz b { font-size: var(--fs-md); font-weight: 800; color: var(--text); margin-left: 3px; }
+  .eq .rz b small { font-size: 11px; font-weight: 600; color: var(--text-3); }
+  .eq .rz .rz-c b { color: var(--primary-600); }
+  .eq th.orden { cursor: pointer; user-select: none; }
+  .eq th.orden:hover { color: var(--text); }
+  .eq th.orden i { margin-left: 4px; opacity: .45; }
+  .eq th.orden.on { color: var(--primary-600); }
+  .eq th.orden.on i { opacity: 1; }
+  .eq td.col-pron { width: 220px; }
+  .eq .pron { display: grid; gap: 6px; width: 210px; }
+  .eq .pron .fin { display: grid; gap: 2px; padding: 7px 10px; border-radius: var(--r-md); border-left: 3px solid var(--c, var(--border-strong));
+    background: color-mix(in srgb, var(--c, var(--n-400)) 8%, var(--surface)); }
+  .eq .pron .fin .t { font-size: var(--fs-sm); font-weight: 700; color: var(--c, var(--text-2)); line-height: 1.3; }
+  .eq .pron .fin .d { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.35; }
+  .eq .pron .ag { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); color: var(--text-2); padding: 0 4px; border: 0; background: none; box-shadow: none; }
+  .eq .pron .ag i { color: var(--acento, var(--primary-600)); }
+  .eq .pron .ag b { font-size: var(--fs-md); color: var(--text); }
+  .eq .ocultas { display: flex; gap: var(--sp-2); align-items: center; padding: var(--sp-2) var(--sp-4); font-size: var(--fs-xs); color: var(--text-3);
+    border-top: 1px solid var(--border); background: var(--surface-2); }
+  .eq .ocultas:empty { display: none; }
+  .eq .ocultas button { font: inherit; border: 0; background: none; color: var(--primary-600); cursor: pointer; font-weight: var(--fw-semibold); padding: 0; }
+  .eq .vig { white-space: nowrap; }
+  .eq tbody tr td:first-child { box-shadow: inset 4px 0 0 var(--cal, transparent); padding-left: 16px; }
+  .eq tbody tr:hover td { background: var(--n-50); }
+  .eq tr.trabajando td { opacity: .45; pointer-events: none; }
+  .eq .nombre { font-weight: 800; font-size: var(--fs-lg); color: var(--text); line-height: 1.3; }
+  .eq .sub { font-size: var(--fs-xs); color: var(--text-3); line-height: 1.4; }
+  .eq .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 6px; font-size: var(--fs-xs); color: var(--text-2); }
+  .eq .meta i { color: var(--text-3); margin-right: 3px; }
+  .eq .etiquetas { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; }
+  .eq .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: var(--r-pill);
+    color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); white-space: nowrap; }
+  .eq .chip .pt { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+  .eq .estado { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: var(--fs-sm); white-space: nowrap; color: var(--c);
+    padding: 3px 11px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--c) 11%, transparent); }
+  .eq .estado .pt { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+  .eq .estado .sub { color: var(--text-3); font-weight: var(--fw-semibold); }
+  .eq .estado.vivo .pt { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 25%, transparent); }
+  .eq .cal { display: flex; align-items: center; justify-content: center; gap: 8px; width: 180px; min-height: 36px; font-weight: 800; font-size: var(--fs-sm);
+    letter-spacing: .03em; text-transform: uppercase; padding: 6px 10px; border-radius: var(--r-md); color: #fff; background: var(--c); white-space: nowrap; }
+  .eq .cal.suave { color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); }
+  .eq .metrica { margin-top: 6px; width: 180px; display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; }
+  .eq .metrica > div { display: grid; justify-items: center; gap: 1px; padding: 5px 4px; }
+  .eq .metrica > div + div { border-left: 1px solid var(--border); background: var(--surface-2); }
+  .eq .metrica small { font-size: 11px; color: var(--text-3); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: .03em; }
+  .eq .metrica b { font-size: var(--fs-lg); color: var(--text); font-weight: 800; }
+  .eq .metrica, .eq .metrica *, .eq .cal, .eq .cal * { text-align: center !important; }
+  .eq .metrica .dif { grid-column: 1 / -1; justify-items: center; font-weight: 700; font-size: var(--fs-xs); padding: 3px; border-left: 0 !important; border-top: 1px solid var(--border); }
+  .eq .metrica .dif, .eq .metrica .dif * { text-align: center !important; }
+  .eq .que { margin-top: 6px; width: 180px; font-size: var(--fs-xs); color: var(--text-2); line-height: 1.35; }
+  .eq td.col-lin { width: auto; }
+  .eq td.col-camp { min-width: 300px; }
+  .eq td.col-cal { width: 200px; }
+  /* Líneas: tarjeta con el número grande y debajo el control bajar / cantidad / subir */
+  .eq .lin { width: 128px; display: grid; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+  .eq .lin .n { display: flex; align-items: baseline; justify-content: center; gap: 5px; }
+  .eq .lin .n b { font-size: var(--fs-2xl); font-weight: 800; line-height: 1; color: var(--text); }
+  .eq .lin .n small { font-size: 11px; color: var(--text-3); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: .04em; }
+  .eq .lin.cero .n b { color: var(--text-3); }
+  .eq .stepper { display: grid; grid-template-columns: 34px 1fr 34px; height: 30px; border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--border-strong); background: var(--surface); }
+  .eq .stepper button { padding: 0; border: 0; cursor: pointer; font-size: 12px; }
+  .eq .stepper button[data-a="bajar"] { background: var(--danger-bg); color: var(--danger-fg); }
+  .eq .stepper button[data-a="subir"] { background: var(--success-bg); color: var(--success-fg); }
+  .eq .stepper button:hover:not(:disabled) { filter: brightness(.94); }
+  .eq .stepper button:disabled { background: var(--n-100); color: var(--text-3); cursor: not-allowed; }
+  .eq .stepper input { width: 100% !important; min-width: 0 !important; height: 100% !important; padding: 0 !important; border-radius: 0 !important; border: 0;
+    border-left: 1px solid var(--border); border-right: 1px solid var(--border); text-align: center !important;
+    font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--text); -moz-appearance: textfield; }
+  .eq .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; }
+  .eq .lin, .eq .lin * { text-align: center !important; }
+  .eq .lin-vue { display: flex; align-items: flex-start; gap: 8px; }
+  .eq .vue { display: grid; justify-items: center; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+  .eq .vue b { font-size: var(--fs-2xl); font-weight: 800; line-height: 1; color: var(--text); }
+  .eq .vue b span { font-size: var(--fs-md); color: var(--text-3); font-weight: 700; }
+  .eq .vue em { font-style: normal; font-size: 10.5px; color: var(--text-3); }
+  .eq .vue small { font-size: 11px; color: var(--text-3); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: .04em; }
+  .eq .avance .barra { height: 6px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; flex: 1; min-width: 90px; }
+  .eq .avance .barra > div { height: 100%; border-radius: var(--r-pill); background: var(--primary-500); }
+  .eq .herr { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+  .eq .herr button { width: 32px; height: 30px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-2); cursor: pointer; font-size: 13px; position: relative; }
+  .eq .herr button:hover { background: var(--primary-50); color: var(--primary-600); }
+  .eq .herr button.peligro:hover { background: var(--danger-bg); color: var(--danger-fg); }
+  .eq .herr button.pausar { color: var(--warning-fg); }
+  .eq .herr button.reanudar { color: var(--success-fg); }
+  .eq .herr .div { width: 1px; background: var(--border); margin: 4px 2px; }
+  .eq .vacio { text-align: center; padding: 56px 20px; color: var(--text-3); }
+  .eq .vacio i { font-size: 34px; display: block; margin-bottom: 12px; opacity: .35; }
+  /* ---------- Resultado de negocio (mismos colores que el Inicio) ---------- */
+  .eq { --k-venta: #007FBC; --k-recaudo: #4a3aa7; --k-contacto: #1baf7a; --k-recontacto: #0e9384; --k-localizados: #eda100; }
+  .eq .negocio { display: grid; gap: var(--sp-2); }
+  .eq .negocio .cab { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: var(--fs-xs); color: var(--text-3); }
+  .eq .negocio .cab b { font-size: var(--fs-sm); color: var(--text); font-weight: var(--fw-semibold); }
+  .eq .negocio .tarjetas { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-3); }
+  @media (max-width: 1400px) { .eq .negocio .tarjetas { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 1100px) { .eq .negocio .tarjetas { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 575px) { .eq .negocio .tarjetas { grid-template-columns: minmax(0, 1fr); } }
+  .eq .neg { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4);
+    box-shadow: inset 0 3px 0 var(--k); display: grid; gap: 4px; align-content: start; }
+  .eq .neg .lbl { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-semibold); display: flex; align-items: center; gap: 6px; }
+  .eq .neg .lbl::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--k); }
+  .eq .neg .val { font-size: 26px; line-height: 30px; font-weight: 800; color: var(--text); }
+  .eq .neg .val small { font-size: var(--fs-sm); color: var(--text-3); font-weight: var(--fw-semibold); }
+  .eq .neg .riel { height: 6px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; }
+  .eq .neg .riel > div { height: 100%; background: var(--k); border-radius: var(--r-pill); }
+  .eq .neg .pie { font-size: var(--fs-xs); color: var(--text-3); }
+  .eq .neg.cargando .val { color: var(--text-3); }
+  .eq .neg.clic { cursor: pointer; }
+  .eq .neg.clic:hover, .eq .neg.clic:focus-visible { border-color: var(--k); outline: none; }
+  .eq .neg .ver { font-size: var(--fs-xs); color: var(--primary-600); font-weight: var(--fw-semibold); }
+  .eq .negocio .cab .filtro { color: var(--primary-600); font-weight: var(--fw-semibold); }
+  /* Ventana de acuerdos (cada acuerdo con su valor): estilos de tabla de tipificacion-campana.css (.tipc) */
+  .acu-modal .modal-box { max-width: 860px; }
+  .fch-modal .modal-box { max-width: 520px; }
+  .fch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+  .fch-grid label { display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); margin: 0; }
+  .fch-atajos { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: var(--fs-xs); color: var(--text-2); }
+  .fch-nota { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.5; margin: 12px 0 0; }
+  .fch-pie { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  @media (max-width: 480px) { .fch-grid { grid-template-columns: 1fr; } }
+  /* Remarcar: reciclar por estado y transferidos cortos (remarcar_marcador.py) */
+  .rmc-modal .modal-box { max-width: 560px; }
+  .rmc-sec { border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px 14px; margin-top: 12px; }
+  .rmc-sec:first-child { margin-top: 0; }
+  .rmc-sec h4 { font-size: var(--fs-sm); font-weight: 700; margin: 0 0 4px; }
+  .rmc-estados { display: grid; gap: 6px; margin: 8px 0; }
+  .rmc-estados label { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); margin: 0; cursor: pointer; }
+  .rmc-estados .num { margin-left: auto; color: var(--text-2); }
+  .rmc-fila { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--text-2); }
+  .rmc-fila input { width: 70px; }
+  .rmc-res { font-size: var(--fs-sm); margin: 8px 0; line-height: 1.5; }
+  .rmc-res b { font-size: var(--fs-md, 15px); }
+  .acu-modal .tipc td.cli { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: var(--fs-xs); }
+  .acu-modal .tipc .buscar-acu { font: inherit; font-size: 16px; height: 34px; padding: 0 var(--sp-2); width: min(320px, 100%);
+    border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); color: var(--text); }
+  @media (min-width: 768px) { .acu-modal .tipc .buscar-acu { font-size: var(--fs-sm); } }
+  .eq .neg, .eq .neg * { text-align: left !important; }
+  .eq details.leyenda { font-size: var(--fs-xs); color: var(--text-3); }
+  .eq details.leyenda summary { cursor: pointer; color: var(--text-2); font-weight: var(--fw-semibold); }
+  .eq details.leyenda p { margin: 6px 0 0; max-width: 1000px; line-height: 1.5; }
+  /* Acuerdos y pagos de otros canales (fuera del marcador), debajo de las tarjetas */
+  .eq details.fuera-det { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-4); }
+  .eq details.fuera-det summary { font-size: var(--fs-sm); color: var(--text); }
+  .eq details.fuera-det summary small { color: var(--text-3); font-weight: normal; }
+  .eq .fuera-det h4 { margin: var(--sp-3) 0 4px; font-size: var(--fs-sm); color: var(--text); }
+  .eq .fuera-det .canales { margin: 0 0 6px; color: var(--text-2); }
+  .eq .fuera-det .tbl-wrap { max-height: 320px; overflow: auto; }
+  /* Próximas a terminar (jtortiz 04/12/2026): las campañas de la lista que terminan primero hoy */
+  .eq .prox { display: grid; gap: var(--sp-2); }
+  .eq .prox .cab { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: var(--fs-xs); color: var(--text-3); }
+  .eq .prox .cab b { font-size: var(--fs-sm); color: var(--text); font-weight: var(--fw-semibold); }
+  .eq .prox .cab .filtro { color: var(--primary-600); font-weight: var(--fw-semibold); }
+  .eq .prox .items { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-3); }
+  @media (max-width: 1400px) { .eq .prox .items { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 1100px) { .eq .prox .items { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 575px) { .eq .prox .items { grid-template-columns: minmax(0, 1fr); } }
+  /* Mismo estilo que las tarjetas de «Resultado del marcador» (.neg): franja arriba con el color
+     de la operación de la campaña (--k = COLOR_OP, en el botón de cada tarjeta) */
+  .eq .prox .it { font: inherit; text-align: left; cursor: pointer; min-width: 0; display: grid; gap: 4px; align-content: start;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4);
+    box-shadow: inset 0 3px 0 var(--k); color: var(--text); }
+  .eq .prox .it:hover, .eq .prox .it:focus-visible { border-color: var(--k); outline: none; }
+  .eq .prox .it .pos { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-semibold); display: flex; align-items: center; gap: 6px; }
+  .eq .prox .it .pos::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--k); }
+  .eq .prox .it .h { font-size: 26px; line-height: 30px; font-weight: 800; color: var(--text); }
+  .eq .prox .it .h small { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text-3); margin-left: 6px; }
+  .eq .prox .it .n { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .eq .prox .it .s { font-size: var(--fs-xs); color: var(--text-3); }
+  .eq .prox .vacio-prox { font-size: var(--fs-sm); color: var(--text-3); padding: var(--sp-2) 0; }
+  @keyframes eqResaltar { from { background: var(--primary-50, #eef4ff); } to { background: transparent; } }
+  .eq tr.resaltar > td { animation: eqResaltar 2.5s ease-out; }
+</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/tipificacion-campana.css') }}">
+{% endblock %}
+
+{% block content %}
+<div id="smsToastArea"></div>
+
+<div class="eq">
+  <div class="kpis" id="kpis"></div>
+  <div class="alerta" id="alertaLineas"><i class="fas fa-triangle-exclamation"></i><span id="alertaTexto"></span></div>
+  <div class="alerta-pred" id="alertaPred" role="alert" hidden></div>
+  <div class="nota-cal" id="avisoCal"></div>
+  <div class="prox" id="proximas" hidden>
+    <div class="cab"><b id="proxTitulo">Próximas a terminar</b><span id="proxNota"></span></div>
+    <div class="items" id="proxItems"></div>
+  </div>
+  <div class="negocio" id="negocio" hidden>
+    <div class="cab"><b id="negocioTitulo">Resultado del marcador</b><span id="negocioNota"></span></div>
+    <div class="tarjetas" id="negocioTarjetas"></div>
+    <details class="leyenda fuera-det" id="negocioFuera" hidden>
+      <summary id="negocioFueraTitulo">Acuerdos y pagos de otros canales</summary>
+      <div class="tipc" id="negocioFueraCuerpo"></div>
+    </details>
+  </div>
+  {% include "ivr/_ritmo.html" %}
+
+  <div class="panel">
+    <div class="toolbar">
+      <div class="grupo-f" title="Estos filtros se buscan en EstaQ">
+        <div class="campo"><label>Día</label><div class="presets" id="presets">
+          <button type="button" data-p="hoy" title="Las campañas que EstaQ muestra hoy, en vivo">Hoy</button>
+          <button type="button" data-p="ayer" title="Las campañas de ayer y cómo terminó cada una">Ayer</button></div></div>
+        {# autocomplete="off": que el navegador no devuelva al recargar unas fechas distintas de las que se buscaron #}
+        <div class="campo"><label for="desde">Desde</label><input type="date" id="desde" autocomplete="off"></div>
+        <div class="campo"><label for="hasta">Hasta</label><input type="date" id="hasta" autocomplete="off"></div>
+        <div class="campo"><label for="estado">Estado</label>
+          <select id="estado" autocomplete="off"><option value="">Todos</option>
+            {% for valor, texto in estados.items() %}<option value="{{ valor }}">{{ texto }}</option>{% endfor %}
+          </select></div>
+        <button type="button" class="btn-buscar" id="btnBuscar"><i class="fas fa-rotate"></i> Buscar en EstaQ</button>
+        <span class="mostrando" id="mostrando" aria-live="polite"></span>
+      </div>
+      <div class="grupo-f">
+        <div class="campo buscar"><label for="texto">Campaña</label><i class="fas fa-search"></i><input type="search" id="texto" placeholder="Nombre, ID o quién la creó"></div>
+        <div class="campo"><label for="fTipo">Tipo de campaña</label><select id="fTipo"><option value="">Todos</option></select></div>
+        <div class="campo"><label for="fCal">Calificación</label><select id="fCal"></select></div>
+        <div class="campo"><label for="creador">Creada por</label><select id="creador"><option value="">Todos</option></select></div>
+      </div>
+    </div>
+    <div class="ops" id="ops"></div>
+    <div class="aviso-ana" id="avisoAna" role="status" hidden></div>
+    <div class="tabla-wrap" id="lista"><div class="vacio"><i class="fas fa-spinner fa-spin"></i>Leyendo campañas de EstaQ…</div></div>
+    <div class="ocultas" id="ocultas"></div>
+  </div>
+
+  <details class="leyenda"><summary>Cómo se califica cada campaña</summary>
+    <p>Con las mismas reglas del informe del marcador: cada campaña del día se compara con las de su <b>tipo</b> (Predictivo · Contacto,
+    Predictivo · Localización, IVR Audio, IVR doble/triple vía, Cola) de todas las operaciones. El predictivo y la doble/triple vía se miden
+    por <b>contacto</b> (contactos efectivos ÷ registros); el IVR Audio y Cola, por <b>contestación</b> (contestados ÷ marcados).
+    <b>Reforzar</b>: rinde claramente más que su tipo · <b>Mantener</b>: como su tipo · <b>Revisar</b>: por debajo · <b>Mover ya</b>: menos de la
+    mitad que su tipo · <b>Esperar</b>: muy poco tiempo o pocos marcados para calificar. La operación es la de la mayoría de sus clientes en la
+    intradía. Las llamadas tardan ~30 min en llegar a BigQuery. Sin fechas (Hoy) se ven las campañas que EstaQ muestra hoy; las que no tienen
+    llamadas de hoy en BigQuery (programadas para otro día o que aún no marcan) se ocultan y se pueden ver con el enlace debajo de la tabla,
+    salvo las que están en ejecución, que salen como "Esperando datos" con el avance en vivo de EstaQ. Con un día que ya pasó (Ayer) cada
+    campaña muestra cómo terminó ese día, de qué hora a qué hora marcó y los contadores de arriba cuentan todas las que marcaron.
+    Las campañas de tipo Agente son de logueo de asesores y no se muestran.</p>
+    <p><b>Resultado del marcador</b> (franja de arriba y cifras de cada campaña, iguales al Tablero): cada día-cliente con "Cliente contactado"
+    (el mismo de Performance › Diario) va a la campaña que lo generó: una llamada suya ese día en la que el cliente habló con un asesor o
+    interactuó (un audio mudo o una máquina no genera contacto); <b>contacto nuevo del mes</b> es el
+    primer contacto del mes de cada cliente y <b>recontacto</b>, cuando el cliente ya había tenido contacto ese mes (los dos se ven por separado,
+    arriba y en cada campaña); <b>nuevos localizados</b>, el primer contacto de su vida (ya van dentro de los contactos nuevos). Cada
+    <b>acuerdo</b> (reglas del comité, valor = cuota 1) va a la campaña que lo generó: la gestión que creó el acuerdo salió de una llamada
+    de esa campaña en la que el cliente habló con un asesor o interactuó (los audios mudos y las máquinas no generan acuerdos; que otra base
+    vuelva a llamar al cliente no se lo quita). Cada <b>pago</b> va a la campaña del último acuerdo del cliente en los 30 días anteriores
+    (sin acuerdo, a la de su último contacto del marcador en esos 30 días). Lo que salió por inbound, WhatsApp u otro canal va a
+    <b>fuera del marcador</b>; marcador + fuera = total de la empresa. El total de la empresa sale de las mismas fuentes del Inicio (con "Este
+    mes" da lo mismo). <b>Positivos</b>: registros de la campaña que el marcador dejó como positivo IVR: Escuchó ("Efectiva Audio 1") o
+    Interactuó (marcó 1, pidió WhatsApp o pasó a la cola o a un asesor). La calificación sigue con las reglas del informe del marcador. Las
+    campañas cargadas sin Contacto__c en Info 1 no tienen contactos ni acuerdos: se califican por contestación.</p>
+  </details>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/tipificacion-campana.js') }}"></script>
+<script>
+(function() {
+  'use strict';
+  const el = id => document.getElementById(id);
+  const lista = el('lista');
+  // La pestaña de operación se recuerda en este navegador; la primera vez abre en Mantenimiento
+  // (bcrodriguez 24/11/2026: «mi foco es Mantenimiento, que cargue primero ese»).
+  const OP_PRIORIDAD = 'MANTENIMIENTO', OP_GUARDADA = 'omnic.envivo.operacion';
+  const leerOpGuardada = () => { try { const v = localStorage.getItem(OP_GUARDADA); return v === null ? OP_PRIORIDAD : v; } catch (e) { return OP_PRIORIDAD; } };
+  const guardarOp = o => { try { localStorage.setItem(OP_GUARDADA, o); } catch (e) { /* sin almacenamiento: solo esta vez */ } };
+  let D = { campanas: [] }, filtrosUsados = {}, ocupado = 0, opSel = leerOpGuardada(), calSel = '', verSinDatos = false;
+  let R = null;   // resultado de negocio del marcador (/api/ivr/resultados), el mismo del Tablero
+  // Resultados por periodo ('desde|hasta'): se piden junto con el listado de EstaQ y pueden llegar
+  // antes que él; R toma el del periodo de la lista que se ve (periodoDe).
+  const RX = {};
+  const periodoDe = (f, dia) => `${f.desde && f.desde <= dia ? f.desde : dia}|${dia}`;
+  let estadoR = { error: '' };   // si la última lectura de R falló (la fila lo dice en vez de quedar vacía)
+  // Campaña con llamadas pero sin nada que se le cuente: se muestra en 0, no como "sin datos".
+  const CERO_NEGOCIO = { contactos: 0, recontactos: 0, nuevos: 0, acuerdos: 0, valor_acuerdos: 0, clientes_recaudo: 0, recaudo: 0 };
+  let orden = { col: '', dir: -1 };   // clic en Líneas o Avance: mayor primero, menor primero, normal
+  let descargandoExcel = false;        // Excel de tipificaciones en curso (el botón se repinta cada minuto)
+
+  const COLOR_OP = { DIGITAL: '#1570ef', SATELITES: '#6938ef', MANTENIMIENTO: '#039855', RBK: '#dc6803',
+                     JURIDICO: '#3e4784', RECAUDO: '#c11574', OTROS: '#667085', 'SIN DATOS': '#98a2b3', LOGUEO: '#98a2b3' };
+  const ORDEN_OP = ['DIGITAL', 'SATELITES', 'MANTENIMIENTO', 'RBK', 'JURIDICO', 'RECAUDO', 'OTROS', 'SIN DATOS', 'LOGUEO'];
+  const CAL = {
+    'Mover ya': { c: '#d92d20', i: 'fa-circle-exclamation', orden: 0, fuerte: true },
+    'Revisar': { c: '#dc6803', i: 'fa-triangle-exclamation', orden: 1, fuerte: true },
+    'Mantener': { c: '#1570ef', i: 'fa-circle-check', orden: 2 },
+    'Reforzar': { c: '#039855', i: 'fa-arrow-trend-up', orden: 3, fuerte: true },
+    'Esperar': { c: '#667085', i: 'fa-hourglass-half', orden: 4 },
+    'Esperando datos': { c: '#0e9384', i: 'fa-tower-broadcast', orden: 5 },
+    'Sin llamadas': { c: '#98a2b3', i: 'fa-phone-slash', orden: 6 },
+    'Sin datos': { c: '#98a2b3', i: 'fa-circle-question', orden: 7 },
+  };
+  const NOMBRE_TIPO = { Predictivo: 'Predictivo', Audio: 'IVR Audio', ColaOpcion: 'IVR doble/triple vía', Cola: 'Cola', Agente: 'Agente (logueo)' };
+  const EST = { 'En ejecución': '#067647', 'Pausada': '#b54708', 'Programada': '#6938ef', 'Terminada': '#98a3af', 'Terminada por fecha': '#98a3af' };
+
+  const nf = (n, d = 0) => (n == null || !isFinite(n)) ? '–' : Number(n).toLocaleString('es-CO', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const pct = v => v == null ? '–' : nf(v * 100, 1) + '%';
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const fechaCorta = f => f && f.length >= 10 ? `${+f.slice(8, 10)} ${MESES[+f.slice(5, 7) - 1]}` + (f.slice(0, 4) !== String(new Date().getFullYear()) ? ' ' + f.slice(0, 4) : '') : '–';
+  const horaCorta = h => (h || '').replace(/(\d{2}:\d{2}):\d{2}/g, '$1').replace(/\s*-\s*/, '–');
+  // Un día que ya pasó (Ayer): cada campaña sale con cómo terminó ese día (la acción del
+  // informe, como el cierre del día); "activa" (llamadas en los últimos 30 min) es solo de hoy.
+  const diaPasado = () => D.es_hoy === false;
+  // En ejecución hoy y sin llamadas en BigQuery (recién cargada: llegan ~30 min tarde) no se
+  // esconde: el avance de la base es el de EstaQ, en vivo.
+  const calDe = c => c.calificacion ? (c.calificacion.activa || diaPasado() ? c.calificacion.accion : 'Sin llamadas')
+    : (!diaPasado() && c.estado === 'En ejecución' ? 'Esperando datos' : 'Sin datos');
+  const moneyM = n => (n == null || !isFinite(n)) ? '–' : (Math.abs(n) >= 1e6 ? '$' + nf(n / 1e6, 1) + ' M' : '$' + nf(n));
+  // El día que se califica: hoy, o el último día del filtro si ya pasó (ayer, por ejemplo).
+  const diaTxt = () => D.es_hoy === false && D.dia ? `del ${fechaCorta(D.dia)}` : 'de hoy';
+  // Con un día que no ha llegado (campañas programadas) no hay llamadas que esperar: se ven todas.
+  const diaFuturo = () => !!(filtrosUsados.desde && D.dia && filtrosUsados.desde > D.dia);
+
+  function showToast(message, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
+    const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
+    const t = document.createElement('div');
+    t.className = 'sms-toast ' + (type || 'info');
+    t.innerHTML = `<span class="icon"><i class="fas ${icons[type] || icons.info}"></i></span><div class="content"></div><button class="close-btn">&times;</button>`;
+    t.querySelector('.content').textContent = message;
+    t.querySelector('.close-btn').addEventListener('click', () => t.remove());
+    el('smsToastArea').appendChild(t);
+    setTimeout(() => t.remove(), 8000);
+  }
+
+  async function leerJson(resp) {
+    const texto = await resp.text();
+    try { return JSON.parse(texto); } catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}). Revisa la consola de la app.`); }
+  }
+
+  /* ---------- filtros ---------- */
+  // Sin logueos de asesores y, salvo que se pidan, sin las campañas sin llamadas del día en BigQuery.
+  const sinDatos = () => D.campanas.filter(c => c.operacion !== 'LOGUEO' && calDe(c) === 'Sin datos');
+  const visibles = () => D.campanas.filter(c => c.operacion !== 'LOGUEO' && (verSinDatos || diaFuturo() || calDe(c) !== 'Sin datos'));
+  // Buscador libre: cada palabra escrita debe aparecer en el nombre, el ID o quien la creó (sin importar tildes ni mayúsculas).
+  const normaliza = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+  // sinCal: sin el filtro de calificación (las tarjetas Mover ya / Revisar / … cuentan cada una la suya).
+  function filtradas(sinCal) {
+    const creador = el('creador').value, tipo = el('fTipo').value;
+    const palabras = normaliza(el('texto').value).split(/\s+/).filter(Boolean);
+    return visibles().filter(c => (!opSel || c.operacion === opSel) && (sinCal || !calSel || calDe(c) === calSel) && (!tipo || c.tipo === tipo)
+      && (!creador || c.creador === creador)
+      && (!palabras.length || palabras.every(p => normaliza(`${c.nombre} ${c.id} ${c.creador}`).includes(p))));
+  }
+  // Qué filtros hay puestos, en palabras ('' = ninguno): las tarjetas de arriba siguen a la lista
+  // (bcrodriguez 23/11/2026: «si filtro Mantenimiento deben filtrarse también las tarjetas de arriba»).
+  const nombreOp = o => o.charAt(0) + o.slice(1).toLowerCase();
+  function descFiltro(sinCal) {
+    const tipo = el('fTipo').value, texto = el('texto').value.trim();
+    return [opSel && nombreOp(opSel), tipo && (NOMBRE_TIPO[tipo] || tipo), el('creador').value && `creadas por ${el('creador').value}`,
+            texto && `«${texto}»`, !sinCal && calSel].filter(Boolean).join(' · ');
+  }
+
+  /* ---------- operaciones sin campaña de Analítica hoy ---------- */
+  // jtortiz 14/12/2026: «saber en qué operaciones no tenemos por lo menos una campaña de Analítica
+  // subida». Es de Analítica si su NOMBRE lo dice con cualquier abreviatura: una palabra que empieza
+  // por ANAL (ANAL, ANALI, ANALIT, ANALÍTICA, ANALITIA…) o las palabras ANA o AN. Como en
+  // aviso_campanas.PATRON_ANALITICA, más AN; aquí solo cuenta el nombre (no quién la subió). El guion
+  // bajo separa palabras («QNT_ANALITICA»), y AN/ANA tienen que ir solas (MANTENIMIENTO o SEMANA no cuentan).
+  const OPS_ANALITICA = ['DIGITAL', 'SATELITES', 'MANTENIMIENTO', 'RBK', 'JURIDICO', 'RECAUDO'];
+  const PATRON_ANA = /(^|[^A-Z0-9Ñ])(ANAL|ANA(?![A-Z0-9Ñ])|AN(?![A-Z0-9Ñ]))/;
+  const esAnalitica = c => PATRON_ANA.test(normaliza(c.nombre));
+  // null = no aplica: solo hoy y con «Estado: Todos» (con otro estado faltarían las que ya terminaron).
+  // Cuentan solo las campañas de HOY (hoy entre su inicio y su fin), también las que aún no marcan:
+  // EstaQ lista además campañas de días anteriores (las «ocultas»), y una «ANA» de ayer no cubre
+  // la operación hoy. Sin fechas, cuenta si tiene llamadas hoy.
+  const esDeHoy = c => c.inicio ? (c.inicio <= D.dia && (c.fin || c.inicio) >= D.dia) : calDe(c) !== 'Sin datos';
+  function opsSinAnalitica() {
+    if (D.es_hoy !== true || filtrosUsados.estado || !D.campanas.length) return null;
+    const con = new Set(D.campanas.filter(c => esDeHoy(c) && esAnalitica(c)).map(c => c.operacion));
+    return OPS_ANALITICA.filter(o => !con.has(o));
+  }
+  // Las campañas de Analítica de hoy de una operación (para decir en la pestaña cuál la cubre;
+  // las que aún no marcan están ocultas en la lista y si no, no se entendería por qué no avisa).
+  const analiticaDe = o => D.campanas.filter(c => c.operacion === o && esDeHoy(c) && esAnalitica(c));
+  function ayudaAna(o, sinAna) {
+    if (opsSinAnalitica() === null || !OPS_ANALITICA.includes(o)) return '';
+    if (sinAna.includes(o)) return `${nombreOp(o)} no tiene campañas de Analítica hoy`;
+    const xs = analiticaDe(o);
+    return `Campañas de Analítica hoy (${xs.length}): ` + xs.map(c => `#${c.id} ${c.nombre}${calDe(c) === 'Sin datos' ? ' (oculta: aún no marca)' : ''}`).join(' · ');
+  }
+  function pintarAvisoAna(sin) {
+    const caja = el('avisoAna');
+    if (!sin || !sin.length) { caja.hidden = true; caja.innerHTML = ''; return; }
+    const total = o => D.campanas.filter(c => c.operacion === o && esDeHoy(c)).length;
+    caja.innerHTML = `<i class="fas fa-triangle-exclamation"></i><div>
+      <b>${sin.length === 1 ? `${esc(nombreOp(sin[0]))} no tiene campañas de Analítica hoy` : `${sin.length} operaciones no tienen campañas de Analítica hoy`}</b>
+      <div class="ops-sin">${sin.map(o => `<button type="button" data-o="${esc(o)}" style="--c:${COLOR_OP[o]}"
+        title="Ver ${esc(nombreOp(o))}"><span class="pt"></span>${esc(nombreOp(o))} · ${total(o) ? `${nf(total(o))} ${total(o) === 1 ? 'campaña' : 'campañas'}, ninguna de Analítica` : 'sin campañas hoy'}</button>`).join('')}</div>
+      <div class="nota">Cuenta como de Analítica la campaña con «Analítica» en el nombre o una abreviatura (ANALITICA, ANALIT, ANALI, ANAL, ANA, AN). Revisa todas las campañas subidas hoy, también las que aún no marcan.</div></div>`;
+    caja.hidden = false;
+    caja.querySelectorAll('button[data-o]').forEach(b => b.addEventListener('click', () => {
+      opSel = b.dataset.o; guardarOp(opSel); pintar(); leerResumenes();
+    }));
+  }
+
+  function pintarOps() {
+    const base = visibles(), conteo = {};
+    base.forEach(c => { conteo[c.operacion] = (conteo[c.operacion] || 0) + 1; });
+    const sinAna = opsSinAnalitica() || [];
+    pintarAvisoAna(sinAna);
+    // La pestaña elegida se ve aunque hoy no tenga campañas (si no, la lista vacía no se entendería).
+    const ops = ORDEN_OP.filter(o => conteo[o] || (o === opSel && COLOR_OP[o]));
+    el('ops').innerHTML = `<button type="button" data-o="" class="${opSel ? '' : 'on'}" style="--c:var(--text)">Todas <span class="ct">${nf(base.length)}</span></button>` +
+      ops.map(o => `<button type="button" data-o="${esc(o)}" class="${o === opSel ? 'on' : ''}" style="--c:${COLOR_OP[o]}"${ayudaAna(o, sinAna) ? ` title="${esc(ayudaAna(o, sinAna))}"` : ''}>
+        <span class="pt"></span>${esc(o.charAt(0) + o.slice(1).toLowerCase())} <span class="ct">${nf(conteo[o] || 0)}</span>${sinAna.includes(o) ? '<i class="fas fa-triangle-exclamation sin-ana" aria-label="sin campañas de Analítica"></i>' : ''}</button>`).join('');
+    // Al cambiar de pestaña, el avance en vivo de EstaQ de sus campañas se lee ya (no al minuto).
+    el('ops').querySelectorAll('button[data-o]').forEach(b => b.addEventListener('click', () => {
+      opSel = b.dataset.o; guardarOp(opSel); pintar(); leerResumenes();
+    }));
+    // Tipificación de todas las campañas que se ven (la pestaña y los filtros de arriba), el día que se califica.
+    const conLlamadas = diaFuturo() ? [] : filtradas().filter(c => calDe(c) !== 'Sin datos');
+    if (conLlamadas.length > 1) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tip-todas';
+      b.title = `La tipificación de los que pasaron a asesor en las ${conLlamadas.length} campañas de la lista (${diaTxt()}), con Excel y consulta por tipificación`;
+      b.innerHTML = `<i class="fas fa-list-check"></i> Tipificación de estas ${nf(conLlamadas.length)} campañas`;
+      b.addEventListener('click', () => {
+        const ids = conLlamadas.map(c => c.id).slice(0, 400);
+        TipificacionCampana.abrirVentana({ campanas: ids, desde: D.dia, hasta: D.dia,
+          titulo: `Tipificación de ${nf(ids.length)} campañas`,
+          sub: `${opSel ? opSel.charAt(0) + opSel.slice(1).toLowerCase() + ' · ' : ''}las campañas de la lista con llamadas ${diaTxt()}` });
+      });
+      el('ops').appendChild(b);
+    }
+    // Excel con todas las tipificaciones de las campañas de la lista (también con una sola).
+    if (conLlamadas.length) {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'tip-todas tip-excel';
+      const n = conLlamadas.length;
+      x.title = `Un Excel con todas las tipificaciones de ${n === 1 ? 'la campaña de la lista' : `las ${n} campañas de la lista`} (${diaTxt()}): cada llamada que pasó a asesor con su tipificación, detalle, estado, asesor y hora (las de tercero, con la observación del asesor: el mensaje o el número que dejó); los resúmenes y todos los resultados del marcador. Sin columnas de teléfono.`;
+      // La lista se repinta cada minuto: mientras se arma el Excel el botón sigue ocupado.
+      x.innerHTML = descargandoExcel ? '<i class="fas fa-spinner fa-spin"></i> Armando el Excel…' : '<i class="fas fa-file-excel"></i> Excel de tipificaciones';
+      x.disabled = descargandoExcel;
+      x.addEventListener('click', () => {
+        const opc = n === 1 ? { campana: conLlamadas[0].id } : { campanas: conLlamadas.map(c => c.id).slice(0, 400) };
+        descargandoExcel = true;
+        Promise.resolve(TipificacionCampana.descargarCompleto(x, { ...opc, desde: D.dia, hasta: D.dia }))
+          .finally(() => { descargandoExcel = false; pintarOps(); });
+      });
+      el('ops').appendChild(x);
+    }
+  }
+
+  function llenarSelects() {
+    const cr = el('creador'), actual = cr.value;
+    const nombres = [...new Set(D.campanas.map(c => c.creador).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    cr.innerHTML = '<option value="">Todos</option>' + nombres.map(n => `<option value="${esc(n)}">${esc(n)} (${D.campanas.filter(c => c.creador === n).length})</option>`).join('');
+    if (nombres.includes(actual)) cr.value = actual;
+    const ft = el('fTipo'), tipoActual = ft.value;
+    const tipos = [...new Set(D.campanas.map(c => c.tipo).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    ft.innerHTML = '<option value="">Todos</option>' + tipos.map(t => `<option value="${esc(t)}">${esc(NOMBRE_TIPO[t] || t)} (${D.campanas.filter(c => c.tipo === t).length})</option>`).join('');
+    if (tipos.includes(tipoActual)) ft.value = tipoActual;
+    el('fCal').innerHTML = '<option value="">Todas</option>' + Object.keys(CAL).map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('');
+    el('fCal').value = calSel;
+  }
+
+  /* ---------- franja de indicadores y alerta de líneas ---------- */
+  function pintarKpis() {
+    const lim = D.limite_lineas || 300, lin = D.lineas_ejecucion || 0;
+    const ejec = D.campanas.filter(c => c.estado === 'En ejecución' && c.operacion !== 'LOGUEO').length;
+    const frac = lin / lim, clase = diaPasado() ? '' : frac > 1 ? 'crit' : frac >= 0.9 ? 'warn' : '';
+    // Con filtros (operación, tipo, creador, búsqueda) las tarjetas cuentan solo esas campañas; la
+    // calificación no se aplica aquí (cada tarjeta es una calificación). El tope de líneas es de
+    // todo el marcador: el medidor y la alerta siguen siendo del total.
+    const filtro = descFiltro(true);
+    const base = filtro ? filtradas(true) : D.campanas.filter(c => c.operacion !== 'LOGUEO');
+    // Hoy se cuentan las que siguen marcando; un día pasado, todas las que marcaron ese día.
+    const contadas = base.filter(c => diaPasado() ? c.calificacion : c.estado === 'En ejecución');
+    const conteo = {};
+    contadas.forEach(c => { const k = calDe(c); conteo[k] = (conteo[k] || 0) + 1; });
+    const sub = { 'Mover ya': 'menos de la mitad que su tipo', 'Revisar': 'por debajo de su tipo', 'Mantener': 'como su tipo', 'Reforzar': 'por encima de su tipo' };
+    const llamadas = contadas.reduce((s, c) => s + ((c.calificacion || {}).llamadas || 0), 0);
+    const marcados = contadas.reduce((s, c) => s + ((c.calificacion || {}).marcados || 0), 0);
+    const linSel = contadas.reduce((s, c) => s + (c.lineas || 0), 0);
+    const enFiltro = filtro ? ` · ${esc(filtro)}` : '';
+    const primera = diaPasado()
+      ? `<div class="kpi lineas-kpi"><span class="lbl"><i class="fas fa-phone-volume"></i> Campañas que marcaron el ${fechaCorta(D.dia)}${enFiltro}</span>
+        <span class="val num">${nf(contadas.length)}</span>
+        <span class="pie">${nf(llamadas)} marcaciones · ${nf(marcados)} registros marcados · así terminaron ese día</span></div>`
+      : filtro
+      ? `<div class="kpi lineas-kpi ${clase}"><span class="lbl"><i class="fas fa-tower-cell"></i> Líneas en ejecución${enFiltro}</span>
+        <span class="val num">${nf(linSel)} <small>de ${nf(lin)} en total</small></span>
+        <div class="medidor ${clase}" title="Todo el marcador contra el tope de ${nf(lim)} líneas"><div style="width:${Math.min(100, frac * 100).toFixed(1)}%"></div></div>
+        <span class="pie">${nf(contadas.length)} de ${nf(ejec)} campañas marcando · todo el marcador: ${nf(lin)} / ${nf(lim)}, quedan ${nf(Math.max(0, lim - lin))}</span></div>`
+      : `<div class="kpi lineas-kpi" id="kpiCanales"><span class="lbl"><i class="fas fa-tower-cell"></i> Líneas simultáneas en ejecución <span id="canCorte"></span></span>
+        <span class="val num" id="canValor">… <small>/ …</small></span>
+        <div class="medidor" id="canMedidor"><div style="width:0%"></div></div>
+        <span class="pie"><span id="canPie">Leyendo Canales en vivo de EstaQ…</span><br>${nf(ejec)} campañas marcando · líneas configuradas ${nf(lin)} / ${nf(lim)}</span></div>`;
+    el('kpis').innerHTML = primera +
+      ['Mover ya', 'Revisar', 'Mantener', 'Reforzar'].map(k => `
+      <div class="kpi kc ${calSel === k ? 'on' : ''}" data-k="${k}" style="--c:${CAL[k].c}" title="Clic para ver solo estas" role="button" tabindex="0">
+        <span class="lbl"><i class="fas ${CAL[k].i}" style="color:${CAL[k].c}"></i> ${k}</span>
+        <span class="val num">${nf(conteo[k] || 0)}</span><span class="pie">${diaPasado() ? 'terminaron' : 'en ejecución'}${enFiltro} · ${sub[k]}</span></div>`).join('');
+    pintarCanales();
+    el('kpis').querySelectorAll('.kpi.kc').forEach(t => t.addEventListener('click', () => {
+      calSel = calSel === t.dataset.k ? '' : t.dataset.k; el('fCal').value = calSel; pintar();
+    }));
+    const a = el('alertaLineas');
+    if (diaPasado()) a.style.display = 'none';
+    else if (frac > 1) {
+      a.className = 'alerta'; a.style.display = 'flex';
+      el('alertaTexto').textContent = `Hay ${nf(lin)} líneas simultáneas en ejecución: se pasó del tope de ${nf(lim)}. Baja líneas o pausa las campañas en "Mover ya".`;
+    } else if (frac >= 0.9) {
+      a.className = 'alerta warn'; a.style.display = 'flex';
+      el('alertaTexto').textContent = `Hay ${nf(lin)} líneas simultáneas en ejecución: cerca del tope de ${nf(lim)}.`;
+    } else a.style.display = 'none';
+    const p = D.predictivos;
+    el('avisoCal').textContent = [D.aviso_listado, D.aviso_calificacion,
+      !diaPasado() && p && p.leyendo ? `Revisando en EstaQ el remarcado de ${nf(p.leyendo)} ${p.leyendo === 1 ? 'predictivo' : 'predictivos'}…` : ''].filter(Boolean).join(' · ');
+    pintarPredictivos();
+  }
+
+  /* ---------- predictivos mal configurados (revision_predictivos.py) ---------- */
+  // Todos los de hoy, sin importar la pestaña o los filtros: un predictivo mal cargado no se puede perder.
+  const unir = (xs, y) => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ` ${y} ` + xs[xs.length - 1];
+  const FUENTE_CARGA = { cargue: 'cargada desde Omnic a las', visto: 'cargada hacia las', inicio: 'inicio en EstaQ' };
+  function pintarPredictivos() {
+    const box = el('alertaPred'), p = D.predictivos, mal = (p && p.mal) || [];
+    if (diaPasado() || !mal.length) { box.hidden = true; box.innerHTML = ''; return; }
+    const r = p.reglas;
+    box.hidden = false;
+    box.innerHTML = `<div class="tit"><i class="fas fa-triangle-exclamation"></i>${mal.length === 1 ? 'Un predictivo quedó mal cargado'
+        : `${nf(mal.length)} predictivos quedaron mal cargados`}</div>
+      <ul>${mal.map(m => `<li><span class="quien"><b>${esc(m.nombre)}</b>
+          <span class="sub">#${esc(m.id)} · ${esc(m.creador || 'sin creador')} · ${esc(m.estado || '')}${m.cargada ? ` · ${esc(FUENTE_CARGA[m.fuente] || '')} ${esc(m.cargada)}` : ''}</span></span>
+        ${m.problemas.map(x => `<span class="prob">${esc(x.texto)}</span>`).join('')}
+        <button type="button" class="corregir" data-editar="${esc(m.id)}" title="Abre la campaña en EstaQ para corregirla"><i class="fas fa-pen-to-square"></i> Corregir en EstaQ</button></li>`).join('')}</ul>
+      <div class="regla">Todo predictivo va con <b>${nf(r.vueltas)} vueltas</b>, <b>remarcado cada ${nf(r.remarcar_minutos)} min</b> y remarca
+        <b>${esc(unir(r.remarcar_si, 'y'))}</b> (no ${esc(unir(r.remarcar_no, 'ni'))}). La alerta sale ${nf(r.minutos_espera)} min después de cargada
+        la base y se quita sola cuando se corrige en EstaQ (se vuelve a revisar cada 2 min).</div>`;
+    box.querySelectorAll('[data-editar]').forEach(b => b.addEventListener('click', () =>
+      window.open(`${D.estaq_url}/Campanna_Nueva.php?usuEdit=${encodeURIComponent(b.dataset.editar)}`, '_blank', 'noopener')));
+  }
+
+  /* ---------- tabla ---------- */
+  function celdaCalificacion(c) {
+    const k = calDe(c), q = c.calificacion, conf = CAL[k];
+    let met = '';
+    if (q && q.valor != null && q.referencia) {
+      const dif = q.valor - q.referencia;
+      met = `<div class="metrica"><div><small>${q.mide === 'Contacto' ? 'Contacto' : 'Contesta'}</small><b class="num">${pct(q.valor)}</b></div>
+        <div title="Promedio de hoy de todas las campañas ${esc(q.grupo || 'de su mismo tipo')} (todas las operaciones). Es la vara con la que se califica esta campaña."><small>Promedio de su tipo hoy</small><b class="num">${pct(q.referencia)}</b></div>
+        <div class="dif num" style="color:${dif >= 0 ? 'var(--success-fg)' : 'var(--danger-fg)'};background:${dif >= 0 ? 'var(--success-bg)' : 'var(--danger-bg)'}">${dif >= 0 ? '▲' : '▼'} ${nf(Math.abs(dif) * 100, 1)} puntos ${dif >= 0 ? 'arriba' : 'abajo'}</div></div>`;
+    } else if (q) met = `<div class="que">${esc(q.que_hacer)}</div>`;
+    else if (k === 'Esperando datos') met = `<div class="que">Marcando en EstaQ: el avance es en vivo. Contestación y positivos llegan con las llamadas a BigQuery (~30 min).</div>`;
+    else met = `<div class="que">Sin llamadas ${diaTxt()} en BigQuery</div>`;
+    return `<td class="col-cal" title="${esc(q ? q.que_hacer : `La campaña no tiene llamadas ${diaTxt()} en BigQuery (llegan ~30 min tarde).`)}">
+      <span class="cal ${conf.fuerte ? '' : 'suave'}" style="--c:${conf.c}"><i class="fas ${conf.i}"></i>${esc(k)}</span>${met}</td>`;
+  }
+
+  // Cuándo termina de marcar la base al ritmo de hoy (estimar_fin en services/estaq_service.py).
+  function duracion(min) {
+    const h = Math.floor(min / 60), m = Math.round(min % 60);
+    return h ? `${h} h${m ? ' ' + m + ' min' : ''}` : `${m} min`;
+  }
+  function finEstimado(c) {
+    const f = c.fin_estimado || {};
+    const ayuda = f.ritmo ? `Al ritmo de hoy: ${nf(f.ritmo, 1)} registros por minuto con las líneas que tuvo (primera a última llamada en BigQuery). Es la primera pasada por la base; los reintentos de no contestados van aparte.` : '';
+    const linea = (t, d, color) => `<div class="fin" style="--c:${color}" title="${esc(ayuda)}"><span class="t">${t}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`;
+    switch (f.estado) {
+      case 'completa': return linea('<i class="fas fa-check"></i> Base marcada completa', '', 'var(--success-fg)');
+      case 'sin_ritmo': return linea('Esperando llamadas de hoy', `Faltan ${nf(f.faltan)} registros`, 'var(--text-3)');
+      case 'pausada': return linea('<i class="fas fa-pause"></i> Pausada', `Faltan ${nf(f.faltan)} · ${duracion(f.minutos)} de marcación al reanudar`, 'var(--text-3)');
+      case 'hoy': return linea(`<i class="far fa-clock"></i> Termina ~${esc(f.hora)}`, `Faltan ${nf(f.faltan)} registros`, 'var(--success-fg)');
+      case 'no_alcanza': return linea(`<i class="fas fa-triangle-exclamation"></i> No termina antes de las ${esc(f.hora_final)}`,
+        `Faltan ${nf(f.faltan)} (${duracion(f.minutos)})` + (f.lineas_necesarias ? ` · necesita ~${nf(f.lineas_necesarias)} líneas` : ''), 'var(--warning-fg)');
+      default: return '';
+    }
+  }
+  // Un día pasado no tiene pronóstico: se muestra de qué hora a qué hora marcó.
+  function horarioDia(c) {
+    const q = c.calificacion;
+    if (!q || !q.desde) return '';
+    return `<div class="fin" style="--c:var(--text-2)" title="Primera y última llamada del ${esc(fechaCorta(D.dia))} en BigQuery">
+      <span class="t"><i class="far fa-clock"></i> Marcó de ${esc(q.desde)} a ${esc(q.ultima || q.desde)}</span>
+      <span class="d">${nf(q.marcados)} registros marcados</span></div>`;
+  }
+
+  /* ---------- resumen de la marcación de EstaQ (en vivo, por campaña) ---------- */
+  // /api/ivr/estaq/campanas/<id>/resumen: lo mismo que «Ver Teléfonos › Resumen de la marcación»
+  // de EstaQ. Estado ACTUAL de cada registro; contactabilidad = contestado ÷ procesado.
+  const RZ = {};   // id → { r, hora, leido }
+  function bloqueResumen(c, q, r) {
+    if (diaPasado()) return '';
+    const z = RZ[c.id], x = z && z.r && z.r.total != null ? z.r : null;
+    const item = (t, v, ayuda, clase) => `<span class="${clase || ''}" title="${esc(ayuda)}">${t}<b class="num">${v}</b></span>`;
+    const partes = [];
+    if (x) partes.push(
+      item('Procesado', `${nf(x.procesado)}<small> de ${nf(x.total)}</small>`, `Registros que EstaQ ya procesó de la base total de ${nf(x.total)} (${z.hora})`),
+      item('Contestado', nf(x.contestado), `Registros que contestaron, según EstaQ (${z.hora})`),
+      item('Contactabilidad', x.contactabilidad == null ? '–' : nf(x.contactabilidad * 100, 1) + '%', 'Contestado ÷ procesado, como EstaQ', 'rz-c'));
+    else if (c.estado === 'En ejecución' && !z) partes.push('<span><i class="fas fa-spinner fa-spin"></i> EstaQ…</span>');
+    // Vueltas va al lado de las líneas (celdaVueltas); nuevos localizados, en los chips de resultados.
+    if (!partes.length && c.estado !== 'En ejecución') return '';
+    return `<div class="rz" data-rz="${esc(c.id)}">${partes.join('')}</div>`;
+  }
+  // Vueltas: las del listado de EstaQ, en vivo (columna de reintentos «1 / 4 Hechas · 3 restan»).
+  function celdaVueltas(c) {
+    const v = c.reintentos;
+    if (!v || !v[1]) return '';
+    const restan = Math.max(0, v[1] - v[0]);
+    return `<div class="vue" title="Pasadas por la base según EstaQ: ${nf(v[0])} hechas de ${nf(v[1])}${restan ? `, ${nf(restan)} por hacer` : ''}">
+      <b class="num">${nf(v[0])}<span>/${nf(v[1])}</span></b><small>vueltas</small>${restan ? `<em>${nf(restan)} ${restan === 1 ? 'resta' : 'restan'}</em>` : '<em>completas</em>'}</div>`;
+  }
+  // Una campaña a la vez (EstaQ tiene una sola sesión) y solo las que están marcando; cada una
+  // se vuelve a leer a los ~2 min (el servidor la guarda 2 min).
+  let leyendoResumen = false;
+  async function leerResumenes() {
+    if (leyendoResumen || diaPasado()) return;
+    leyendoResumen = true;
+    let cambio = false;
+    try {
+      // Mantenimiento primero (en «Todas» también): EstaQ da uno a la vez.
+      const enEjecucion = filtradas().filter(c => c.estado === 'En ejecución')
+        .sort((a, b) => (a.operacion === OP_PRIORIDAD ? 0 : 1) - (b.operacion === OP_PRIORIDAD ? 0 : 1));
+      for (const c of enEjecucion) {
+        const z = RZ[c.id];
+        if (z && Date.now() - z.leido < 110000) continue;
+        try {
+          const data = await leerJson(await fetch(`/api/ivr/estaq/campanas/${encodeURIComponent(c.id)}/resumen`));
+          if (data.ocupado) break;   // EstaQ en una carga: se sigue en el próximo ciclo
+          RZ[c.id] = { r: data.success ? data.resumen : null, hora: data.hora || '', leido: Date.now(),
+                       error: data.success ? '' : (data.message || 'Error leyendo EstaQ') };
+        } catch (e) { RZ[c.id] = { r: null, hora: '', leido: Date.now(), error: e.message }; }
+        const viejo = lista.querySelector(`.rz[data-rz="${CSS.escape(String(c.id))}"]`);
+        cambio = true;
+        if (viejo) { const t = document.createElement('div'); t.innerHTML = bloqueResumen(c, c.calificacion || {}, R && R.por_campana ? R.por_campana[c.id] : null); viejo.replaceWith(t.firstElementChild || t); }
+      }
+    } finally { leyendoResumen = false; }
+    if (cambio) pintar();
+  }
+
+  function fila(c) {
+    const k = calDe(c), q = c.calificacion || {};
+    const colorOp = COLOR_OP[c.operacion] || '#98a2b3';
+    // Resultados con su color (los del Inicio): contactos verde, nuevos localizados ámbar,
+    // positivos violeta, acuerdos azul y recaudo morado. Contactos, nuevos, acuerdos y recaudo
+    // salen de /api/ivr/resultados (las mismas cifras del Tablero); positivos, del informe.
+    // Siempre se ven todas (en 0 apagadas): una campaña sin contactos no puede parecer una sin datos.
+    // Mientras se calculan (o si falló la lectura) se dice en la fila en vez de dejarla vacía.
+    const r = R && R.por_campana ? (R.por_campana[c.id] || CERO_NEGOCIO) : null;
+    const chip = (v, uno, varios, color, ayuda, fmt) => `<span class="${v ? '' : 'cero'}" style="--c:${color}" title="${esc(ayuda)}"><b class="num">${fmt ? fmt(v || 0) : nf(v || 0)}</b>${v === 1 ? uno : varios}</span>`;
+    const esIvr = ['Audio', 'Cola', 'ColaOpcion'].includes(c.tipo);
+    const chipPositivos = () => esIvr
+      ? chip(q.positivos_ivr, ' positivo', ' positivos', '#6941c6', 'Escuchó el audio o interactuó (marcó 1, WhatsApp, cola o asesor) en esta campaña')
+      : chip(q.transferidos, ' a asesor', ' a asesor', '#6941c6', 'Llamadas que el marcador pasó a un asesor ("Predictivo - Contesto Agente"). Los positivos se cuentan solo en IVR. El botón Tipificación muestra qué gestión les dejaron.');
+    let res = '';
+    if (q.sin_cliente) res = chipPositivos() + `<span class="aviso-res" title="Info 1 sin Contacto__c">Cargada sin Contacto__c: no se le pueden contar contactos ni acuerdos</span>`;
+    else if (!q.llamadas) res = !diaPasado() && c.estado === 'En ejecución'
+      ? `<span class="aviso-res">Contactos y acuerdos cuando sus llamadas lleguen a BigQuery (~30 min)</span>` : '';
+    else if (!r) res = estadoR.error
+      ? `<span class="aviso-res error" title="${esc(estadoR.error)}"><i class="fas fa-triangle-exclamation"></i> No se pudieron leer contactos y acuerdos: se reintenta en el próximo minuto</span>`
+      : `<span class="aviso-res"><i class="fas fa-spinner fa-spin"></i> Calculando contactos y acuerdos…</span>`;
+    else res = [
+      // Contacto nuevo (primer contacto del mes del cliente) y recontacto (ya tenía contacto este
+      // mes) por separado (bcrodriguez 25/11/2026); los dos solo de llamadas de la campaña en las que
+      // el cliente habló con un asesor o interactuó (jtortiz 26/11/2026).
+      chip(r.contactos, ' contacto nuevo', ' contactos nuevos', '#067647',
+        `Clientes con su primer "Cliente contactado" del mes que generó esta campaña (una llamada suya en la que habló con un asesor o interactuó; incluye los nuevos localizados)`),
+      chip(r.recontactos, ' recontacto', ' recontactos', '#0e9384',
+        `Clientes que ya habían tenido contacto este mes y volvieron a quedar "Cliente contactado" por una llamada de esta campaña en la que habló con un asesor o interactuó`),
+      chip(r.nuevos, ' nuevo localizado', ' nuevos localizados', '#b54708', 'Clientes contactados por primera vez (como Performance › Diario)'),
+      chipPositivos(),
+      // Con acuerdos: su valor (cuota 1) en el chip y clic para ver cada acuerdo con su valor.
+      r.acuerdos
+        ? `<span class="clic" style="--c:#175cd3" data-acuerdos="${esc(c.id)}" role="button" tabindex="0"
+            title="Acuerdos del comité que generó esta campaña (la gestión que creó el acuerdo salió de una llamada suya en la que el cliente habló con un asesor o interactuó). Clic para ver cada acuerdo con su valor (cuota 1)"><b class="num">${nf(r.acuerdos)}</b>${r.acuerdos === 1 ? ' acuerdo' : ' acuerdos'}<small class="num">${moneyM(r.valor_acuerdos)}</small> <i class="fas fa-up-right-from-square" style="font-size:10px"></i></span>`
+        : chip(0, ' acuerdo', ' acuerdos', '#175cd3', 'Acuerdos del comité que generó esta campaña (la gestión que creó el acuerdo salió de una llamada suya en la que el cliente habló con un asesor o interactuó)'),
+      chip(r.recaudo, ' recaudo', ' recaudo', '#4a3aa7', `Pagos que generó esta campaña: el último acuerdo del cliente en los 30 días antes salió de ella o, sin acuerdo, su último contacto del marcador en esos 30 días (${nf(r.clientes_recaudo)} clientes con su primer pago del mes)`, moneyM),
+    ].join('');
+    const resultados = res ? `<div class="res">${res}</div>` : '';
+    const marc = q.llamadas ? `<div class="chips"><span class="chip num" title="Llamadas hechas ${diaTxt()} (con los reintentos), según BigQuery (~30 min de retraso)"><i class="fas fa-phone"></i>${nf(q.llamadas)} marcaciones</span></div>` : '';
+    const rz = bloqueResumen(c, q, r);
+    const zr = RZ[c.id] && RZ[c.id].r && RZ[c.id].r.total ? RZ[c.id].r : null;
+    const prog = zr ? [zr.procesado, zr.total] : c.progreso;   // el Procesado de EstaQ manda
+    const avance = prog ? (() => { const [h, t] = prog; const p = t ? h / t : 0;
+      return `<div class="avance"><div class="fila"><b class="num">${nf(p * 100)}%</b><div class="barra"><div style="width:${Math.min(100, p * 100).toFixed(1)}%"></div></div></div>
+        ${marc}${resultados}${rz}</div>`; })()
+      : (marc || resultados || rz ? `<div class="avance">${marc}${resultados}${rz}</div>` : '<span class="sub">–</span>');
+    const ag = agentesDe(c);
+    const agTxt = !ag ? '' : diaPasado()
+      ? `<div class="ag num" title="Agentes que recibieron llamadas de esta campaña ese día (BigQuery, aproximado)"><i class="fas fa-headset"></i><span><b>${nf(ag.agentes)}</b> ${ag.agentes === 1 ? 'agente' : 'agentes'} en el día</span></div>`
+      : `<div class="ag num" title="Agentes que recibieron llamadas de esta campaña: últimos 30 min / en el día (BigQuery, aproximado)"><i class="fas fa-headset"></i><span><b>${nf(ag.agentes_30)}</b> ${ag.agentes_30 === 1 ? 'agente' : 'agentes'} últimos 30 min · ${nf(ag.agentes)} hoy</span></div>`;
+    const fin = diaPasado() ? horarioDia(c) : finEstimado(c);
+    const pronostico = fin || agTxt ? `<div class="pron">${fin}${agTxt}</div>` : '<span class="sub">–</span>';
+    const pausar = c.acciones.pausa_titulo === 'Pausar';
+    const colorEst = EST[c.estado] || '#98a3af';
+    return `<tr data-id="${esc(c.id)}" style="--cal:${CAL[k].c}">
+      <td class="col-camp">
+        <div class="nombre" title="Creada por ${esc(c.creador || 'sin dato')}">${esc(c.nombre)}</div>
+        <div class="sub">#${esc(c.id)} · ${esc([c.tipo, c.modo].filter(Boolean).join(' · '))}${c.destino ? ' · ' + esc(c.destino) : ''}</div>
+        <div class="meta"><span class="estado ${c.estado === 'En ejecución' ? 'vivo' : ''}" style="--c:${colorEst}"><span class="pt"></span>${esc(c.estado || '–')}${c.duracion ? ` <span class="sub">· ${esc(c.duracion)}</span>` : ''}</span>
+          <span class="num"><i class="far fa-calendar"></i>${c.inicio === c.fin ? fechaCorta(c.inicio) : fechaCorta(c.inicio) + ' → ' + fechaCorta(c.fin)} · ${esc(horaCorta(c.horario))}</span></div>
+        <div class="etiquetas"><span class="chip" style="--c:${colorOp}"><span class="pt"></span>${esc(c.operacion)}</span>
+          ${q.grupo ? `<span class="chip" style="--c:var(--text-3)">${esc(q.grupo)}</span>` : ''}
+          ${c.aplicativo ? '<span class="chip" style="--c:var(--primary-600)"><i class="fas fa-bolt"></i>Aplicativo</span>' : ''}
+          ${!diaPasado() && c.revision && c.revision.alerta ? `<span class="chip" style="--c:var(--danger-fg)" title="${esc(c.revision.problemas.map(x => x.texto).join(' · '))}"><i class="fas fa-triangle-exclamation"></i>Mal configurado</span>` : ''}</div></td>
+      ${celdaCalificacion(c)}
+      <td class="col-lin"><div class="lin-vue">${celdaVueltas(c)}<div class="lin ${c.lineas ? '' : 'cero'}"><div class="n"><b class="num">${nf(c.lineas)}</b><small>${c.lineas === 1 ? 'línea' : 'líneas'}</small></div>
+        ${!diaPasado() && (c.acciones.subir || c.acciones.bajar) ? `<div class="stepper">
+          <button type="button" data-a="bajar" title="Bajar la cantidad indicada" ${c.acciones.bajar ? '' : 'disabled'}><i class="fas fa-minus"></i></button>
+          <input type="number" min="1" max="${D.max_lineas_clic || 50}" value="1" class="cant num" title="Cuántas líneas subir o bajar">
+          <button type="button" data-a="subir" title="Subir la cantidad indicada" ${c.acciones.subir ? '' : 'disabled'}><i class="fas fa-plus"></i></button></div>` : ''}</div></div></td>
+      <td>${avance}</td>
+      <td class="col-pron">${pronostico}</td>
+      <td><div class="herr">
+        ${c.acciones.pausa ? `<button type="button" data-a="pausa" class="${pausar ? 'pausar' : 'reanudar'}" title="${esc(c.acciones.pausa_titulo)}"><i class="fas ${pausar ? 'fa-pause' : 'fa-play'}"></i></button><span class="div"></span>` : ''}
+        <button type="button" data-a="tipificacion" title="Tipificación: todos los resultados del marcador y la gestión de los que pasaron a asesor ${diaTxt()}"><i class="fas fa-list-check"></i></button>
+        <button type="button" data-a="positivos" title="Descargar positivos (Excel)"><i class="fas fa-file-arrow-down"></i></button>
+        <button type="button" data-a="cambiar" title="Cambiar registros (borra la base y carga una nueva)"><i class="fas fa-right-left"></i></button>
+        <button type="button" data-a="editar" title="Cambiar fechas y horario (lo demás, en EstaQ)"><i class="fas fa-pen-to-square"></i></button>
+        ${!diaPasado() && !['Terminada', 'Terminada por fecha'].includes(c.estado) ? `<button type="button" data-a="remarcar" title="Remarcar: reciclar un estado (p. ej. Contestada sin Procesar) o volver a marcar los transferidos de 10 s o menos"><i class="fas fa-recycle"></i></button>` : ''}
+        ${c.acciones.borrar ? `<span class="div"></span><button type="button" data-a="borrar" class="peligro" title="Borrar la campaña"><i class="fas fa-trash-can"></i></button>` : ''}
+      </div></td></tr>`;
+  }
+
+  // Próximas a terminar (jtortiz 04/12/2026: «la que se va a acabar más rápido de todas las campañas de
+  // todos los operadores, pero si lo filtro por un operador, cuál de las de ese operador»): las de la
+  // lista (pestaña y filtros) con pronóstico «Termina ~HH:MM» hoy (fin_estimado), de la más cercana a
+  // la más lejana. Solo hoy: un día pasado o futuro no tiene pronóstico.
+  const MAX_PROXIMAS = 5;
+  function pintarProximas() {
+    const caja = el('proximas');
+    if (diaPasado() || diaFuturo()) { caja.hidden = true; return; }
+    const base = filtradas();
+    const terminan = base.filter(c => c.fin_estimado && c.fin_estimado.estado === 'hoy' && c.fin_estimado.minutos != null)
+      .sort((a, b) => (a.fin_estimado.minutos - b.fin_estimado.minutos) || a.nombre.localeCompare(b.nombre));
+    const noAlcanzan = base.filter(c => (c.fin_estimado || {}).estado === 'no_alcanza').length;
+    const filtro = descFiltro(false);
+    caja.hidden = false;
+    el('proxTitulo').innerHTML = 'Próximas a terminar' + (filtro ? ` · <span class="filtro">${esc(filtro)}</span>` : ' · todas las operaciones');
+    const extra = terminan.length > MAX_PROXIMAS ? ` Se ven las ${MAX_PROXIMAS} primeras de ${nf(terminan.length)}.` : '';
+    el('proxNota').textContent = (terminan.length
+      ? `Al ritmo de hoy, primera pasada por la base (la columna Pronóstico).${extra}`
+      : 'Ninguna campaña de la lista tiene pronóstico de terminar hoy todavía (esperan llamadas de hoy, están pausadas o no alcanzan).')
+      + (noAlcanzan ? ` ${nf(noAlcanzan)} ${noAlcanzan === 1 ? 'no alcanza' : 'no alcanzan'} a terminar antes de su hora final.` : '');
+    el('proxItems').innerHTML = terminan.length ? terminan.slice(0, MAX_PROXIMAS).map((c, i) => {
+      const f = c.fin_estimado;
+      return `<button type="button" class="it" data-ir="${esc(c.id)}" style="--k:${COLOR_OP[c.operacion] || '#98a2b3'}"
+          title="${esc(`${c.nombre} (#${c.id})\nTermina ~${f.hora}: faltan ${nf(f.faltan)} registros a ${nf(f.ritmo, 1)} por minuto con ${nf(c.lineas)} líneas.\nClic para verla en la lista.`)}">
+        <span class="pos">${i + 1}.ª · ${esc(nombreOp(c.operacion))}</span>
+        <span class="h num">~${esc(f.hora)}<small>en ${esc(duracion(f.minutos))}</small></span>
+        <span class="n">${esc(c.nombre)}</span>
+        <span class="s num">#${esc(c.id)} · faltan ${nf(f.faltan)} · ${nf(c.lineas)} ${c.lineas === 1 ? 'línea' : 'líneas'}</span></button>`;
+    }).join('') : '';
+    el('proxItems').querySelectorAll('[data-ir]').forEach(b => b.addEventListener('click', () => {
+      const tr = lista.querySelector(`tr[data-id="${b.dataset.ir}"]`);
+      if (!tr) return;
+      tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      tr.classList.remove('resaltar'); void tr.offsetWidth; tr.classList.add('resaltar');
+    }));
+  }
+
+  function pintar() {
+    pintarKpis(); pintarOps(); pintarProximas();
+    if (R && !el('negocio').hidden) pintarNegocio(R, R.desde);   // las tarjetas siguen a los filtros
+    const normal = (a, b) => (ORDEN_OP.indexOf(a.operacion) - ORDEN_OP.indexOf(b.operacion))
+      || ((a.estado === 'En ejecución' ? 0 : 1) - (b.estado === 'En ejecución' ? 0 : 1))
+      || (CAL[calDe(a)].orden - CAL[calDe(b)].orden) || ((b.lineas || 0) - (a.lineas || 0));
+    const valor = c => orden.col === 'lineas' ? (c.lineas || 0)
+      : (c.progreso && c.progreso[1] ? c.progreso[0] / c.progreso[1] : -1);
+    const filas = filtradas().sort((a, b) => orden.col ? (orden.dir * (valor(a) - valor(b)) || normal(a, b)) : normal(a, b));
+    const n = diaFuturo() ? 0 : sinDatos().length;
+    el('ocultas').innerHTML = n ? `<i class="fas fa-eye-slash"></i>${verSinDatos ? `Se ven ${nf(n)} campañas sin llamadas ${diaTxt()} en BigQuery.`
+      : `${nf(n)} ${n === 1 ? 'campaña oculta' : 'campañas ocultas'}: sin llamadas ${diaTxt()} en BigQuery (programadas para otro día o que ${D.es_hoy === false ? 'no marcaron' : 'aún no marcan'}).`}
+      <button type="button" id="btnSinDatos">${verSinDatos ? 'Ocultarlas' : 'Verlas'}</button>` : '';
+    if (n) el('btnSinDatos').addEventListener('click', () => { verSinDatos = !verSinDatos; pintar(); });
+    if (!filas.length) { lista.innerHTML = '<div class="vacio"><i class="fas fa-phone-slash"></i>No hay campañas con esos filtros.</div>'; return; }
+    const th = (col, txt, ayuda) => `<th class="orden ${orden.col === col ? 'on' : ''}" data-orden="${col}" title="${ayuda}">${txt}<i class="fas ${orden.col !== col ? 'fa-sort' : orden.dir < 0 ? 'fa-sort-down' : 'fa-sort-up'}"></i></th>`;
+    lista.innerHTML = `<table><thead><tr><th>Campaña</th><th>Cómo va vs su tipo</th>${th('lineas', 'Líneas', 'Ordenar por líneas')}
+      ${th('avance', 'Avance', 'Ordenar por avance de la base')}<th>${diaPasado() ? 'Cómo marcó' : 'Pronóstico'}</th><th>Acciones</th></tr></thead><tbody>${filas.map(fila).join('')}</tbody></table>`;
+    lista.querySelectorAll('th[data-orden]').forEach(t => t.addEventListener('click', () => {
+      const col = t.dataset.orden;
+      // mayor primero → menor primero → orden normal
+      orden = orden.col !== col ? { col, dir: -1 } : orden.dir < 0 ? { col, dir: 1 } : { col: '', dir: -1 };
+      pintar();
+    }));
+    lista.querySelectorAll('tbody tr').forEach(tr => {
+      const c = D.campanas.find(x => x.id === tr.dataset.id);
+      tr.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', () => ejecutar(c, b.dataset.a, tr)));
+    });
+    lista.querySelectorAll('[data-acuerdos]').forEach(s => {
+      const c = D.campanas.find(x => x.id === s.dataset.acuerdos);
+      const abrir = () => verAcuerdos([c.id], c.nombre, `#${c.id} · acuerdos ${periodoR()}`);
+      s.addEventListener('click', abrir);
+      s.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrir(); } });
+    });
+  }
+
+  // Qué día(s) se están viendo, al lado de los filtros: lo que dicen las fechas y lo que muestra
+  // la tabla no se pueden confundir.
+  function textoFiltros(f) {
+    const d = f.desde, h = f.hasta || f.desde;
+    if (!d) return 'hoy (en vivo)';
+    return d === h ? `el ${fechaCorta(d)}` : `del ${fechaCorta(d)} al ${fechaCorta(h)}`;
+  }
+  let pedido = 0;   // solo se pinta la respuesta de la última búsqueda (EstaQ tarda; una vieja puede llegar después)
+  let enVuelo = 0;  // búsquedas sin respuesta: mientras haya una, el refresco de cada minuto no pide otra
+  let pintado = 0;  // búsqueda cuya respuesta nueva ya se pintó (la guardada no la pisa)
+  let guardadaDe = 0;   // búsqueda que está mostrando la copia guardada mientras llega la nueva
+  // El día que calificará el servidor (_ivr_dia_estaq): el último del filtro si ya pasó; si no, hoy.
+  // Con él, resultados y agentes se piden a la vez que el listado de EstaQ, sin esperarlo.
+  function diaDe(f) {
+    const hoy = iso(new Date()), fecha = f.hasta || f.desde;
+    const dia = fecha && fecha < hoy ? fecha : hoy;
+    return { dia, es_hoy: dia === hoy };
+  }
+  // Pinta una respuesta del listado (la guardada o la nueva) con lo que ya haya llegado de resultados.
+  function mostrar(data, filtros, guardada) {
+    D = data; filtrosUsados = filtros;
+    R = diaFuturo() ? null : (RX[periodoDe(filtros, D.dia)] || null);
+    if (diaFuturo()) el('negocio').hidden = true;
+    const m = el('mostrando');
+    m.className = guardada ? 'mostrando cargando' : 'mostrando';
+    m.innerHTML = guardada
+      ? `<i class="fas fa-spinner fa-spin"></i>Mostrando <b>${esc(textoFiltros(filtros))}</b> de las ${esc(data.hora || '')} · actualizando en EstaQ…`
+      : `<i class="fas fa-eye"></i>Mostrando <b>${esc(textoFiltros(filtros))}</b>`;
+    llenarSelects(); pintar();
+    if (!R && !diaFuturo()) pintarNegocio(null, periodoDe(filtros, D.dia).split('|')[0]);   // «Calculando…»
+  }
+  // Tarjeta «Líneas simultáneas»: canales en uso de EstaQ › Canales Usados (canales_estaq.py, /api/ivr/canales),
+  // con la hora del corte y contra su tope (430). Las líneas configuradas de las campañas van en el pie.
+  var CANALES = null;
+  function pintarCanales() {
+    const v = el('canValor'); if (!v) return;
+    const d = CANALES;
+    if (!d || d.actual === undefined || d.actual === null) {
+      if (d && d.error) el('canPie').textContent = d.error;
+      return;
+    }
+    const tope = d.umbral || 430, f = d.actual / tope, c = f >= 1 ? 'crit' : f >= 0.9 ? 'warn' : '';
+    el('kpiCanales').className = `kpi lineas-kpi ${c}`;
+    el('canMedidor').className = `medidor ${c}`;
+    el('canMedidor').firstElementChild.style.width = `${Math.min(100, f * 100).toFixed(1)}%`;
+    v.innerHTML = `${nf(d.actual)} <small>/ ${nf(tope)}</small>`;
+    el('canCorte').textContent = `· corte ${(d.ultimo_minuto ? d.ultimo_minuto.x : d.leido).slice(11, 16)}`;
+    el('canPie').innerHTML = `<a href="/ivr/canales">Canales en vivo</a> · quedan ${nf(Math.max(0, tope - d.actual))} antes del tope · máximo hoy ${nf(d.maximo)}`;
+  }
+  async function leerCanales() {
+    try { CANALES = await (await fetch('/api/ivr/canales')).json(); } catch (e) { CANALES = {error: 'No se pudo leer Canales en vivo'}; }
+    pintarCanales();
+  }
+  leerCanales();
+  setInterval(leerCanales, 30000);
+
+  async function cargar(silencioso) {
+    if (ocupado) return;
+    const filtros = { desde: el('desde').value, hasta: el('hasta').value, estado: el('estado').value };
+    const mio = ++pedido, m = el('mostrando');
+    const previsto = diaDe(filtros);
+    leerResultados(filtros, previsto.dia);
+    leerRitmo(previsto.dia, previsto.es_hoy);
+    if (!silencioso) {
+      lista.innerHTML = `<div class="vacio"><i class="fas fa-spinner fa-spin"></i>Leyendo en EstaQ las campañas de ${esc(textoFiltros(filtros))} y su calificación…</div>`;
+      m.className = 'mostrando cargando';
+      m.innerHTML = `<i class="fas fa-spinner fa-spin"></i>Buscando ${esc(textoFiltros(filtros))}…`;
+      // Lo último que este Omnic leyó con esos filtros (≤ 10 min) se pinta ya, mientras llega lo nuevo.
+      fetch('/api/ivr/estaq/campanas?' + new URLSearchParams({ ...filtros, guardado: 1 })).then(leerJson).then(g => {
+        if (g && g.success && g.guardado && mio === pedido && !ocupado && pintado !== mio) {
+          guardadaDe = mio; mostrar(g.guardado, filtros, true); leerResumenes();
+        }
+      }).catch(() => { /* sin copia guardada: se espera la nueva */ });
+    }
+    enVuelo++;
+    try {
+      const data = await leerJson(await fetch('/api/ivr/estaq/campanas?' + new URLSearchParams(filtros)));
+      if (!data.success) throw new Error(data.message || 'No se pudo leer el listado de EstaQ');
+      if (ocupado || mio !== pedido) return;
+      pintado = mio;
+      mostrar(data, filtros, false);
+      // Si el servidor calificó otro día que el previsto, se piden los de ese día.
+      leerResultados(filtros, D.dia);
+      leerRitmo(D.dia, D.es_hoy !== false);
+      leerResumenes();
+    } catch (err) {
+      if (mio !== pedido) return;
+      if (silencioso) { showToast(err.message, 'danger'); return; }
+      m.className = 'mostrando';
+      if (guardadaDe === mio) {   // se queda lo guardado, diciendo de qué hora es
+        showToast(err.message, 'danger');
+        m.innerHTML = `<i class="fas fa-triangle-exclamation"></i>No se pudo actualizar: se ven los datos de las ${esc(D.hora || '')}`;
+        return;
+      }
+      m.innerHTML = `<i class="fas fa-triangle-exclamation"></i>No se pudo buscar ${esc(textoFiltros(filtros))}`;
+      lista.innerHTML = `<div class="vacio"><i class="fas fa-plug-circle-xmark"></i>${esc(err.message)}</div>`;
+    } finally {
+      enVuelo--;
+    }
+  }
+
+  /* ---------- agentes (recuadro de arriba y agentes de cada campaña) ---------- */
+  function agentesDe(c) {
+    const r = window.ritmoMarcador && ritmoMarcador.datos();
+    return r && (r.por_campana || []).find(x => String(x.campana_id) === String(c.id) && x.agentes);
+  }
+  let ritmoLeido = 0, ritmoDia = '';
+  async function leerRitmo(dia, esHoy) {
+    // El servidor lo guarda 3 min; si cambia el día del filtro se lee ya. Se pide junto con el
+    // listado de EstaQ: si llega antes, la tabla lo toma cuando se pinte.
+    if (ritmoDia === dia && Date.now() - ritmoLeido < 170000) return;
+    ritmoLeido = Date.now(); ritmoDia = dia;
+    const r = await ritmoMarcador.cargar(esHoy ? {} : { dia });
+    if (r && (r.por_campana || []).length && D.dia === dia) pintar();
+  }
+
+  /* ---------- resultado de negocio del marcador (el mismo del Tablero) ---------- */
+  // Periodo: el del filtro hasta el día calificado (sin fechas, hoy). Lo que no ha pasado no tiene resultados.
+  // Se pide a la vez que el listado de EstaQ (con el día previsto, diaDe) y otra vez con el día que
+  // calificó el servidor (si es el mismo, no hace nada). Lo que llega se guarda en RX por periodo y
+  // solo se pinta si es el periodo de la lista que se ve: unas cifras de otro día nunca quedan en las filas.
+  let resultadosClave = '', resultadosLeidos = 0;
+  const esDeLaLista = clave => !!D.dia && periodoDe(filtrosUsados, D.dia) === clave;
+  async function leerResultados(f, dia) {
+    if (f.desde && f.desde > dia) return;   // un día que no ha llegado no tiene resultados
+    const clave = periodoDe(f, dia), desde = clave.split('|')[0];
+    if (clave === resultadosClave && Date.now() - resultadosLeidos < 170000) return;   // el servidor lo guarda 5 min
+    resultadosClave = clave; resultadosLeidos = Date.now();
+    try {
+      const data = await leerJson(await fetch('/api/ivr/resultados?' + new URLSearchParams({ desde, hasta: dia })));
+      if (!data.success) throw new Error(data.message || 'No se pudo leer el resultado del marcador');
+      RX[clave] = data;
+      if (clave !== resultadosClave) return;   // llegó tarde: ya se pidió otro periodo
+      estadoR = { error: '' };
+      if (esDeLaLista(clave)) { R = data; pintarNegocio(R, desde); pintar(); }
+    } catch (err) {
+      if (clave !== resultadosClave) return;
+      resultadosClave = '';   // el refresco de cada minuto lo vuelve a pedir
+      estadoR = { error: err.message };
+      if (esDeLaLista(clave)) { el('negocioNota').textContent = err.message; if (!R) pintar(); }
+    }
+  }
+
+  // El periodo del resultado de negocio en palabras (el de las tarjetas y la ventana de acuerdos).
+  function periodoR() {
+    const desde = R && R.desde ? R.desde : D.dia;
+    return desde === D.dia ? (D.es_hoy === false ? `del ${fechaCorta(D.dia)}` : 'de hoy') : `del ${fechaCorta(desde)} al ${fechaCorta(D.dia)}`;
+  }
+  const CAMPOS_EMPRESA = ['contactos', 'recontactos', 'nuevos', 'acuerdos', 'valor_acuerdos', 'clientes_recaudo', 'recaudo'];
+  // Con filtros (pestaña de operación, tipo, creador, búsqueda o calificación): la suma de las campañas
+  // de la lista contra el total de la empresa de esa operación (empresa.por_operacion, por el operador
+  // de cada cliente). Sin pestaña de operación, contra el total de la empresa. null = sin filtros.
+  function negocioFiltrado(r) {
+    const filtro = descFiltro(false);
+    if (!r || !filtro) return null;
+    const campanas = filtradas(), m = { ...CERO_NEGOCIO };
+    campanas.forEach(c => { const x = (r.por_campana || {})[c.id]; if (x) Object.keys(m).forEach(k => { m[k] += x[k] || 0; }); });
+    const eOp = opSel ? ((r.empresa || {}).por_operacion || {})[opSel] : null;
+    const e = eOp || r.empresa || {}, p = {};
+    CAMPOS_EMPRESA.forEach(k => { p[k] = e[k] ? Math.round(1000 * m[k] / e[k]) / 10 : null; });
+    return { m, e, p, filtro, campanas, deOp: eOp ? nombreOp(opSel) : '' };
+  }
+
+  // Cuatro tarjetas como el Inicio: lo del marcador, su parte del total de la empresa y el total.
+  function pintarNegocio(r, desde) {
+    el('negocio').hidden = false;
+    const periodo = desde === D.dia ? (D.es_hoy === false ? `del ${fechaCorta(D.dia)}` : 'de hoy') : `del ${fechaCorta(desde)} al ${fechaCorta(D.dia)}`;
+    const f = negocioFiltrado(r);
+    el('negocioTitulo').innerHTML = `Resultado del marcador ${esc(periodo)}` + (f
+      ? ` · <span class="filtro">${esc(f.filtro)} (${nf(f.campanas.length)} ${f.campanas.length === 1 ? 'campaña' : 'campañas'} de la lista)</span>` : '');
+    el('negocioNota').textContent = !r ? 'Calculando…' : f
+      ? `Solo las campañas de la lista, contra el total de la empresa${f.deOp ? ' en ' + f.deOp : ''} con las fuentes del Inicio. Las llamadas llegan ~30 min tarde.`
+      : 'Contra el total de la empresa con las fuentes del Inicio (con "Este mes" da lo mismo). Las llamadas llegan ~30 min tarde.';
+    const m = f ? f.m : (r && r.marcador) || {}, e = f ? f.e : (r && r.empresa) || {}, p = f ? f.p : (r && r.parte) || {};
+    const fuera = (r && r.fuera_marcador) || { contactos: 0, recontactos: 0, acuerdos: 0, valor_acuerdos: 0, clientes_recaudo: 0, recaudo: 0, por_canal: [] };
+    // "N fuera del marcador" de una métrica, con el detalle por canal al pasar el mouse (sin filtro de la lista).
+    const fueraDe = (c, titulo, fmt) => {
+      if (f || !fuera[c]) return '';
+      const canales = (fuera.por_canal || []).filter(x => x[c]).sort((a, b) => b[c] - a[c]);
+      return `<br><span title="${esc(titulo + ':\n' + canales.map(x => `${x.canal}: ${(fmt || nf)(x[c])}`).join('\n'))}">`
+        + `${(fmt || nf)(fuera[c])} fuera del marcador: `
+        + canales.slice(0, 3).map(x => `${esc(x.canal.toLowerCase())} ${(fmt || nf)(x[c])}`).join(' · ')
+        + (canales.length > 3 ? ' · …' : '') + '</span>';
+    };
+    const tarjeta = (k, titulo, valor, parte, pie, ver) => `<div class="neg ${r ? '' : 'cargando'} ${ver ? 'clic' : ''}" style="--k:var(--k-${k})"
+        ${ver ? 'data-ver-acuerdos role="button" tabindex="0" title="Clic para ver cada acuerdo con su valor"' : ''}>
+      <span class="lbl">${titulo}</span><span class="val num">${r ? valor : '…'}</span>
+      <div class="riel"><div style="width:${Math.min(100, parte || 0)}%"></div></div><span class="pie">${r ? pie : '&nbsp;'}</span>
+      ${ver ? '<span class="ver"><i class="fas fa-list"></i> Ver cada acuerdo con su valor</span>' : ''}</div>`;
+    const deQuien = f && f.deOp ? f.deOp : 'la empresa';
+    const deEmpresa = (c, fmt) => p[c] == null ? `${deQuien} no tiene en el periodo` : `${nf(p[c], 1)} % de ${(fmt || nf)(e[c])} de ${deQuien}`;
+    el('negocioTarjetas').innerHTML =
+      tarjeta('contacto', 'Contacto nuevo del mes', nf(m.contactos), p.contactos,
+        `${deEmpresa('contactos')} · primer contacto del mes de cada cliente`
+        + fueraDe('contactos', 'Canal de la gestión del contacto'))
+      + tarjeta('recontacto', 'Recontacto', nf(m.recontactos), p.recontactos,
+        `${deEmpresa('recontactos')} · ya tenían contacto este mes · ${nf((m.contactos || 0) + (m.recontactos || 0))} en total con los nuevos`
+        + fueraDe('recontactos', 'Canal de la gestión del recontacto'))
+      + tarjeta('localizados', 'Nuevos localizados', nf(m.nuevos), p.nuevos, deEmpresa('nuevos'))
+      + tarjeta('venta', 'Acuerdos', `${nf(m.acuerdos)} <small>${moneyM(m.valor_acuerdos)}</small>`, p.acuerdos,
+        `${deEmpresa('acuerdos')} · cuota 1: ${p.valor_acuerdos == null ? '–' : nf(p.valor_acuerdos, 1) + ' %'} de ${moneyM(e.valor_acuerdos)}`
+        + (!f && fuera.acuerdos ? ` · fuera: ${moneyM(fuera.valor_acuerdos)}` : '')
+        + fueraDe('acuerdos', 'Canal de la gestión que generó el acuerdo'),
+        !!(r && m.acuerdos))
+      + tarjeta('recaudo', 'Recaudo', moneyM(m.recaudo), p.recaudo,
+        `${deEmpresa('recaudo', moneyM)} · ${nf(m.clientes_recaudo)} clientes con recaudo (${p.clientes_recaudo == null ? '–' : nf(p.clientes_recaudo, 1) + ' %'})`
+        + fueraDe('recaudo', 'Canal del acuerdo que originó el pago (o sin contacto del marcador)', moneyM));
+    pintarFuera(r, fuera, periodo, !!f);
+    const t = el('negocioTarjetas').querySelector('[data-ver-acuerdos]');
+    if (t) {
+      // Sin filtros: todas las campañas con resultados (lo mismo que suma la tarjeta).
+      const abrir = () => verAcuerdos(f ? f.campanas.map(c => c.id) : Object.keys(r.por_campana || {}),
+        f ? `Acuerdos · ${f.filtro}` : 'Acuerdos del marcador', `Cada acuerdo con su valor (cuota 1) ${periodo}`);
+      t.addEventListener('click', abrir);
+      t.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); abrir(); } });
+    }
+  }
+
+  // Acuerdos y pagos de otros canales: lo que no generó ninguna campaña del marcador
+  // (fuera_marcador.lista_acuerdos / lista_pagos), cada uno con su canal, para no mezclarlo con
+  // lo del marcador (jtortiz 27/11/2026). Cerrado por defecto; las tablas se arman al abrirlo.
+  function pintarFuera(r, fuera, periodo, conLista) {
+    const caja = el('negocioFuera');
+    caja.hidden = !r;
+    if (!r) return;
+    el('negocioFueraTitulo').innerHTML = `Acuerdos y pagos de otros canales ${esc(periodo)} <small>· `
+      + `${nf(fuera.acuerdos)} ${fuera.acuerdos === 1 ? 'acuerdo' : 'acuerdos'} (${moneyM(fuera.valor_acuerdos)}) · `
+      + `${moneyM(fuera.recaudo)} de recaudo · fuera del marcador${conLista ? ', de todas las campañas' : ''}</small>`;
+    const peso = v => '$' + nf(v || 0);
+    const seccion = (titulo, lista, total, chip, nota) => {
+      const canales = (fuera.por_canal || []).filter(x => chip(x)).sort((a, b) => chip(b)[0] - chip(a)[0]);
+      const suma = lista.reduce((s, a) => s + (a.valor || 0), 0);
+      const cuerpo = !lista.length
+        ? `<div class="tipc-vacio">${total ? 'Este Omnic todavía no trae el detalle: hay que reiniciarlo para que lo muestre.' : 'No hay en el periodo.'}</div>`
+        : `<div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cliente (Contacto__c)</th><th>Canal</th><th>Operador</th>
+            <th class="n">Valor</th></tr></thead><tbody>${lista.map(a => `<tr><td class="num">${esc(fechaCorta(a.fecha))}</td>
+            <td class="cli">${esc(a.cliente)}</td><td class="est">${esc(a.canal)}</td><td class="est">${esc(a.operador || '–')}</td>
+            <td class="n num">${peso(a.valor)}</td></tr>`).join('')}</tbody>
+            <tfoot><tr><td>Total</td><td>${nf(lista.length)}</td><td></td><td></td><td class="n num">${peso(suma)}</td></tr></tfoot></table></div>`;
+      return `<h4>${titulo}</h4>`
+        + (canales.length ? `<p class="canales">${canales.map(x => `${esc(x.canal.toLowerCase())}: ${chip(x)[1]}`).join(' · ')}</p>` : '')
+        + cuerpo + `<p class="tipc-ayuda">${nota}</p>`;
+    };
+    const armar = () => {
+      el('negocioFueraCuerpo').innerHTML =
+        seccion(`Acuerdos (${nf(fuera.acuerdos)})`, fuera.lista_acuerdos || [], fuera.acuerdos,
+          x => x.acuerdos ? [x.acuerdos, `${nf(x.acuerdos)} (${moneyM(x.valor_acuerdos)})`] : null,
+          'Acuerdos del comité (valor = cuota 1) que no salieron de una llamada del marcador. Canal = el de la gestión que generó el acuerdo.')
+        + seccion(`Pagos (${moneyM(fuera.recaudo)})`, fuera.lista_pagos || [], fuera.recaudo,
+          x => x.recaudo ? [x.recaudo, moneyM(x.recaudo)] : null,
+          'Cada pago va con el canal del acuerdo que lo originó; sin acuerdo ni contacto del marcador en los 30 días antes: «SIN CONTACTO DEL MARCADOR».');
+    };
+    caja.ontoggle = () => { if (caja.open) armar(); };
+    if (caja.open) armar();
+  }
+
+  /* ---------- ventana: cambiar fechas y horario ---------- */
+  // jtortiz 07/12/2026: «crear un editar para cambiar la duración de la campaña» (p. ej. dejar hasta el
+  // 31/12 el destino de un puente). /api/ivr/estaq/campanas/<id>/fechas reenvía el formulario de EstaQ
+  // con solo DiaInicio/DiaFinal/HoraInicio/HoraFinal cambiados y comprueba que lo demás quedó igual.
+  let modalFechas = null, campanaFechas = null;
+  const finDeMes = iso => { const [a, m] = iso.split('-').map(Number); const d = new Date(a, m, 0); return `${a}-${String(m).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  function crearVentanaFechas() {
+    modalFechas = document.createElement('div');
+    modalFechas.className = 'modal-overlay fch-modal';
+    modalFechas.setAttribute('role', 'dialog');
+    modalFechas.setAttribute('aria-modal', 'true');
+    modalFechas.setAttribute('aria-labelledby', 'fchTitulo');
+    modalFechas.innerHTML = `<div class="modal-box"><div class="modal-header"><div><h3 id="fchTitulo">Cambiar fechas y horario</h3><div class="tipc-sub" id="fchSub"></div></div>
+      <button type="button" class="modal-close" aria-label="Cerrar">&times;</button></div>
+      <div class="modal-body">
+        <div class="fch-grid">
+          <label>Desde<input type="date" id="fchDesde" class="form-control form-control-sm"></label>
+          <label>Hasta<input type="date" id="fchHasta" class="form-control form-control-sm"></label>
+          <label>Hora de inicio<input type="time" id="fchHoraIni" class="form-control form-control-sm"></label>
+          <label>Hora final<input type="time" id="fchHoraFin" class="form-control form-control-sm"></label>
+        </div>
+        <div class="fch-atajos">Hasta:
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-hasta="hoy">hoy</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-hasta="mes">fin de mes</button>
+        </div>
+        <p class="fch-nota">Solo cambian las fechas y el horario: tipo, cola, vueltas, remarcado, líneas y registros quedan como están
+          (Omnic lo comprueba después de guardar). Para cambiar otra cosa, <a href="#" id="fchEstaq" target="_blank" rel="noopener">edítala en EstaQ</a>.
+          Una campaña con WhatsApp se edita en EstaQ.</p>
+        <div class="fch-pie"><button type="button" class="btn btn-outline-secondary btn-sm" id="fchCancelar">Cancelar</button>
+          <button type="button" class="btn btn-primary btn-sm" id="fchGuardar"><i class="fas fa-floppy-disk"></i> Guardar en EstaQ</button></div>
+      </div></div>`;
+    document.body.appendChild(modalFechas);
+    const cerrar = () => { modalFechas.classList.remove('active'); document.body.style.overflow = ''; };
+    modalFechas.querySelector('.modal-close').addEventListener('click', cerrar);
+    el('fchCancelar').addEventListener('click', cerrar);
+    modalFechas.addEventListener('click', e => { if (e.target === modalFechas) cerrar(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && modalFechas.classList.contains('active')) cerrar(); });
+    modalFechas.querySelectorAll('[data-hasta]').forEach(b => b.addEventListener('click', () => {
+      const hoy = iso(new Date());
+      el('fchHasta').value = b.dataset.hasta === 'mes' ? finDeMes(el('fchDesde').value || hoy) : hoy;
+    }));
+    el('fchGuardar').addEventListener('click', () => guardarFechas(cerrar));
+  }
+  function abrirFechas(c) {
+    if (!modalFechas) crearVentanaFechas();
+    campanaFechas = c;
+    const [hIni, hFin] = (c.horario || '').split('-').map(h => h.trim().slice(0, 5));
+    el('fchSub').textContent = `#${c.id} · ${c.nombre} · ahora ${c.inicio || '?'} a ${c.fin || '?'}, ${c.horario || 'sin horario'}`;
+    el('fchDesde').value = c.inicio || iso(new Date());
+    el('fchHasta').value = c.fin || c.inicio || iso(new Date());
+    el('fchHoraIni').value = hIni || '08:00';
+    el('fchHoraFin').value = hFin || '19:00';
+    el('fchEstaq').href = `${D.estaq_url}/Campanna_Nueva.php?usuEdit=${encodeURIComponent(c.id)}`;
+    modalFechas.classList.add('active');
+    document.body.style.overflow = 'hidden';
+    el('fchHasta').focus();
+  }
+  async function guardarFechas(cerrar) {
+    const c = campanaFechas;
+    const datos = { dia_inicio: el('fchDesde').value, dia_final: el('fchHasta').value,
+                    hora_inicio: el('fchHoraIni').value, hora_final: el('fchHoraFin').value, campana: c.nombre };
+    if (!datos.dia_inicio || !datos.dia_final || !datos.hora_inicio || !datos.hora_final) { showToast('Completa las fechas y las horas.', 'warning'); return; }
+    if (datos.dia_final < datos.dia_inicio) { showToast('«Hasta» es anterior a «Desde».', 'warning'); return; }
+    if (datos.hora_final <= datos.hora_inicio) { showToast('La hora final debe ser después de la de inicio.', 'warning'); return; }
+    if (!confirm(`¿Cambiar la campaña #${c.id} "${c.nombre}" a ${datos.dia_inicio} – ${datos.dia_final}, de ${datos.hora_inicio} a ${datos.hora_final}?`)) return;
+    const btn = el('fchGuardar');
+    btn.disabled = true;
+    ocupado++;
+    let listo = false;
+    try {
+      const data = await leerJson(await fetch(`/api/ivr/estaq/campanas/${c.id}/fechas`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) }));
+      showToast(data.message || (data.success ? 'Hecho' : 'No se pudo'), data.success ? ((data.otros_cambios || []).length ? 'warning' : 'success') : 'danger');
+      listo = !!data.success;
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      btn.disabled = false;
+      ocupado--;
+    }
+    if (listo) { cerrar(); cargar(false); }   // con ocupado en 0: si no, cargar() no relee
+  }
+
+  /* ---------- ventana: remarcar (reciclar un estado o los transferidos de ≤ 10 s) ---------- */
+  // bcrodriguez 17/12/2026: «campañas que quedan mucho con contestado sin procesar, la idea es
+  // remarcarlo» y «remarcar todo lo que tenga menos de 10 seg» (no todo «Contesto Agente»).
+  // Reciclar = Solati_MarcadorReciclar (vuelven a «No Marcado» en la misma campaña); los de ≤ 10 s se
+  // vuelven a subir con Solati_MarcadorAdd tras el filtro de cartera y tutelas (remarcar_marcador.py).
+  // Los códigos deben coincidir con remarcar_marcador.ESTADOS_RECICLAR.
+  const RMC_ESTADOS = [[1, 'Contestada sin Procesar'], [11, 'Marcado, no contestado'], [80, 'Maquina Contestadora'],
+                       [17, 'Ocupado'], [94, 'Ingreso Cola'], [2, 'No Efectiva'], [4, 'Otro Horario']];
+  const clEstado = s => normaliza(s).replace(/[^A-Z0-9]/g, '');
+  let modalRmc = null, campanaRmc = null, cortosRmc = null;
+  function crearVentanaRemarcar() {
+    modalRmc = document.createElement('div');
+    modalRmc.className = 'modal-overlay rmc-modal';
+    modalRmc.setAttribute('role', 'dialog');
+    modalRmc.setAttribute('aria-modal', 'true');
+    modalRmc.setAttribute('aria-labelledby', 'rmcTitulo');
+    modalRmc.innerHTML = `<div class="modal-box"><div class="modal-header"><div><h3 id="rmcTitulo">Remarcar</h3><div class="tipc-sub" id="rmcSub"></div></div>
+      <button type="button" class="modal-close" aria-label="Cerrar">&times;</button></div>
+      <div class="modal-body">
+        <div class="rmc-sec"><h4>Reciclar un estado</h4>
+          <div class="rmc-fila">Los registros en ese estado vuelven a «No Marcado» en esta misma campaña y el marcador los vuelve a llamar.</div>
+          <div class="rmc-estados" id="rmcEstados"></div>
+          <div class="rmc-fila"><label class="rmc-fila" style="margin:0">Solo los de menos de
+            <input type="number" id="rmcVeces" min="1" max="50" placeholder="—" class="form-control form-control-sm num"> marcaciones</label>
+            <span>(vacío = todos)</span></div>
+          <div class="fch-pie"><button type="button" class="btn btn-primary btn-sm" id="rmcReciclar"><i class="fas fa-recycle"></i> Reciclar</button></div>
+        </div>
+        <div class="rmc-sec"><h4>Transferidos de 10 s o menos</h4>
+          <div class="rmc-fila">Los que pasaron a asesor («Contesto Agente») y hablaron 10 s o menos hoy se vuelven a subir a esta campaña.
+            Se quitan los que ya tuvieron contacto efectivo hoy, tienen acuerdo este mes, caen en el filtro de cartera o tienen el teléfono en tutela.
+            El tiempo hablado sale de BigQuery (~30 min de retraso).</div>
+          <div class="rmc-res" id="rmcRes"></div>
+          <div class="fch-pie"><button type="button" class="btn btn-outline-secondary btn-sm" id="rmcCalcular"><i class="fas fa-calculator"></i> Calcular</button>
+            <button type="button" class="btn btn-primary btn-sm" id="rmcCortos" disabled><i class="fas fa-phone-volume"></i> Remarcar</button></div>
+        </div>
+      </div></div>`;
+    document.body.appendChild(modalRmc);
+    const cerrar = () => { modalRmc.classList.remove('active'); document.body.style.overflow = ''; };
+    modalRmc.querySelector('.modal-close').addEventListener('click', cerrar);
+    modalRmc.addEventListener('click', e => { if (e.target === modalRmc) cerrar(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && modalRmc.classList.contains('active')) cerrar(); });
+    el('rmcReciclar').addEventListener('click', () => reciclarEstado(cerrar));
+    el('rmcCalcular').addEventListener('click', calcularCortos);
+    el('rmcCortos').addEventListener('click', () => remarcarCortos(cerrar));
+  }
+  function abrirRemarcar(c) {
+    if (!modalRmc) crearVentanaRemarcar();
+    campanaRmc = c;
+    cortosRmc = null;
+    el('rmcSub').textContent = `#${c.id} · ${c.nombre} · ${c.estado || ''}`;
+    // Cuántos hay en cada estado: el desglose en vivo de EstaQ, si ya se leyó (campañas en ejecución).
+    const z = RZ[c.id], cuenta = {};
+    ((z && z.r && z.r.estados) || []).forEach(e => { cuenta[clEstado(e.estado)] = (cuenta[clEstado(e.estado)] || 0) + (e.total || 0); });
+    const hay = Object.keys(cuenta).length > 0;
+    el('rmcEstados').innerHTML = RMC_ESTADOS.map(([cod, txt], i) => `<label><input type="radio" name="rmcEstado" value="${cod}" ${i === 0 ? 'checked' : ''}>
+      ${esc(txt)}<span class="num">${hay ? nf(cuenta[clEstado(txt)] || 0) : ''}</span></label>`).join('');
+    el('rmcVeces').value = '';
+    el('rmcRes').textContent = 'Pulsa «Calcular» para ver cuántos son antes de subir nada.';
+    el('rmcCortos').disabled = true;
+    el('rmcCortos').innerHTML = '<i class="fas fa-phone-volume"></i> Remarcar';
+    modalRmc.classList.add('active');
+    document.body.style.overflow = 'hidden';
+  }
+  async function reciclarEstado(cerrar) {
+    const c = campanaRmc;
+    const r = modalRmc.querySelector('input[name="rmcEstado"]:checked');
+    if (!r) { showToast('Elige un estado.', 'warning'); return; }
+    const estado = Number(r.value), txt = (RMC_ESTADOS.find(x => x[0] === estado) || [0, ''])[1];
+    const veces = el('rmcVeces').value.trim();
+    if (veces && !(Number(veces) >= 1 && Number(veces) <= 50)) { showToast('Las marcaciones van de 1 a 50.', 'warning'); return; }
+    if (!confirm(`¿Reciclar los registros en «${txt}» de la campaña #${c.id} "${c.nombre}"${veces ? ` (solo los de menos de ${veces} marcaciones)` : ''}? Vuelven a marcarse.`)) return;
+    const btn = el('rmcReciclar');
+    btn.disabled = true;
+    ocupado++;
+    let listo = false;
+    try {
+      const data = await leerJson(await fetch(`/api/ivr/estaq/campanas/${c.id}/reciclar`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ estado, nro_veces: veces || null }) }));
+      showToast(data.message || (data.success ? 'Hecho' : 'No se pudo'), data.success ? (/pausada/i.test(data.message || '') ? 'warning' : 'success') : 'danger');
+      listo = !!data.success;
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      btn.disabled = false;
+      ocupado--;
+    }
+    if (listo) { cerrar(); cargar(false); }
+  }
+  const textoQuitados = q => Object.entries(q || {}).filter(([, n]) => n).map(([m, n]) => `${esc(m)}: ${nf(n)}`).join(' · ') || 'ninguno';
+  async function calcularCortos() {
+    const c = campanaRmc, btn = el('rmcCalcular');
+    btn.disabled = true;
+    el('rmcCortos').disabled = true;
+    el('rmcRes').textContent = 'Calculando (EstaQ + BigQuery)…';
+    try {
+      const data = await leerJson(await fetch(`/api/ivr/estaq/campanas/${c.id}/remarcar-cortos`));
+      if (c !== campanaRmc) return;
+      if (!data.success) { el('rmcRes').textContent = data.message || 'No se pudo calcular.'; return; }
+      cortosRmc = data;
+      el('rmcRes').innerHTML = `<b class="num">${nf(data.a_remarcar)}</b> por remarcar de ${nf(data.transferidos)} transferido(s) de ${data.segundos} s o menos.<br>
+        Quitados: ${textoQuitados(data.quitados)}.${data.sin_tiempo ? `<br>${nf(data.sin_tiempo)} transferido(s) sin tiempo hablado en BigQuery (no se remarcan).` : ''}`;
+      el('rmcCortos').disabled = !data.a_remarcar;
+      el('rmcCortos').innerHTML = `<i class="fas fa-phone-volume"></i> Remarcar ${nf(data.a_remarcar)}`;
+    } catch (err) {
+      el('rmcRes').textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  async function remarcarCortos(cerrar) {
+    const c = campanaRmc;
+    if (!cortosRmc || !cortosRmc.a_remarcar) return;
+    if (!confirm(`¿Volver a subir ${nf(cortosRmc.a_remarcar)} transferido(s) de ${cortosRmc.segundos} s o menos a la campaña #${c.id} "${c.nombre}"? Son llamadas nuevas del marcador.`)) return;
+    const btn = el('rmcCortos');
+    btn.disabled = true;
+    el('rmcCalcular').disabled = true;
+    ocupado++;
+    let listo = false;
+    try {
+      const data = await leerJson(await fetch(`/api/ivr/estaq/campanas/${c.id}/remarcar-cortos`, { method: 'POST' }));
+      showToast(data.message || (data.success ? 'Hecho' : 'No se pudo'), data.success ? 'success' : (data.enviados ? 'warning' : 'danger'));
+      listo = !!data.success;
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      el('rmcCalcular').disabled = false;
+      ocupado--;
+    }
+    cortosRmc = null;   // tras subir (o fallar a medias) hay que volver a calcular
+    el('rmcRes').textContent = 'Pulsa «Calcular» para ver cuántos quedan.';
+    btn.innerHTML = '<i class="fas fa-phone-volume"></i> Remarcar';
+    if (listo) { cerrar(); cargar(false); }
+  }
+
+  /* ---------- ventana: cada acuerdo con su valor ---------- */
+  // Los acuerdos salen de /api/ivr/resultados (por_campana[id].lista_acuerdos): los mismos que cuenta
+  // el chip y la tarjeta (reglas del comité, valor = cuota 1, a la campaña del último contacto del
+  // marcador de los 7 días antes). bcrodriguez 23/11/2026: «los acuerdos que se ven, que me muestre cada valor».
+  let modalAcu = null;
+  function crearVentanaAcuerdos() {
+    modalAcu = document.createElement('div');
+    modalAcu.className = 'modal-overlay tipc-modal acu-modal';
+    modalAcu.setAttribute('role', 'dialog');
+    modalAcu.setAttribute('aria-modal', 'true');
+    modalAcu.setAttribute('aria-labelledby', 'acuTitulo');
+    modalAcu.innerHTML = `<div class="modal-box"><div class="modal-header"><div><h3 id="acuTitulo"></h3><div class="tipc-sub" id="acuSub"></div></div>
+      <button type="button" class="modal-close" aria-label="Cerrar">&times;</button></div><div class="modal-body" id="acuCuerpo"></div></div>`;
+    document.body.appendChild(modalAcu);
+    const cerrar = () => { modalAcu.classList.remove('active'); document.body.style.overflow = ''; };
+    modalAcu.querySelector('.modal-close').addEventListener('click', cerrar);
+    modalAcu.addEventListener('click', e => { if (e.target === modalAcu) cerrar(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && modalAcu.classList.contains('active')) cerrar(); });
+  }
+  function verAcuerdos(ids, titulo, sub) {
+    if (!R) return;
+    const nombreDe = id => ((R.por_campana || {})[id] || {}).nombre || (D.campanas.find(c => c.id === id) || {}).nombre || '';
+    const filas = [];
+    let esperados = 0;
+    ids.forEach(id => {
+      const x = (R.por_campana || {})[id];
+      if (!x) return;
+      esperados += x.acuerdos || 0;
+      (x.lista_acuerdos || []).forEach(a => filas.push({ ...a, campana_id: id, campana: nombreDe(id) }));
+    });
+    filas.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || ((b.valor || 0) - (a.valor || 0)));
+    const varias = new Set(filas.map(a => a.campana_id)).size > 1 || ids.length > 1;
+    if (!modalAcu) crearVentanaAcuerdos();
+    el('acuTitulo').textContent = titulo;
+    el('acuSub').textContent = sub;
+    const cuerpo = el('acuCuerpo');
+    const peso = v => '$' + nf(v || 0);
+    if (!filas.length) {
+      cuerpo.innerHTML = `<div class="tipc"><div class="tipc-vacio">${esperados
+        ? 'Este Omnic todavía no trae el detalle de cada acuerdo: hay que reiniciarlo para que lo muestre.'
+        : 'No hay acuerdos en estas campañas en el periodo.'}</div></div>`;
+    } else {
+      const total = filas.reduce((s, a) => s + (a.valor || 0), 0);
+      const mayor = Math.max(...filas.map(a => a.valor || 0));
+      const clientes = new Set(filas.map(a => a.cliente)).size;
+      cuerpo.innerHTML = `<div class="tipc">
+        <div class="tipc-tarjetas">
+          <div class="tipc-t"><span class="l">Acuerdos</span><span class="v num">${nf(filas.length)}</span><span class="p">${nf(clientes)} clientes</span></div>
+          <div class="tipc-t"><span class="l">Valor (cuota 1)</span><span class="v num">${moneyM(total)}</span><span class="p">${peso(total)}</span></div>
+          <div class="tipc-t"><span class="l">Promedio por acuerdo</span><span class="v num">${moneyM(total / filas.length)}</span><span class="p">el mayor: ${peso(mayor)}</span></div>
+        </div>
+        <input type="search" class="buscar-acu" placeholder="Buscar cliente, operador${varias ? ' o campaña' : ''}" aria-label="Buscar en los acuerdos">
+        <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cliente (Contacto__c)</th><th>Operador</th>
+          ${varias ? '<th>Campaña</th>' : ''}<th class="n">Valor cuota 1</th></tr></thead><tbody></tbody>
+          <tfoot><tr><td>Total</td><td class="cnt"></td><td></td>${varias ? '<td></td>' : ''}<td class="n num tot"></td></tr></tfoot></table></div>
+        <p class="tipc-ayuda">Acuerdos del comité (las mismas reglas del Inicio; valor = cuota 1) que generó la campaña: la gestión que
+        creó el acuerdo salió de una llamada suya en la que el cliente habló con un asesor o interactuó. El operador es el de hoy en la intradía.</p></div>`;
+      const tbody = cuerpo.querySelector('tbody'), q = cuerpo.querySelector('.buscar-acu');
+      const pintarFilas = () => {
+        const palabras = normaliza(q.value).split(/\s+/).filter(Boolean);
+        const ver = filas.filter(a => !palabras.length || palabras.every(p => normaliza(`${a.cliente} ${a.operador} ${a.campana} ${a.campana_id}`).includes(p)));
+        tbody.innerHTML = ver.length ? ver.map(a => `<tr><td class="num">${esc(fechaCorta(a.fecha))}</td><td class="cli">${esc(a.cliente)}</td>
+          <td class="est">${esc(a.operador || '–')}</td>${varias ? `<td class="est">#${esc(a.campana_id)} ${esc(a.campana)}</td>` : ''}
+          <td class="n num">${peso(a.valor)}</td></tr>`).join('')
+          : `<tr><td colspan="${varias ? 5 : 4}" class="est">Ningún acuerdo con esa búsqueda.</td></tr>`;
+        cuerpo.querySelector('.cnt').textContent = `${nf(ver.length)} ${ver.length === 1 ? 'acuerdo' : 'acuerdos'}`;
+        cuerpo.querySelector('.tot').textContent = peso(ver.reduce((s, a) => s + (a.valor || 0), 0));
+      };
+      q.addEventListener('input', pintarFilas);
+      pintarFilas();
+    }
+    modalAcu.classList.add('active');
+    modalAcu.querySelector('.modal-box').scrollTop = 0;
+    document.body.style.overflow = 'hidden';
+  }
+
+  /* ---------- acciones ---------- */
+  function ejecutar(c, tipo, tr) {
+    // Tipificación del día que se califica (hoy, o el último día del filtro si ya pasó).
+    if (tipo === 'tipificacion') {
+      TipificacionCampana.abrirVentana({ campana: c.id, desde: D.dia, hasta: D.dia, titulo: c.nombre,
+        sub: `#${c.id} · ${[NOMBRE_TIPO[c.tipo] || c.tipo, c.operacion].filter(Boolean).join(' · ')} · tipificación ${diaTxt()}` });
+      return;
+    }
+    if (tipo === 'positivos') {
+      const q = new URLSearchParams({ desde: c.inicio || '', nombre: c.nombre || '' });
+      location.href = `/api/ivr/estaq/campanas/${c.id}/positivos?` + q;
+      showToast('Preparando el Excel de positivos (puede tardar unos segundos)…', 'info');
+      return;
+    }
+    if (tipo === 'editar') { abrirFechas(c); return; }
+    if (tipo === 'remarcar') { abrirRemarcar(c); return; }
+    if (tipo === 'cambiar') {
+      if (!confirm(`Vas a cambiar los registros de la campaña #${c.id} "${c.nombre}".\n\nSe abre el formulario de cargue con la campaña elegida y "Reemplazar la base" marcado: la base actual se borra solo cuando confirmes el cargue de la nueva.\n\nPara cambiar la hora de inicio usa "Editar en EstaQ".`)) return;
+      location.href = `/ivr/campanas?existente=${encodeURIComponent(c.id)}&reemplazar=1`;
+      return;
+    }
+    if (tipo === 'borrar') return borrar(c);
+    let cantidad = 1;
+    if (tipo === 'subir' || tipo === 'bajar') {
+      cantidad = parseInt(tr.querySelector('.cant').value, 10);
+      const max = D.max_lineas_clic || 50;
+      if (!(cantidad >= 1 && cantidad <= max)) { showToast(`Escribe una cantidad de 1 a ${max}.`, 'warning'); return; }
+      if (tipo === 'subir' && c.estado === 'En ejecución' && (D.lineas_ejecucion + cantidad) > (D.limite_lineas || 300)) {
+        if (!confirm(`Con ${cantidad} línea(s) más quedarían ${D.lineas_ejecucion + cantidad} líneas simultáneas en ejecución, más que el tope de ${D.limite_lineas}. ¿Subir de todas formas?`)) return;
+      }
+    }
+    accion(c, tipo, { cantidad });
+  }
+
+  async function accion(c, tipo, extra) {
+    const tr = lista.querySelector(`tr[data-id="${c.id}"]`);
+    if (tr) tr.classList.add('trabajando');
+    ocupado++;
+    try {
+      const resp = await fetch(`/api/ivr/estaq/campanas/${c.id}/accion`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accion: tipo, campana: c.nombre, ...filtrosUsados, ...(extra || {}) }),
+      });
+      const data = await leerJson(resp);
+      const i = D.campanas.findIndex(x => x.id === c.id);
+      if (data.campana && i >= 0) {
+        const antes = D.campanas[i];
+        if (antes.estado === 'En ejecución') D.lineas_ejecucion -= antes.lineas || 0;
+        if (data.campana.estado === 'En ejecución') D.lineas_ejecucion += data.campana.lineas || 0;
+        D.campanas[i] = { ...data.campana, aplicativo: antes.aplicativo, calificacion: antes.calificacion, operacion: antes.operacion };
+      } else if (tipo === 'borrar' && data.success && i >= 0) {
+        if (D.campanas[i].estado === 'En ejecución') D.lineas_ejecucion -= D.campanas[i].lineas || 0;
+        D.campanas.splice(i, 1);
+      }
+      showToast(data.message || (data.success ? 'Hecho' : 'No se pudo'), data.success ? 'success' : 'warning');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      ocupado--;
+      pintar();
+    }
+  }
+
+  function borrar(c) {
+    const escrito = prompt(`Se borrará en EstaQ la campaña #${c.id} "${c.nombre}" (creada por ${c.creador || 'sin dato'}) con TODOS sus teléfonos. No se puede deshacer.\n\nEscribe el ID ${c.id} para confirmar:`);
+    if (escrito === null) return;
+    if (escrito.trim() !== c.id) { showToast('El ID no coincide: no se borró nada.', 'warning'); return; }
+    accion(c, 'borrar', { confirmar_id: escrito.trim() });
+  }
+
+  /* ---------- Hoy / Ayer ---------- */
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const ayerIso = () => { const d = new Date(); d.setDate(d.getDate() - 1); return iso(d); };
+  function marcarPreset() {
+    const d = el('desde').value, h = el('hasta').value || d, hoy = iso(new Date()), ayer = ayerIso();
+    el('presets').querySelectorAll('button').forEach(b => b.classList.toggle('on',
+      b.dataset.p === 'hoy' ? (!d || (d === hoy && h === hoy)) : (d === ayer && h === ayer)));
+  }
+  let esperaFiltros = null;
+  el('presets').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    // Hoy = sin fechas (lo que EstaQ muestra hoy, también las vigentes de varios días).
+    const f = b.dataset.p === 'ayer' ? ayerIso() : '';
+    el('desde').value = f; el('hasta').value = f;
+    clearTimeout(esperaFiltros);
+    marcarPreset(); cargar(false);
+  }));
+  // Cambiar una fecha o el estado busca solo (con una pausa, por si se cambian las dos fechas).
+  ['desde', 'hasta', 'estado'].forEach(id => el(id).addEventListener('change', () => {
+    const d = el('desde').value, h = el('hasta').value;
+    if (id === 'desde' && d && (!h || h < d)) el('hasta').value = d;
+    marcarPreset();
+    clearTimeout(esperaFiltros);
+    esperaFiltros = setTimeout(() => cargar(false), 1200);
+  }));
+
+  el('btnBuscar').addEventListener('click', () => { clearTimeout(esperaFiltros); cargar(false); });
+  el('creador').addEventListener('change', pintar);
+  el('fTipo').addEventListener('change', pintar);
+  el('fCal').addEventListener('change', e => { calSel = e.target.value; pintar(); });
+  el('texto').addEventListener('input', pintar);
+  marcarPreset();
+  if (opSel && !ORDEN_OP.includes(opSel)) opSel = OP_PRIORIDAD;   // pestaña guardada que ya no existe
+  cargar(false);
+  // Un día pasado no cambia: solo hoy se relee EstaQ cada minuto.
+  setInterval(() => { if (!document.hidden && !diaPasado() && !enVuelo) cargar(true); }, 60000);
+})();
+</script>
+{% endblock %}

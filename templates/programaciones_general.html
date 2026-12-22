@@ -1,0 +1,977 @@
+{% extends "layouts/adminlte.html" %}
+
+{# Programaciones › General y Horarios (bcrodriguez 17/11/2026). General: primero lo de HOY (cada
+   programación que toca hoy con sus turnos: a qué hora, si corrió, cuántos clientes y por qué no) y
+   después el historial de las activas y recientes (las viejas terminadas, con el filtro «Todas»),
+   con Ver (detalle, día a día, ejecuciones, consulta) y Editar en su canal (/api/programaciones/general,
+   historial_programaciones.py). Horarios: el horario de contacto (/api/horario-contacto,
+   horario_contacto.py + horario_bq.py): solo se puede acortar el máximo legal. #}
+
+{% block title %}Programaciones{% endblock %}
+{% block page_title %}Programaciones{% endblock %}
+{% block page_subtitle %}{{ 'Lo que corre hoy en todos los canales y lo que pasó cada día' if pestana == 'general' else 'Horario de contacto: cuándo corren las programaciones y cuándo se pausa todo' }}{% endblock %}
+
+{% block extra_css %}
+<style>
+  .pg-tabs { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin-bottom: var(--sp-4); border-bottom: 1px solid var(--border); }
+  .pg-tabs a { padding: 10px 16px; color: var(--text-2); text-decoration: none; font-weight: var(--fw-semibold);
+               border-bottom: 3px solid transparent; margin-bottom: -1px; }
+  .pg-tabs a.activa { color: var(--text); border-bottom-color: var(--acento); }
+  .pg-tabs a:hover { color: var(--text); }
+  .pg-tabs i { margin-right: 6px; }
+
+  /* Paneles (los de Horarios usan h3 directo; los de General, .pg-panel-cab con herramientas) */
+  .pg-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); margin-bottom: var(--sp-4); overflow: hidden; }
+  .pg-panel > h3 { margin: 0; padding: 14px 18px; font-size: 1rem; font-weight: 700; color: var(--text);
+                   border-bottom: 1px solid var(--border); background: var(--surface-2);
+                   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pg-panel > h3 i, .pg-panel-cab h3 i { color: var(--acento); }
+  .pg-h3-sub { font-weight: normal; font-size: var(--fs-sm); color: var(--text-3); }
+  .pg-cuerpo { padding: 14px 18px; }
+  .pg-panel-cab { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between;
+                  padding: 14px 18px; border-bottom: 1px solid var(--border); }
+  .pg-panel-cab h3 { margin: 0; font-size: var(--fs-lg); font-weight: 700; color: var(--text); display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .pg-herr { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .pg-herr select, .pg-herr input { height: 34px; border: 1px solid var(--border); border-radius: var(--r-sm); padding: 6px 10px;
+                                    font-size: var(--fs-sm); background: var(--surface); color: var(--text); }
+  .pg-herr input[type=search] { min-width: 200px; }
+  .pg-herr select { max-width: 190px; }
+  .pg-avisos { background: var(--warning-bg); color: var(--warning-fg); border: 1px solid var(--warning-border);
+               border-radius: var(--r-md); padding: 8px 12px; font-size: var(--fs-sm); margin-bottom: var(--sp-3); }
+  .pg-muted { color: var(--text-3); }
+
+  /* Tablas */
+  .pg-tabla { width: 100%; margin: 0; font-size: var(--fs-sm); }
+  .pg-tabla th { white-space: nowrap; text-transform: uppercase; font-size: var(--fs-xs); letter-spacing: .04em;
+                 color: var(--text-2); background: var(--surface-2); }
+  .pg-tabla th, .pg-tabla td { padding-left: 10px; padding-right: 10px; }
+  .pg-tabla td { vertical-align: middle; padding-top: 10px; padding-bottom: 10px; }
+  .pg-tabla.pg-hoy, .pg-tabla.pg-hist { min-width: 900px; }
+  .pg-tabla tbody tr:hover > td { background-color: var(--surface-2); }
+  .pg-hora { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text); line-height: 1.2; }
+  .pg-prog { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .pg-nombre { font-weight: 700; color: var(--text); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pg-sub { display: block; font-size: var(--fs-xs); color: var(--text-3); max-width: 330px; overflow: hidden;
+            text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+  .pg-cuando { max-width: 210px; color: var(--text); }
+  .pg-canal { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; flex: none; border-radius: var(--r-pill);
+              font-size: var(--fs-xs); font-weight: 700; white-space: nowrap; border: 1px solid currentColor; background: var(--surface); }
+  .pg-canal.robot { color: var(--ch-voice); }
+  .pg-canal.marcador { color: var(--ch-marcador); }
+  .pg-canal.sms { color: var(--ch-sms); }
+  .pg-canal.email { color: var(--ch-email); }
+  .pg-num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  .pg-kpi-hora { font-size: var(--fs-2xl); white-space: nowrap; }
+  /* PC en que corre una programación de otro PC, y el reporte de cada PC */
+  .pg-pc { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: var(--r-pill); flex: none; margin-right: 6px;
+           font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; color: var(--text-2); background: var(--n-100); border: 1px solid var(--n-200); }
+  .pg-copias { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: var(--fs-sm); color: var(--text-2); margin: 0 0 var(--sp-3); }
+  .pg-copias b { color: var(--text); }
+  .pg-copia { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .pg-copia::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--success-fg); }
+  .pg-copia.sin-reportar::before { background: var(--danger-fg); }
+
+  /* Resultado de un turno, un día o una ejecución */
+  .pg-r { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: var(--r-pill);
+          font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; border: 1px solid transparent; font-variant-numeric: tabular-nums; }
+  .pg-r.corrio { background: var(--success-bg); color: var(--success-fg); border-color: var(--success-border); }
+  .pg-r.parcial { background: var(--warning-bg); color: var(--warning-fg); border-color: var(--warning-border); }
+  .pg-r.sin_clientes { background: var(--surface); color: var(--text-2); border-color: var(--n-300); }
+  .pg-r.fallo, .pg-r.no_corrio { background: var(--danger-bg); color: var(--danger-fg); border-color: var(--danger-border); }
+  .pg-r.no_tocaba { background: var(--n-100); color: var(--text-3); border-color: var(--n-200); }
+  .pg-r.pendiente { background: var(--info-bg); color: var(--info-fg); border-color: var(--info-border); }
+  /* Ya pasó su hora: atrasado (aún puede arrancar) en ámbar; corriendo, con borde del color de pendiente */
+  .pg-r.atrasado { background: var(--warning-bg); color: var(--warning-fg); border: 1px dashed var(--warning-fg); }
+  .pg-r.corriendo { background: var(--surface); color: var(--info-fg); border-color: var(--info-fg); }
+  .pg-ejec .pg-reenviar { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; white-space: nowrap; }
+  .pg-turnos { display: flex; flex-wrap: wrap; gap: 4px; min-width: 210px; max-width: 330px; }
+
+  /* ¿Se ejecutó? */
+  .pg-ejec { min-width: 160px; }
+  .pg-ejec b { font-weight: 700; white-space: nowrap; }
+  .pg-ejec .si { color: var(--success-fg); }
+  .pg-ejec .no { color: var(--danger-fg); }
+  .pg-ejec .pend { color: var(--info-fg); }
+  .pg-ejec .atras { color: var(--warning-fg); }
+  .pg-pedido { display: block; font-size: var(--fs-xs); }
+  .pg-pedido.espera { color: var(--info-fg); }
+  .pg-pedido.ok { color: var(--success-fg); }
+  .pg-pedido.no { color: var(--danger-fg); }
+  .pg-ejec .neutro { color: var(--text-2); }
+  .pg-ejec .cuando { color: var(--text-2); white-space: nowrap; margin-left: 4px; font-variant-numeric: tabular-nums; }
+  .pg-ejec small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+                   color: var(--text-3); font-size: var(--fs-xs); max-width: 240px; margin-top: 2px; }
+
+  .pg-acc { display: inline-flex; gap: 4px; flex-wrap: nowrap; }
+  .pg-acc .btn { padding: 4px 9px; }
+  .pg-vacio { text-align: center; padding: 36px 20px; color: var(--text-2); }
+  .pg-vacio i { font-size: 2.2rem; display: block; margin-bottom: 10px; opacity: .3; }
+  .pg-pie { padding: 10px 18px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; flex-wrap: wrap;
+            gap: 8px 16px; font-size: var(--fs-sm); color: var(--text-2); align-items: center; }
+  .pg-nocorren { padding: 12px 18px 14px; border-top: 1px solid var(--border); background: var(--surface-2); }
+  .pg-nocorren h4, .pg-bloque { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--text-3);
+                                font-weight: 700; margin: 0 0 6px; }
+  .pg-nocorren ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .pg-nocorren li { font-size: var(--fs-sm); color: var(--text-2); }
+  .pg-nocorren li b { color: var(--text); }
+  .pg-nocorren button { background: none; border: 0; padding: 0; color: var(--link); cursor: pointer; font-size: var(--fs-sm); }
+
+  /* Los últimos días de una recurrente: un cuadrito por día (el de la derecha es hoy) */
+  .pg-dias { display: inline-flex; gap: 2px; }
+  .pg-dias span, .pg-ley span { width: 10px; height: 18px; border-radius: 3px; background: var(--n-100); border: 1px solid var(--n-200); display: inline-block; }
+  .pg-dias span.corrio, .pg-ley span.corrio { background: var(--success-fg); border-color: var(--success-fg); }
+  .pg-dias span.parcial { background: var(--warning-fg); border-color: var(--warning-fg); }
+  .pg-dias span.sin_clientes, .pg-ley span.sin_clientes { background: var(--n-300); border-color: var(--n-400); }
+  .pg-dias span.fallo, .pg-dias span.no_corrio, .pg-ley span.fallo { background: var(--danger-fg); border-color: var(--danger-fg); }
+  .pg-dias span.pendiente, .pg-ley span.pendiente { background: var(--info-bg); border-color: var(--info-fg); }
+  .pg-ley { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--fs-xs); color: var(--text-3); align-items: center; }
+  .pg-ley span { width: 10px; height: 12px; vertical-align: -2px; margin-right: 4px; }
+
+  /* Detalle */
+  /* Encima del menú lateral, como .modal-overlay */
+  .pg-fondo { display: none; position: fixed; inset: 0; z-index: 9998; background: rgba(0, 0, 0, .5);
+              align-items: flex-start; justify-content: center; overflow-y: auto; padding: 24px 16px; }
+  .pg-fondo.activo { display: flex; }
+  .pg-caja { background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); width: 100%; max-width: 1000px; }
+  .pg-cab { padding: 14px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between;
+            align-items: flex-start; gap: 12px; background: var(--surface-2); border-radius: var(--r-lg) var(--r-lg) 0 0; }
+  .pg-cab h3 { margin: 4px 0 2px; font-size: 1.1rem; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+  .pg-cab .pg-cab-linea { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pg-cab .pg-sub { max-width: none; white-space: normal; }
+  .pg-cerrar { background: none; border: 0; font-size: 1.5rem; line-height: 1; color: var(--text-3); cursor: pointer; padding: 0 6px; }
+  .pg-cerrar:hover { color: var(--danger-fg); }
+  .pg-barra { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 20px; border-bottom: 1px solid var(--border); }
+  .pg-det { padding: 16px 20px; display: flex; flex-direction: column; gap: 18px; }
+  .pg-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 12px 18px; }
+  .pg-datos div { font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
+  .pg-datos b { display: block; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); font-weight: 700; margin-bottom: 2px; }
+  .pg-error { background: var(--danger-bg); color: var(--danger-fg); border: 1px solid var(--danger-border);
+              border-radius: var(--r-md); padding: 8px 12px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .pg-texto { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 10px 12px;
+              font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+  .pg-sql { font-family: var(--font-mono); font-size: .78rem; background: var(--surface-2); border: 1px solid var(--border);
+            border-radius: var(--r-md); padding: 10px 12px; max-height: 320px; overflow: auto; white-space: pre; margin: 0; color: var(--text); }
+  .pg-mini { font-size: .82rem; margin: 0; width: 100%; }
+  .pg-mini th { font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; text-transform: uppercase; letter-spacing: .04em; background: var(--surface-2); }
+  .pg-mini td { vertical-align: top; }
+  .pg-mini .pg-motivo { color: var(--text-2); min-width: 220px; }
+  .pg-mini .pg-fecha { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+  /* Horarios */
+  .hr-semana td, .hr-semana th { vertical-align: middle; white-space: nowrap; }
+  .hr-semana input[type=time] { width: 112px; display: inline-block; }
+  .hr-horas { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .hr-horas label { margin: 0 0 0 8px; font-weight: normal; font-size: var(--fs-sm); color: var(--text); white-space: nowrap; }
+  .hr-ajustado { font-weight: 700; color: var(--acento); }
+  .hr-quien { font-size: var(--fs-xs); color: var(--text-3); white-space: normal; min-width: 160px; }
+  .hr-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px; align-items: end; margin-bottom: 12px; }
+  .hr-form label { display: block; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); margin-bottom: 3px; }
+  .hr-form .hr-check { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); font-weight: normal; color: var(--text); margin: 0; }
+  .hr-proximos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr)); gap: 8px; }
+  .hr-dia { border: 1px solid var(--border); border-radius: var(--r-md); padding: 8px 10px; font-size: var(--fs-sm); background: var(--surface); }
+  .hr-dia b { display: block; font-size: var(--fs-xs); color: var(--text-2); text-transform: capitalize; }
+  .hr-dia.cerrado { background: var(--n-100); color: var(--text-3); }
+  .hr-dia.ajustado { border-color: var(--acento); box-shadow: inset 3px 0 0 var(--acento); }
+
+
+  @media (max-width: 768px) {
+    .pg-herr { width: 100%; }
+    .pg-herr input[type=search] { min-width: 0; flex: 1; }
+    .pg-herr select, .pg-herr input, .hr-form .form-control, .hr-semana input { font-size: 16px; }
+    .pg-fondo { padding: 8px; }
+    .pg-det, .pg-barra { padding-left: 12px; padding-right: 12px; }
+    .pg-nombre { max-width: 150px; }
+    .pg-sub { max-width: 190px; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="smsToastArea"></div>
+
+<nav class="pg-tabs" aria-label="Pestañas de Programaciones">
+  <a href="/programaciones/general" class="{{ 'activa' if pestana == 'general' }}"><i class="fas fa-list-check"></i>General</a>
+  <a href="/programaciones/horarios" class="{{ 'activa' if pestana == 'horarios' }}"><i class="fas fa-clock"></i>Horarios</a>
+</nav>
+
+{% if pestana == 'general' %}
+<div class="kpis franja-kpis" id="pgKpis">
+  <div class="kpi"><span class="kpi-label">Hoy</span><p class="kpi-value">—</p></div>
+</div>
+<div class="pg-avisos" id="pgAvisos" hidden></div>
+<div class="pg-copias" id="pgCopias" hidden></div>
+
+<section class="pg-panel" aria-labelledby="pgHoyTitulo">
+  <div class="pg-panel-cab">
+    <h3 id="pgHoyTitulo"><i class="fas fa-calendar-day"></i> <span id="pgHoyFecha">Hoy</span> <span class="pg-h3-sub" id="pgHoySub"></span></h3>
+    <div class="pg-herr">
+      <select id="pgHoyPc" aria-label="PC" hidden><option value="">Todos los PC</option></select>
+      <select id="pgHoyCanal" aria-label="Canal de hoy">
+        <option value="">Todos los canales</option><option value="robot">Robot</option><option value="marcador">Marcador</option>
+        <option value="sms">SMS</option><option value="email">Email</option>
+      </select>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="pgActualizar"><i class="fas fa-rotate"></i> Actualizar</button>
+    </div>
+  </div>
+  <div class="tbl-wrap">
+    <table class="table pg-tabla pg-hoy" id="pgTablaHoy">
+      <thead><tr>
+        <th>Hora</th><th>Programación</th><th>Turnos de hoy</th><th>¿Se ejecutó?</th><th>Estado</th><th>Acciones</th>
+      </tr></thead>
+      <tbody><tr><td colspan="6" class="pg-vacio"><i class="fas fa-spinner fa-spin"></i>Cargando…</td></tr></tbody>
+    </table>
+  </div>
+  <div class="pg-nocorren" id="pgNoCorren" hidden></div>
+</section>
+
+<section class="pg-panel" aria-labelledby="pgHistTitulo">
+  <div class="pg-panel-cab">
+    <h3 id="pgHistTitulo"><i class="fas fa-clock-rotate-left"></i> Historial <span class="pg-h3-sub" id="pgHistSub"></span></h3>
+    <div class="pg-herr">
+      <input type="search" id="pgBuscar" placeholder="Nombre, mensaje, consulta, usuario o #id" aria-label="Buscar">
+      <select id="pgPc" aria-label="PC" hidden><option value="">Todos los PC</option></select>
+      <select id="pgCanal" aria-label="Canal">
+        <option value="">Todos los canales</option><option value="robot">Robot</option><option value="marcador">Marcador</option>
+        <option value="sms">SMS</option><option value="email">Email</option>
+      </select>
+      <select id="pgEstado" aria-label="Cuáles">
+        <option value="recientes" selected>Activas y recientes</option><option value="activas">Solo activas</option>
+        <option value="problema">Con fallas en el periodo</option><option value="terminadas">Terminadas</option>
+        <option value="todas">Todas (también las viejas)</option>
+      </select>
+      <select id="pgEjecucion" aria-label="Ejecución">
+        <option value="">Ejecutadas y no</option><option value="si">Se ejecutaron en el periodo</option><option value="no">No se ejecutaron</option>
+      </select>
+      <select id="pgDias" aria-label="Periodo">
+        <option value="7">Últimos 7 días</option><option value="14" selected>Últimos 14 días</option><option value="30">Últimos 30 días</option>
+        <option value="60">Últimos 60 días</option>
+      </select>
+    </div>
+  </div>
+  <div class="tbl-wrap">
+    <table class="table pg-tabla pg-hist" id="pgTabla">
+      <thead><tr>
+        <th>Programación</th><th>Horario</th><th id="pgDiasCab">Últimos 14 días</th><th>Última ejecución</th><th>Estado</th><th>Acciones</th>
+      </tr></thead>
+      <tbody><tr><td colspan="6" class="pg-vacio"><i class="fas fa-spinner fa-spin"></i>Cargando…</td></tr></tbody>
+    </table>
+  </div>
+  <div class="pg-pie">
+    <span id="pgCuenta"></span>
+    <span class="pg-ley" aria-label="Qué quiere decir cada color">
+      <span class="corrio"></span>Corrió <span class="sin_clientes"></span>Sin clientes <span class="fallo"></span>Falló o no corrió
+      <span></span>No tocaba (domingo, festivo, cerrado) <span class="pendiente"></span>Pendiente
+    </span>
+  </div>
+</section>
+<p class="pg-muted" style="font-size: var(--fs-xs);">Se ven las programaciones de todos los PCs con Omnic: cada PC ejecuta solo las suyas y cada minuto sube a
+  BigQuery lo que cambió y lo que pasó en cada turno; se editan y se pausan en el PC donde corren. Las ejecuciones salen del registro
+  de envíos de cada PC (desde el 20/10/2026; «sin clientes» desde el 17/11/2026). Cuando un turno no corrió, dice por qué: domingo, festivo, cerrado
+  en Horarios, fuera del horario de contacto, Omnic apagado o programación pausada. Un turno que pasó sin arrancar sale «Atrasado» y, a los
+  12 minutos, el vigía de cada PC lo marca «No corrió» con el motivo (Omnic apagado o suspendido, tarea perdida, error); con Reenviar
+  (Marcador, SMS y Email) se corre ya lo que no salió.</p>
+
+<div class="pg-fondo" id="pgDetalle" role="dialog" aria-modal="true" aria-labelledby="pgDetTitulo">
+  <div class="pg-caja">
+    <div class="pg-cab">
+      <div>
+        <div class="pg-cab-linea" id="pgDetLinea"></div>
+        <h3 id="pgDetTitulo"></h3>
+        <span class="pg-sub" id="pgDetSub"></span>
+      </div>
+      <button type="button" class="pg-cerrar" id="pgDetCerrar" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="pg-barra" id="pgDetBarra"></div>
+    <div class="pg-det" id="pgDetCuerpo"></div>
+  </div>
+</div>
+
+{% else %}
+<div class="kpis franja-kpis" id="hrHoy">
+  <div class="kpi"><span class="kpi-label">Hoy</span><p class="kpi-value">—</p></div>
+</div>
+
+<div class="pg-avisos" id="hrAviso" hidden></div>
+
+<div class="pg-panel">
+  <h3><i class="fas fa-calendar-week"></i> Horario por día de la semana <span class="pg-h3-sub">vale todas las semanas hasta que alguien lo cambie</span></h3>
+  <div class="tbl-wrap">
+    <table class="table pg-tabla hr-semana" id="hrSemana">
+      <thead><tr><th>Día</th><th>Máximo legal</th><th>Horario de Omnic</th><th>Queda</th><th>Último cambio</th><th class="acciones-fila"></th></tr></thead>
+      <tbody><tr><td colspan="6" class="pg-muted">Cargando…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="pg-panel">
+  <h3><i class="fas fa-calendar-day"></i> Fechas puntuales <span class="pg-h3-sub">mandan sobre el día de la semana</span></h3>
+  <div class="pg-cuerpo">
+    <div class="hr-form acciones-fila" id="hrFechaForm">
+      <div><label for="hrFecha">Fecha</label><input type="date" id="hrFecha" class="form-control form-control-sm"></div>
+      <div><label for="hrFechaIni">Desde</label><input type="time" id="hrFechaIni" class="form-control form-control-sm"></div>
+      <div><label for="hrFechaFin">Hasta</label><input type="time" id="hrFechaFin" class="form-control form-control-sm"></div>
+      <div><label class="hr-check"><input type="checkbox" id="hrFechaCerrado"> Cerrado todo el día</label></div>
+      <div><label for="hrFechaNota">Motivo</label><input type="text" id="hrFechaNota" class="form-control form-control-sm" maxlength="300" placeholder="Opcional"></div>
+      <div><button type="button" class="btn btn-primary btn-sm" id="hrFechaAgregar"><i class="fas fa-plus"></i> Agregar</button></div>
+    </div>
+    <div class="tbl-wrap">
+      <table class="table pg-tabla" id="hrFechas">
+        <thead><tr><th>Fecha</th><th>Horario</th><th>Máximo legal</th><th>Motivo</th><th>Quién</th><th class="acciones-fila"></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="pg-panel">
+  <h3><i class="fas fa-calendar"></i> Próximos 14 días</h3>
+  <div class="pg-cuerpo"><div class="hr-proximos" id="hrProximos"></div></div>
+</div>
+
+<div class="pg-panel">
+  <h3><i class="fas fa-clock-rotate-left"></i> Historial de cambios</h3>
+  <div class="tbl-wrap">
+    <table class="table pg-tabla" id="hrHistorial">
+      <thead><tr><th>Cuándo</th><th>Quién</th><th>Día o fecha</th><th>Cambio</th><th>Motivo</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const PESTANA = '{{ pestana }}';
+  const ES_ADMIN = {{ 'true' if usuario_actual and usuario_actual.perfil == 'admin' else 'false' }};
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const nf = n => (n === null || n === undefined || n === '') ? '—' : Number(n).toLocaleString('es-CO');
+  const hoyIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+
+  function showToast(message, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
+    const area = document.getElementById('smsToastArea');
+    const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
+    const toast = document.createElement('div');
+    toast.className = 'sms-toast ' + (type || 'info');
+    toast.innerHTML = `<span class="icon"><i class="fas ${icons[type] || icons.info}"></i></span>
+      <div class="content"></div><button class="close-btn" onclick="this.parentElement.remove()">&times;</button>`;
+    toast.querySelector('.content').textContent = message;
+    area.appendChild(toast);
+    setTimeout(() => toast.remove(), type === 'danger' ? 12000 : 6000);
+  }
+
+  async function leerJson(resp) {
+    const texto = await resp.text();
+    let d;
+    try { d = JSON.parse(texto); } catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}). Revisa la consola de la app.`); }
+    if (d.success === false) throw new Error(d.message || d.error || 'Error');
+    if (!resp.ok) throw new Error(d.message || d.error || `HTTP ${resp.status}`);
+    return d;
+  }
+
+  // ───────────────────────── General ─────────────────────────
+  if (PESTANA === 'general') {
+    const $ = id => document.getElementById(id);
+    const CANALES = { robot: ['fa-robot', 'Robot'], marcador: ['fa-voicemail', 'Marcador'], sms: ['fa-sms', 'SMS'], email: ['fa-envelope', 'Email'] };
+    const ESTADOS = {
+      pendiente: ['badge-warning', 'Pendiente'], pausado: ['badge-info', 'Pausada'], ejecutando: ['badge-primary', 'Ejecutando'],
+      enviando: ['badge-primary', 'Enviando'], en_curso: ['badge-primary', 'En curso'], enviado: ['badge-success', 'Enviada'],
+      completado: ['badge-success', 'Completada'], fallido: ['badge-danger', 'Fallida'], error: ['badge-danger', 'Error'],
+      cancelado: ['badge-secondary', 'Cancelada'], bloqueado_copia: ['badge-secondary', 'Bloqueada (copia)']
+    };
+    const RES = {
+      corrio: ['fa-check', 'Corrió'], parcial: ['fa-triangle-exclamation', 'Parcial'], sin_clientes: ['fa-user-slash', 'Sin clientes'],
+      fallo: ['fa-xmark', 'Falló'], no_corrio: ['fa-ban', 'No corrió'], no_tocaba: ['fa-moon', 'No tocaba'],
+      pendiente: ['fa-clock', 'Pendiente'], atrasado: ['fa-hourglass-half', 'Atrasado'], corriendo: ['fa-spinner fa-spin', 'Corriendo']
+    };
+    const ICONOS_ACCION = { pausar: 'fa-pause', reanudar: 'fa-play', cancelar: 'fa-ban', reintentar: 'fa-redo', eliminar: 'fa-trash' };
+    const TIPOS = { una_vez: 'Una vez', diaria: 'Diaria', vueltas: 'Cada N minutos' };
+    const DIAS_SEM = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+    const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    let datos = null;
+    let pedida = new URLSearchParams(location.search).get('ver');   // ?ver=marcador:1 abre ese detalle
+
+    // 'AAAA-MM-DD[ HH:MM]' → 'Hoy 06:56', '16/11 07:00' o '25/09/26 07:00' (otro año).
+    function fecha(txt) {
+      const m = String(txt || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+      if (!m) return esc(txt || '');
+      const dia = `${m[1]}-${m[2]}-${m[3]}` === hoyIso() ? 'Hoy'
+        : `${m[3]}/${m[2]}` + (m[1] !== hoyIso().slice(0, 4) ? '/' + m[1].slice(2) : '');
+      return m[4] ? `${dia} ${m[4]}:${m[5]}` : dia;
+    }
+    const diaCorto = iso => `${DIAS_SEM[new Date(iso + 'T12:00:00').getDay()]} ${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+    const canal = c => { const [i, t] = CANALES[c] || ['fa-calendar', c]; return `<span class="pg-canal ${esc(c)}"><i class="fas ${i}"></i> ${esc(t)}</span>`; };
+    // Una recurrente «pendiente» está viva (espera su próximo turno): se muestra como Activa.
+    const estado = (e, p) => {
+      const [cl, t] = p && p.tipo !== 'una_vez' && e === 'pendiente' ? ['badge-primary', 'Activa'] : ESTADOS[e] || ['badge-secondary', e || '—'];
+      return `<span class="badge ${cl}">${esc(t)}</span>`;
+    };
+    const proximaHtml = p => p.activa && p.proxima ? `<span class="pg-sub">Próxima ${fecha(p.proxima)}</span>` : '';
+    const res = (r, extra) => { const [i, t] = RES[r] || ['fa-question', r || '—']; return `<span class="pg-r ${esc(r)}"><i class="fas ${i}"></i> ${esc(extra ?? t)}</span>`; };
+    const clave = p => p.clave || (p.canal + ':' + p.id);   // las de otros PCs: 'PC|canal:id'
+    const pcDe = p => p.propia ? '' : `<span class="pg-pc" title="${p.remota ? 'Corre en ese PC: lo que cambies aquí se le envía y lo aplica en menos de un minuto' : 'Corre en ese PC, que todavía tiene una versión de Omnic que no recibe cambios desde otro PC'}"><i class="fas fa-desktop"></i> ${esc(p.copia)}</span>`;
+    // Cambios pedidos entre PCs (programaciones_remoto.py): el último, debajo del estado.
+    const ACCION_TEXTO = { editar: 'Editar', pausar: 'Pausar', reanudar: 'Reanudar', cancelar: 'Cancelar', eliminar: 'Eliminar', reintentar: 'Reintentar', reenviar: 'Reenviar' };
+    const ORDEN_ESTADO = { pendiente: 'esperando', hecha: 'aplicado', fallo: 'no se aplicó', vencida: 'venció', rechazada: 'rechazado' };
+    function pedidoHtml(p) {
+      const o = (p.ordenes || [])[0];
+      if (!o || (o.estado !== 'pendiente' && !String(o.pedido_en).startsWith(hoyIso()))) return '';
+      const que = ACCION_TEXTO[o.accion] || o.accion;
+      const donde = p.propia ? `desde ${o.desde_copia}` : `a ${p.copia}`;
+      const titulo = `${que} pedido ${donde} por ${o.pedido_por} (${fecha(o.pedido_en)})${o.mensaje ? ': ' + o.mensaje : ''}`;
+      const cl = o.estado === 'pendiente' ? 'espera' : o.estado === 'hecha' ? 'ok' : 'no';
+      const icono = o.estado === 'pendiente' ? 'fa-satellite-dish' : o.estado === 'hecha' ? 'fa-check' : 'fa-xmark';
+      const txt = o.estado === 'pendiente' ? `${que} pedido · esperando a ${p.propia ? 'este PC' : p.copia}` : `${que} ${ORDEN_ESTADO[o.estado] || o.estado}`;
+      return `<span class="pg-sub pg-pedido ${cl}" title="${esc(titulo)}"><i class="fas ${icono}"></i> ${esc(txt)}</span>`;
+    }
+    // Filtro de PC: '' todos, '_este' este PC, o el nombre de otro.
+    const delPc = (p, v) => !v || (v === '_este' ? p.propia : (!p.propia && p.copia === v));
+    const etiquetaId = p => '#' + (p.id.length > 8 ? p.id.slice(0, 8) + '…' : p.id);
+    const horaDe = (p, t) => (t.ejecuciones || []).length ? (p.ejecuciones[t.ejecuciones[t.ejecuciones.length - 1]] || {}).fecha?.slice(11, 16) : '';
+
+    function celdaProgramacion(p) {
+      return `<div class="pg-prog">${canal(p.canal)}<span class="pg-nombre" title="${esc(p.nombre)}">${esc(p.nombre || '(sin nombre)')}</span></div>
+        <span class="pg-sub" title="${esc(p.destino)}">${pcDe(p)}${esc(etiquetaId(p))}${p.usuario ? ' · ' + esc(p.usuario) : ''} · ${esc(p.destino)}</span>`;
+    }
+
+    // Los turnos de hoy como chips; con muchas vueltas, las pendientes van juntas en uno.
+    function chips(p) {
+      const pend = p.turnos.filter(t => t.estado === 'pendiente');
+      if (p.turnos.length <= 8 || pend.length < 3) return p.turnos.map(t => chip(p, t)).join('');
+      const resto = p.turnos.filter(t => t.estado !== 'pendiente').map(t => chip(p, t)).join('');
+      const titulo = 'Pendientes: ' + pend.map(t => t.hora).join(', ');
+      return resto + `<span class="pg-r pendiente" title="${esc(titulo)}"><i class="fas fa-clock"></i> ${pend.length} pendientes: ${esc(pend[0].hora)}–${esc(pend[pend.length - 1].hora)}</span>`;
+    }
+
+    function acciones(p) {
+      const editar = ES_ADMIN && p.editar
+        ? `<a class="btn btn-sm btn-outline-primary" href="${esc(p.editar)}" title="Editar en ${esc((CANALES[p.canal] || [])[1])} › Programaciones"><i class="fas fa-pen"></i></a>` : '';
+      const i = ES_ADMIN ? (p.acciones || []).findIndex(a => a.accion === 'eliminar') : -1;
+      const eliminar = i >= 0
+        ? `<button type="button" class="btn btn-sm btn-outline-danger" data-accion="${i}" data-clave="${esc(clave(p))}" title="Eliminar la programación"><i class="fas fa-trash"></i></button>` : '';
+      // Pausar / Reanudar en la fila, como Editar (también las de otro PC: van como orden).
+      const j = ES_ADMIN ? (p.acciones || []).findIndex(a => a.accion === 'pausar' || a.accion === 'reanudar') : -1;
+      const pausa = j >= 0
+        ? `<button type="button" class="btn btn-sm btn-outline-${p.acciones[j].accion === 'pausar' ? 'warning' : 'success'}" data-accion="${j}" data-clave="${esc(clave(p))}" title="${p.acciones[j].accion === 'pausar' ? 'Pausar: no corre hasta que la reanudes' : 'Reanudar: vuelve a correr en su horario'}"><i class="fas ${ICONOS_ACCION[p.acciones[j].accion]}"></i></button>` : '';
+      return `<span class="pg-acc"><button type="button" class="btn btn-sm btn-outline-secondary" data-ver="${esc(clave(p))}" title="Ver el detalle, el día a día y la consulta"><i class="fas fa-eye"></i></button>${editar}${pausa}${eliminar}</span>`;
+    }
+
+    // Un chip por turno: hora + resultado (+ clientes si corrió).
+    function chip(p, t) {
+      const [i] = RES[t.estado] || ['fa-question'];
+      const n = ['corrio', 'parcial'].includes(t.estado) && t.total != null ? ' · ' + nf(t.total) : '';
+      const titulo = `${t.hora} · ${(RES[t.estado] || [])[1] || t.estado}${t.motivo ? ': ' + t.motivo : ''}`;
+      return `<span class="pg-r ${esc(t.estado)}" title="${esc(titulo)}"><i class="fas ${i}"></i> ${esc(t.hora)}${n}</span>`;
+    }
+
+    // Reenviar: corre ya lo que no salió hoy (turnos que no corrieron o fallaron). Solo Admin.
+    function botonReenviar(p) {
+      const r = p.reenviar;
+      if (!r || !ES_ADMIN) return '';
+      const cerrado = datos.hoy.cerrado_ahora;
+      return `<button type="button" class="btn btn-sm btn-outline-danger pg-reenviar" data-reenviar="${esc(clave(p))}"
+        title="${esc(cerrado ? 'No se puede ahora: ' + cerrado : 'Corre ya lo que no salió en ' + r.turnos.join(', '))}"
+        ${cerrado ? 'disabled' : ''}><i class="fas fa-paper-plane"></i> Reenviar</button>`;
+    }
+
+    // ¿Se ejecutó hoy? En una frase, con el motivo debajo (y Reenviar si algo no salió).
+    function ejecutoHoy(p) {
+      const t = p.turnos;
+      const ok = t.filter(x => ['corrio', 'parcial'].includes(x.estado)), sin = t.filter(x => x.estado === 'sin_clientes');
+      const mal = t.filter(x => ['fallo', 'no_corrio'].includes(x.estado));
+      const clientes = ok.reduce((s, x) => s + (x.total || 0), 0);
+      if (t.length === 1) {
+        const x = t[0], h = horaDe(p, x);
+        const cuando = h ? `<span class="cuando">a las ${esc(h)}</span>` : '';
+        const frases = {
+          corrio: ['si', 'Sí', x.total != null ? `${nf(x.total)} clientes · ${x.motivo}` : x.motivo],
+          parcial: ['si', 'Sí, parcial', `${nf(x.total)} clientes · ${x.motivo}`],
+          sin_clientes: ['neutro', 'Sí, sin clientes', x.motivo],
+          fallo: ['no', 'Falló', x.motivo], no_corrio: ['no', 'No corrió', x.motivo],
+          pendiente: ['pend', 'Aún no', x.motivo], atrasado: ['atras', 'Atrasado', x.motivo],
+          corriendo: ['pend', 'Corriendo', x.motivo]
+        };
+        const [cl, txt, sub] = frases[x.estado] || ['neutro', x.estado, x.motivo];
+        return `<b class="${cl}">${esc(txt)}</b>${cuando}${sub ? `<small title="${esc(sub)}">${esc(sub)}</small>` : ''}${botonReenviar(p)}`;
+      }
+      const corrieron = ok.length + sin.length, prox = t.find(x => x.estado === 'pendiente');
+      const atras = t.filter(x => x.estado === 'atrasado'), corre = t.find(x => x.estado === 'corriendo');
+      const cl = mal.length ? 'no' : atras.length ? 'atras' : corrieron ? 'si' : 'pend';
+      const noSalieron = mal.length ? (mal.length <= 3 ? mal.map(x => x.hora).join(', ') : `${mal.length} turnos`)
+        + (mal.length === 1 ? ' no salió' : ' no salieron') : '';
+      const sub = [ok.length ? `${nf(clientes)} clientes` : '', sin.length ? `${sin.length} sin clientes nuevos` : '',
+                   noSalieron, corre ? `${corre.hora} corriendo` : '', atras.length ? `${atras[0].hora} atrasado` : '',
+                   prox ? `próxima ${prox.hora}` : ''].filter(Boolean).join(' · ');
+      // Por qué no salió el último que no salió (el detalle de cada uno, en el ojo).
+      const porque = mal.length ? `${mal[mal.length - 1].hora}: ${mal[mal.length - 1].motivo}` : '';
+      return `<b class="${cl}">${corrieron} de ${t.length} corrieron</b><small>${esc(sub)}</small>`
+        + (porque ? `<small class="no" title="${esc(porque)}">${esc(porque)}</small>` : '') + botonReenviar(p);
+    }
+
+    function pintarKpis() {
+      const h = datos.hoy, hoy = datos.programaciones.filter(p => p.turnos.length);
+      const turnos = hoy.flatMap(p => p.turnos.map(t => ({ p, t })));
+      const cuenta = es => turnos.filter(x => es.includes(x.t.estado));
+      const ok = cuenta(['corrio', 'parcial', 'sin_clientes']), mal = cuenta(['fallo', 'no_corrio']);
+      const faltan = cuenta(['pendiente', 'atrasado', 'corriendo']);
+      const clientes = ok.reduce((s, x) => s + (['corrio', 'parcial'].includes(x.t.estado) ? x.t.total || 0 : 0), 0);
+      faltan.sort((a, b) => a.t.hora.localeCompare(b.t.hora));
+      const tarjeta = (label, valor, sub) => `<div class="kpi"><span class="kpi-label">${label}</span><p class="kpi-value">${valor}</p>${sub ? `<span class="kpi-sub">${sub}</span>` : ''}</div>`;
+      const nombres = xs => [...new Set(xs.map(x => x.p.nombre || '(sin nombre)'))].slice(0, 2).map(esc).join(' · ');
+      $('pgKpis').innerHTML =
+        tarjeta('Horario de contacto hoy', `<span class="pg-kpi-hora">${h.ventana ? `${esc(h.ventana[0])}–${esc(h.ventana[1])}` : 'Cerrado'}</span>`,
+                h.cerrado_ahora ? esc(h.cerrado_ahora) : 'Abierto ahora') +
+        tarjeta('Turnos de hoy', nf(turnos.length), `en ${nf(hoy.length)} programaciones`) +
+        tarjeta('Corrieron', nf(ok.length), ok.length ? `${nf(clientes)} clientes` : 'Todavía ninguno') +
+        tarjeta('Fallaron o no corrieron', nf(mal.length), mal.length ? nombres(mal) : 'Ninguno') +
+        tarjeta('Faltan hoy', nf(faltan.length), faltan.length ? `Próximo ${esc(faltan[0].t.hora)} · ${esc(faltan[0].p.nombre)}` : 'Nada más por hoy');
+    }
+
+    function pintarHoy() {
+      const h = datos.hoy, d = new Date(h.fecha + 'T12:00:00');
+      $('pgHoyFecha').textContent = `Hoy, ${h.nombre.toLowerCase()} ${d.getDate()} de ${MESES[d.getMonth()]}`;
+      $('pgHoySub').textContent = h.ventana ? `horario de contacto ${h.ventana[0]} a ${h.ventana[1]}` : 'hoy no se contacta';
+      const canalHoy = $('pgHoyCanal').value, pcHoy = $('pgHoyPc').value;
+      const primera = p => (p.turnos.find(t => !t.extra) || p.turnos[0]).hora;
+      const filas = datos.programaciones.filter(p => p.turnos.length && (!canalHoy || p.canal === canalHoy) && delPc(p, pcHoy))
+        .sort((a, b) => primera(a).localeCompare(primera(b)) || (a.nombre || '').localeCompare(b.nombre || ''));
+      const cuerpo = document.querySelector('#pgTablaHoy tbody');
+      cuerpo.innerHTML = filas.length ? filas.map(p => {
+        const normales = p.turnos.filter(t => !t.extra);
+        const ultima = normales[normales.length - 1];
+        const sub = p.tipo === 'vueltas' && normales.length > 1 ? `a ${esc(ultima.hora)}`
+          : p.tipo !== 'una_vez' && p.hora && normales[0] && p.hora !== normales[0].hora ? `era ${esc(p.hora)}: al abrir` : esc(TIPOS[p.tipo] || '');
+        return `<tr>
+          <td><div class="pg-hora">${esc(primera(p))}</div><span class="pg-sub">${sub}</span></td>
+          <td>${celdaProgramacion(p)}</td>
+          <td><div class="pg-turnos">${chips(p)}</div></td>
+          <td class="pg-ejec">${ejecutoHoy(p)}</td>
+          <td>${estado(p.estado, p)}${proximaHtml(p)}${pedidoHtml(p)}</td>
+          <td>${acciones(p)}</td>
+        </tr>`;
+      }).join('') : `<tr><td colspan="6" class="pg-vacio"><i class="fas fa-mug-hot"></i>${canalHoy ? 'Ese canal no tiene' : 'No hay'} programaciones para hoy${h.ventana ? '' : ': hoy no se contacta'}.</td></tr>`;
+
+      const noCorren = datos.programaciones.filter(p => p.activa && !p.turnos.length && p.hoy_motivo && (!canalHoy || p.canal === canalHoy) && delPc(p, pcHoy));
+      const caja = $('pgNoCorren');
+      caja.hidden = !noCorren.length;
+      caja.innerHTML = noCorren.length ? `<h4>Activas que hoy no corren (${noCorren.length})</h4><ul>${noCorren.map(p =>
+        `<li><button type="button" data-ver="${esc(clave(p))}">${esc(p.nombre || '(sin nombre)')}</button>
+           <span class="pg-muted">· ${esc((CANALES[p.canal] || [])[1] || p.canal)} ·</span> ${esc(p.hoy_motivo)}</li>`).join('')}</ul>` : '';
+    }
+
+    const conProblema = p => (p.dias || []).some(d => ['fallo', 'no_corrio'].includes(d.estado))
+      || (p.ejecuciones || []).some(e => ['fallo', 'no_corrio'].includes(e.resultado));
+
+    function filtradas() {
+      const c = $('pgCanal').value, est = $('pgEstado').value, ej = $('pgEjecucion').value, pc = $('pgPc').value;
+      const q = $('pgBuscar').value.trim().toLowerCase();
+      return datos.programaciones.filter(p => {
+        if (c && p.canal !== c) return false;
+        if (!delPc(p, pc)) return false;
+        if (est === 'recientes' && !p.reciente) return false;
+        if (est === 'activas' && !p.activa) return false;
+        if (est === 'terminadas' && p.activa) return false;
+        if (est === 'problema' && !conProblema(p)) return false;
+        if (ej === 'si' && !p.ejecuciones.length) return false;
+        if (ej === 'no' && p.ejecuciones.length) return false;
+        if (q && ![p.nombre, p.mensaje, p.consulta, p.usuario, p.destino, p.copia, '#' + p.id].some(v => String(v || '').toLowerCase().includes(q))) return false;
+        return true;
+      }).sort((a, b) => (b.activa - a.activa) || String(b.ultima || b.creada).localeCompare(String(a.ultima || a.creada)));
+    }
+
+    function diasHtml(p) {
+      if (p.tipo === 'una_vez') {
+        const e = p.ejecuciones[0];
+        return e ? res(e.resultado) : p.turnos.length ? res(p.turnos[0].estado) : `<span class="pg-muted">${p.proxima ? 'Aún no le toca' : '—'}</span>`;
+      }
+      const n = Math.min(14, datos.dias);
+      const ds = (p.dias || []).slice(0, n).reverse();
+      if (!ds.length) return '<span class="pg-muted">—</span>';
+      return `<span class="pg-dias">${ds.map(d => `<span class="${esc(d.estado)}" title="${esc(diaCorto(d.dia))} · ${esc((RES[d.estado] || [])[1] || d.estado)}${d.motivo ? ': ' + esc(d.motivo) : ''}"></span>`).join('')}</span>`;
+    }
+
+    function ultimaHtml(p) {
+      const e = p.ejecuciones[0];
+      if (e) {
+        const frases = { corrio: ['si', 'Sí'], parcial: ['si', 'Parcial'], sin_clientes: ['neutro', 'Sin clientes'], fallo: ['no', 'Falló'], no_corrio: ['no', 'No corrió'] };
+        const [cl, txt] = frases[e.resultado] || ['neutro', e.estado];
+        const sub = ['corrio', 'parcial'].includes(e.resultado) ? `${nf(e.total)} clientes${e.campana ? ' · ' + e.campana : ''}` : (e.motivo || e.error || e.campana);
+        return `<b class="${cl}">${txt}</b><span class="cuando">${fecha(e.fecha)}</span>${sub ? `<small title="${esc(sub)}">${esc(sub)}</small>` : ''}`;
+      }
+      if (p.ultima) return `<b class="neutro">Sí</b><span class="cuando">${fecha(p.ultima)}</span>${p.total != null ? `<small>${nf(p.total)} clientes</small>` : ''}`;
+      return `<b class="neutro">Nunca</b>${p.proxima ? `<small>Próxima: ${fecha(p.proxima)}</small>` : ''}`;
+    }
+
+    function pintarHistorial() {
+      const filas = filtradas(), todas = datos.programaciones.length;
+      const ocultas = $('pgEstado').value === 'recientes' ? datos.programaciones.filter(p => !p.reciente).length : 0;
+      $('pgDiasCab').textContent = `Últimos ${Math.min(14, datos.dias)} días`;
+      $('pgHistSub').textContent = `periodo: desde el ${fecha(datos.desde)}`;
+      $('pgCuenta').innerHTML = `Mostrando <b>${nf(filas.length)}</b> de ${nf(todas)} programaciones`
+        + (ocultas ? ` · ${nf(ocultas)} viejas terminadas ocultas (elige «Todas» para verlas)` : '')
+        + ` · actualizado ${esc(datos.ahora.slice(11, 16))}`;
+      const cuerpo = document.querySelector('#pgTabla tbody');
+      cuerpo.innerHTML = filas.length ? filas.map(p => `<tr>
+          <td>${celdaProgramacion(p)}</td>
+          <td><div class="pg-cuando" title="${esc(p.cuando)}">${esc(p.horario || p.cuando)}</div>${p.vigencia ? `<span class="pg-sub">${esc(p.vigencia)}</span>` : ''}</td>
+          <td>${diasHtml(p)}</td>
+          <td class="pg-ejec">${ultimaHtml(p)}</td>
+          <td>${estado(p.estado, p)}${proximaHtml(p)}${pedidoHtml(p)}</td>
+          <td>${acciones(p)}</td>
+        </tr>`).join('')
+        : '<tr><td colspan="6" class="pg-vacio"><i class="fas fa-inbox"></i>No hay programaciones con esos filtros.</td></tr>';
+    }
+
+    // Cada PC con su último reporte; los filtros de PC solo aparecen si hay más de uno.
+    function pintarCopias() {
+      const copias = datos.copias || [];
+      const caja = $('pgCopias');
+      caja.hidden = copias.length < 2;
+      caja.innerHTML = '<b><i class="fas fa-desktop"></i> PCs con Omnic:</b> ' + copias.map(c =>
+        `<span class="pg-copia ${c.sin_reportar ? 'sin-reportar' : ''}" title="${c.sin_reportar ? 'No reporta: si Omnic está apagado allí, sus programaciones no corren' : 'Reporta cada minuto'}">`
+        + `${esc(c.copia)}${c.propia ? ' (este)' : c.actualizado ? ` · ${fecha(c.actualizado)}` : ''}</span>`).join('');
+      ['pgHoyPc', 'pgPc'].forEach(id => {
+        const sel = $(id), valor = sel.value;
+        sel.hidden = copias.length < 2;
+        sel.innerHTML = '<option value="">Todos los PC</option>' + copias.map(c =>
+          `<option value="${c.propia ? '_este' : esc(c.copia)}">${esc(c.copia)}${c.propia ? ' (este)' : ''}</option>`).join('');
+        sel.value = [...sel.options].some(o => o.value === valor) ? valor : '';
+      });
+    }
+
+    function pintar() {
+      if (!datos) return;
+      pintarCopias();
+      pintarKpis();
+      pintarHoy();
+      pintarHistorial();
+    }
+
+    async function cargar() {
+      const boton = $('pgActualizar');
+      boton.disabled = true;
+      try {
+        datos = await leerJson(await fetch('/api/programaciones/general?dias=' + $('pgDias').value));
+        const avisos = $('pgAvisos');
+        avisos.hidden = !datos.avisos.length;
+        avisos.textContent = datos.avisos.join(' · ');
+        pintar();
+        if (pedida) { abrir(pedida); pedida = null; }
+        const abierta = $('pgDetalle').dataset.clave;
+        if (abierta && $('pgDetalle').classList.contains('activo')) abrir(abierta);
+      } catch (err) {
+        ['#pgTablaHoy tbody', '#pgTabla tbody'].forEach(s => {
+          document.querySelector(s).innerHTML = `<tr><td colspan="6" class="pg-vacio"><i class="fas fa-triangle-exclamation"></i>${esc(err.message)}</td></tr>`;
+        });
+        showToast(err.message, 'danger');
+      } finally {
+        boton.disabled = false;
+      }
+    }
+
+    // ── Detalle de una programación ──
+    const fondo = $('pgDetalle');
+    function tablaTurnos(p) {
+      const pend = p.turnos.filter(t => t.estado === 'pendiente');
+      const juntar = p.turnos.length > 8 && pend.length >= 3;
+      const filas = juntar ? p.turnos.filter(t => t.estado !== 'pendiente') : p.turnos;
+      const resto = juntar ? `<tr><td class="pg-fecha"><b>${esc(pend[0].hora)}–${esc(pend[pend.length - 1].hora)}</b></td><td>${res('pendiente')}</td><td></td>
+          <td class="pg-motivo">${pend.length} vueltas que faltan hoy: ${esc(pend.map(t => t.hora).join(', '))}.</td></tr>` : '';
+      return `<div class="tbl-wrap"><table class="table pg-mini"><thead><tr><th>Turno</th><th>Resultado</th><th class="pg-num">Clientes</th><th>Detalle</th></tr></thead><tbody>
+        ${filas.map(t => `<tr><td class="pg-fecha"><b>${esc(t.hora)}</b>${horaDe(p, t) && horaDe(p, t) !== t.hora ? ` <span class="pg-muted">(corrió ${esc(horaDe(p, t))})</span>` : ''}</td>
+          <td>${res(t.estado)}</td><td class="pg-num">${['corrio', 'parcial'].includes(t.estado) ? nf(t.total) : ''}</td>
+          <td class="pg-motivo">${esc(t.motivo)}</td></tr>`).join('')}${resto}</tbody></table></div>`;
+    }
+
+    function abrir(cl) {
+      const p = datos?.programaciones.find(x => clave(x) === cl);
+      if (!p) return;
+      fondo.dataset.clave = cl;
+      const nombreCanal = (CANALES[p.canal] || [])[1] || p.canal;
+      $('pgDetLinea').innerHTML = `${canal(p.canal)} ${estado(p.estado, p)} ${pcDe(p)} <span class="pg-muted">${esc(etiquetaId(p))} · ${esc(TIPOS[p.tipo] || p.tipo)}</span>`;
+      $('pgDetTitulo').textContent = p.nombre || '(sin nombre)';
+      $('pgDetSub').textContent = p.destino;
+
+      const botones = [];
+      if (!p.propia) botones.push(`<span class="pg-muted" style="font-size: var(--fs-sm); align-self: center;"><i class="fas fa-desktop"></i> Corre en <b>${esc(p.copia)}</b>`
+        + `${p.reportado ? ` (reportó ${fecha(p.reportado)})` : ''}: `
+        + (p.remota ? 'lo que cambies aquí se le envía y ese PC lo aplica en menos de un minuto.</span>'
+                    : 'ese PC tiene una versión de Omnic que todavía no recibe cambios desde otro PC (que actualice y reinicie); mientras tanto se cambia allá.</span>'));
+      if (p.reenviar) botones.push(botonReenviar(p).replace(' pg-reenviar"', '"'));
+      if (ES_ADMIN && p.editar) botones.push(`<a class="btn btn-sm btn-primary" href="${esc(p.editar)}"><i class="fas fa-pen"></i> Editar</a>`);
+      if (ES_ADMIN) (p.acciones || []).forEach((a, i) => botones.push(
+        `<button type="button" class="btn btn-sm ${a.peligro ? 'btn-outline-danger' : 'btn-outline-secondary'}" data-accion="${i}" data-clave="${esc(clave(p))}">
+           <i class="fas ${ICONOS_ACCION[a.accion] || 'fa-bolt'}"></i> ${esc(a.texto)}</button>`));
+      if (p.enlace) botones.push(`<a class="btn btn-sm btn-outline-secondary" href="${esc(p.enlace)}"><i class="fas fa-arrow-up-right-from-square"></i> Abrir ${esc(nombreCanal)} › Programaciones</a>`);
+      if (p.propia && !p.editar && ES_ADMIN) botones.push(`<span class="pg-muted" style="font-size: var(--fs-xs); align-self: center;">${p.canal === 'email'
+        ? 'El email programado no se edita: cancélalo y vuelve a programarlo en Email › Enviar.'
+        : 'Está cargando ahora: se edita o se elimina cuando termine.'}</span>`);
+      $('pgDetBarra').innerHTML = botones.join('');
+
+      const ejes = p.ejecuciones || [];
+      const dato = (b, v) => `<div><b>${b}</b>${v || '<span class="pg-muted">—</span>'}</div>`;
+      let html = '';
+      if (p.turnos.length) html += `<div><h4 class="pg-bloque">Hoy</h4>${tablaTurnos(p)}</div>`;
+      else if (p.hoy_motivo) html += `<div class="pg-avisos" style="margin: 0;"><b>Hoy no corre:</b> ${esc(p.hoy_motivo)}</div>`;
+      html += `<div class="pg-datos">
+          ${dato('Horario', esc(p.horario || p.cuando))}
+          ${dato('Vigencia', esc(p.vigencia))}
+          ${dato('Próxima', p.proxima ? fecha(p.proxima) : '')}
+          ${dato('Última ejecución', p.ultima ? fecha(p.ultima) + (p.total != null ? ` · ${nf(p.total)} clientes` : '') : '')}
+          ${dato('Creada', (p.creada ? fecha(p.creada) : '') + (p.usuario ? ' · ' + esc(p.usuario) : ''))}
+          ${dato('Destino', esc(p.destino))}
+        </div>`;
+      if (p.ultimo_error) html += `<div class="pg-error"><b>Último error:</b> ${esc(p.ultimo_error)}</div>`;
+      if (p.mensaje && ['sms', 'email'].includes(p.canal)) html += `<div><h4 class="pg-bloque">${p.canal === 'sms' ? 'Mensaje' : 'Asunto'}</h4><p class="pg-texto">${esc(p.mensaje)}</p></div>`;
+      if ((p.dias || []).length) {
+        html += `<div><h4 class="pg-bloque">Día a día (${p.dias.length} días)</h4><div class="tbl-wrap"><table class="table pg-mini">
+          <thead><tr><th>Día</th><th>Resultado</th><th>Detalle</th></tr></thead><tbody>
+          ${p.dias.map(d => {
+            const es = d.ejecuciones.map(i => ejes[i]).filter(Boolean);
+            const det = es.length ? es.map(e => `<span class="pg-fecha">${esc(e.fecha.slice(11, 16))}</span> · ${res(e.resultado)} `
+              + (['corrio', 'parcial'].includes(e.resultado) ? `${nf(e.total)} clientes` : '')
+              + (e.campana ? ` · ${esc(e.campana)}` : '') + (e.motivo || e.error ? ` · <span class="pg-motivo">${esc(e.motivo || e.error)}</span>` : '')).join('<br>')
+              : `<span class="pg-motivo">${esc(d.motivo)}</span>`;
+            return `<tr><td class="pg-fecha">${esc(diaCorto(d.dia))}</td><td>${res(d.estado)}</td><td>${det}</td></tr>`;
+          }).join('')}</tbody></table></div></div>`;
+      }
+      html += `<div><h4 class="pg-bloque">Ejecuciones desde el ${fecha(datos.desde)} (${ejes.length}${ejes.length >= 300 ? ', las últimas 300' : ''})</h4>`;
+      html += ejes.length ? `<div class="tbl-wrap"><table class="table pg-mini">
+          <thead><tr><th>Fecha</th><th>Resultado</th><th class="pg-num">Clientes</th><th>Detalle de clientes</th><th>Campaña</th><th>Duración</th><th>Motivo o error</th></tr></thead><tbody>
+          ${ejes.map(e => `<tr><td class="pg-fecha">${fecha(e.fecha)}</td><td>${res(e.resultado)}</td><td class="pg-num">${nf(e.total)}</td>
+            <td>${esc(Object.entries(e.clientes || {}).filter(([, v]) => v !== null).map(([k, v]) => `${k} ${nf(v)}`).join(' · '))}</td>
+            <td>${esc(e.campana)}</td><td class="pg-fecha">${e.duracion != null ? esc(e.duracion.toFixed(1)) + ' s' : ''}</td>
+            <td class="pg-motivo">${esc(e.motivo || e.error)}</td></tr>`).join('')}</tbody></table></div>`
+        : `<p class="pg-muted" style="margin: 0;">Sin ejecuciones en el periodo${p.tipo === 'una_vez' && p.proxima ? ': todavía no le toca.' : '.'}</p>`;
+      html += '</div>';
+      if ((p.ordenes || []).length) {
+        html += `<div><h4 class="pg-bloque">Cambios pedidos entre PCs</h4><div class="tbl-wrap"><table class="table pg-mini">
+          <thead><tr><th>Pedido</th><th>Acción</th><th>Quién</th><th>Resultado</th><th>Detalle</th></tr></thead><tbody>
+          ${p.ordenes.map(o => `<tr><td class="pg-fecha">${fecha(o.pedido_en)}</td><td>${esc(ACCION_TEXTO[o.accion] || o.accion)}</td>
+            <td>${esc(o.pedido_por)}<span class="pg-sub">desde ${esc(o.desde_copia)}</span></td>
+            <td><span class="pg-pedido ${o.estado === 'pendiente' ? 'espera' : o.estado === 'hecha' ? 'ok' : 'no'}">${esc(ORDEN_ESTADO[o.estado] || o.estado)}</span>${o.aplicada_en ? `<span class="pg-sub">${fecha(o.aplicada_en)}</span>` : ''}</td>
+            <td class="pg-motivo">${esc(o.mensaje)}</td></tr>`).join('')}</tbody></table></div></div>`;
+      }
+      html += `<div><h4 class="pg-bloque">Consulta <button type="button" class="btn btn-link btn-sm p-0" id="pgCopiar"><i class="fas fa-copy"></i> Copiar</button></h4>
+        ${p.consulta ? `<pre class="pg-sql">${esc(p.consulta)}</pre>` : '<p class="pg-muted" style="margin: 0;">Sin consulta.</p>'}</div>`;
+      $('pgDetCuerpo').innerHTML = html;
+      $('pgCopiar')?.addEventListener('click', () => {
+        navigator.clipboard?.writeText(p.consulta || '').then(() => showToast('Consulta copiada.', 'success'),
+                                                               () => showToast('No se pudo copiar.', 'warning'));
+      });
+      if (!fondo.classList.contains('activo')) {
+        fondo.classList.add('activo');
+        $('pgDetCerrar').focus();
+      }
+    }
+
+    // Pausar, Cancelar, Eliminar…: en el detalle y la papelera de cada fila.
+    document.addEventListener('click', async e => {
+      const b = e.target.closest('button[data-accion]');
+      const p = b && datos?.programaciones.find(x => clave(x) === b.dataset.clave);
+      if (!b || !p) return;
+      const a = p.acciones[+b.dataset.accion];
+      if (!a || !window.confirm(a.pregunta + (p.propia ? '' : `\n\nCorre en ${p.copia}: se le envía y ese PC lo aplica en menos de un minuto.`))) return;
+      b.disabled = true;
+      try {
+        // Las de otro PC se le piden como orden (programaciones_remoto.py); las de este, directo.
+        const d = await leerJson(p.propia ? await fetch(a.url, { method: a.metodo || 'POST' })
+          : await pedirRemoto(p, a.accion));
+        showToast(d.message || `${a.texto}: listo.`, 'success');
+        if (p.propia && a.accion === 'eliminar' && fondo.dataset.clave === b.dataset.clave) cerrar();   // ya no está en la lista
+        await cargar();
+      } catch (err) {
+        showToast(err.message, 'danger');
+      } finally {
+        b.disabled = false;
+      }
+    });
+
+    // Reenviar (en «¿Se ejecutó hoy?» y en el detalle): corre ya lo que no salió hoy.
+    document.addEventListener('click', async e => {
+      const b = e.target.closest('button[data-reenviar]');
+      const p = b && datos?.programaciones.find(x => clave(x) === b.dataset.reenviar);
+      if (!p || !p.reenviar) return;
+      const r = p.reenviar, turnos = r.turnos.join(', ');
+      const destino = p.canal === 'marcador' ? 'carga en EstaQ' : 'envía';
+      const quienes = r.vueltas ? ' solo a los clientes que hoy no recibieron por esta programación'
+        : ' (los que ya recibieron hoy se excluyen solos)';
+      if (!window.confirm(`¿Reenviar lo que no salió a las ${turnos} en «${p.nombre || '(sin nombre)'}»?\n\n`
+        + `Vuelve a correr la consulta ahora y ${destino}${p.canal === 'marcador' && !r.vueltas ? '' : quienes}.`
+        + (p.propia ? '' : `\n\nCorre en ${p.copia}: se le envía y ese PC lo reenvía en menos de un minuto.`))) return;
+      b.disabled = true;
+      try {
+        const d = await leerJson(p.propia ? await fetch(r.url, { method: 'POST' }) : await pedirRemoto(p, 'reenviar'));
+        showToast(d.message || 'Reenviando.', 'success');
+        setTimeout(cargar, 5000);   // arranca a los 3 s: se ve «Corriendo» y luego el resultado
+      } catch (err) {
+        showToast(err.message, 'danger');
+        b.disabled = false;
+      }
+    });
+
+    // Pedido a otro PC: lo aplica ese PC con sus propias reglas (en menos de un minuto si está prendido).
+    function pedirRemoto(p, accion) {
+      return fetch('/api/programaciones/remoto/accion', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ copia: p.copia, canal: p.canal, id: p.id, accion })
+      });
+    }
+
+    const cerrar = () => fondo.classList.remove('activo');
+    $('pgDetCerrar').addEventListener('click', cerrar);
+    fondo.addEventListener('click', e => { if (e.target === fondo) cerrar(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrar(); });
+    document.addEventListener('click', e => {
+      const b = e.target.closest('[data-ver]');
+      if (b && !fondo.contains(b)) abrir(b.dataset.ver);
+    });
+
+    ['pgCanal', 'pgEstado', 'pgEjecucion', 'pgPc'].forEach(id => $(id).addEventListener('change', pintarHistorial));
+    ['pgHoyCanal', 'pgHoyPc'].forEach(id => $(id).addEventListener('change', pintarHoy));
+    $('pgBuscar').addEventListener('input', pintarHistorial);
+    $('pgDias').addEventListener('change', cargar);
+    $('pgActualizar').addEventListener('click', cargar);
+    cargar();
+    setInterval(cargar, 2 * 60 * 1000);
+    return;
+  }
+
+  // ───────────────────────── Horarios ─────────────────────────
+  let horario = null;
+  const LEGAL = { 0: ['07:00', '19:00'], 1: ['07:00', '19:00'], 2: ['07:00', '19:00'], 3: ['07:00', '19:00'], 4: ['07:00', '19:00'], 5: ['08:00', '15:00'] };
+  const rango = v => v ? `${v[0]}–${v[1]}` : 'Cerrado';
+  const quien = d => d && d.usuario ? `${esc(d.usuario)}<br>${esc(d.actualizado)}${d.nota ? ' · ' + esc(d.nota) : ''}` : '<span class="pg-muted">—</span>';
+
+  function motivoAjuste(diaSemana, ini, fin, cerrado) {
+    const legal = LEGAL[diaSemana];
+    if (!legal) return 'Los domingos no se carga.';
+    if (cerrado) return '';
+    if (!ini || !fin) return 'Pon la hora de inicio y la de fin.';
+    if (fin <= ini) return 'La hora de fin debe ser después de la de inicio.';
+    if (ini < legal[0] || fin > legal[1]) return `Ese día solo se puede contactar de ${legal[0]} a ${legal[1]} (máximo legal): se puede acortar, nunca ampliar.`;
+    return '';
+  }
+
+  async function guardar(cambios, pregunta) {
+    if (!ES_ADMIN) { showToast('Solo un Admin cambia el horario de contacto.', 'warning'); return false; }
+    if (!window.confirm(pregunta + '\n\nAplica a todas las copias de Omnic y a todos los canales.')) return false;
+    try {
+      const d = await leerJson(await fetch('/api/horario-contacto', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cambios })
+      }));
+      showToast(d.message, 'success');
+      await cargar();
+      return true;
+    } catch (err) {
+      showToast(err.message, 'danger');
+      return false;
+    }
+  }
+
+  function pintar() {
+    const h = horario, hoy = h.proximos[0];
+    const tarjeta = (label, valor, sub) => `<div class="kpi"><span class="kpi-label">${label}</span><p class="kpi-value">${valor}</p>${sub ? `<span class="kpi-sub">${sub}</span>` : ''}</div>`;
+    document.getElementById('hrHoy').innerHTML =
+      tarjeta(`Hoy, ${esc(hoy.nombre)}`, esc(rango(hoy.efectiva)), hoy.motivo ? esc(hoy.motivo) : hoy.origen && hoy.origen !== 'legal' ? 'Ajustado en Omnic' : 'Máximo legal') +
+      tarjeta('Ahora', h.ahora.motivo ? 'Cerrado' : 'Abierto', h.ahora.motivo ? esc(h.ahora.motivo) : `Cierra a las ${esc((h.ahora.ventana || [])[1] || '')}: se detiene Wolkvox y se pausa EstaQ`) +
+      tarjeta('Días ajustados', String(h.semana.filter(d => d.ajustado).length + h.fechas.filter(f => !f.pasada).length),
+              h.leido ? `Leído de BigQuery a las ${esc(h.leido.slice(11, 16))}` : 'Aún no se ha leído: vale el máximo legal');
+    const aviso = document.getElementById('hrAviso');
+    aviso.hidden = !h.aviso;
+    aviso.textContent = h.aviso || '';
+
+    document.querySelector('#hrSemana tbody').innerHTML = h.semana.map(d => {
+      if (!d.legal) return `<tr><td><b>${esc(d.nombre)}</b></td><td>No se contacta</td><td class="pg-muted">—</td><td>Cerrado</td><td class="hr-quien">—</td><td class="acciones-fila"></td></tr>`;
+      const v = d.propia || d.legal;
+      const dis = ES_ADMIN ? '' : 'disabled';
+      return `<tr data-dia="${d.dia}">
+        <td><b>${esc(d.nombre)}</b></td>
+        <td>${esc(rango(d.legal))}</td>
+        <td><span class="hr-horas">
+          <input type="time" class="form-control form-control-sm" data-c="ini" value="${esc(v[0])}" min="${esc(d.legal[0])}" max="${esc(d.legal[1])}" aria-label="Desde, ${esc(d.nombre)}" ${dis}>
+          a <input type="time" class="form-control form-control-sm" data-c="fin" value="${esc(v[1])}" min="${esc(d.legal[0])}" max="${esc(d.legal[1])}" aria-label="Hasta, ${esc(d.nombre)}" ${dis}>
+          <label><input type="checkbox" data-c="cerrado" ${d.cerrado ? 'checked' : ''} ${dis}> Cerrado</label></span></td>
+        <td class="${d.ajustado ? 'hr-ajustado' : ''}">${esc(rango(d.efectiva))}${d.ajustado ? '' : ' <span class="pg-muted">(legal)</span>'}</td>
+        <td class="hr-quien">${d.ajustado ? quien(d) : '<span class="pg-muted">Sin ajuste</span>'}</td>
+        <td class="acciones-fila"><button type="button" class="btn btn-primary btn-sm" data-a="guardar">Guardar</button>
+          ${d.ajustado ? '<button type="button" class="btn btn-outline-secondary btn-sm" data-a="legal" title="Quitar el ajuste: vuelve al máximo legal">Volver al legal</button>' : ''}</td>
+      </tr>`;
+    }).join('');
+
+    document.querySelector('#hrFechas tbody').innerHTML = h.fechas.length ? h.fechas.map(f => `<tr data-fecha="${esc(f.fecha)}">
+        <td><b>${esc(f.fecha)}</b> <span class="pg-muted">${esc(f.nombre)}</span>${f.pasada ? ' <span class="pg-muted">(pasó)</span>' : ''}</td>
+        <td class="hr-ajustado">${f.cerrado ? 'Cerrado' : esc(rango(f.efectiva))}</td>
+        <td>${esc(rango(f.legal))}</td>
+        <td>${esc(f.nota || '')}</td>
+        <td class="hr-quien">${esc(f.usuario || '')}<br>${esc(f.actualizado || '')}</td>
+        <td class="acciones-fila">${f.pasada ? '' : '<button type="button" class="btn btn-outline-secondary btn-sm" data-a="quitar">Quitar</button>'}</td>
+      </tr>`).join('') : '<tr><td colspan="6" class="pg-muted">Sin fechas puntuales.</td></tr>';
+
+    document.getElementById('hrProximos').innerHTML = h.proximos.map(d => {
+      const ajustado = d.origen && d.origen !== 'legal';
+      return `<div class="hr-dia ${d.efectiva ? '' : 'cerrado'} ${ajustado ? 'ajustado' : ''}" title="${ajustado ? (d.origen === 'fecha' ? 'Fecha puntual' : 'Ajuste del día de la semana') : d.motivo || 'Máximo legal'}">
+        <b>${esc(d.nombre)} ${esc(d.fecha.slice(8, 10))}/${esc(d.fecha.slice(5, 7))}</b>${d.efectiva ? esc(rango(d.efectiva)) : esc(d.motivo || 'Cerrado')}</div>`;
+    }).join('');
+
+    const nombreClave = c => c.startsWith('dia:') ? (['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'][+c.slice(4)] || c) : c.slice(6);
+    document.querySelector('#hrHistorial tbody').innerHTML = h.historial.length ? h.historial.map(r => `<tr>
+        <td>${esc(r.actualizado)}</td><td>${esc(r.usuario || '')}</td><td>${esc(nombreClave(r.clave))}</td>
+        <td>${r.quitado ? 'Volvió al máximo legal' : r.cerrado ? 'Cerrado' : esc(`${r.inicio}–${r.fin}`)}</td><td>${esc(r.nota || '')}</td></tr>`).join('')
+      : '<tr><td colspan="5" class="pg-muted">Todavía no hay cambios: vale el máximo legal.</td></tr>';
+  }
+
+  document.getElementById('hrSemana').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-a]'), tr = e.target.closest('tr[data-dia]');
+    if (!b || !tr) return;
+    const dia = +tr.dataset.dia, nombre = horario.semana[dia].nombre;
+    if (b.dataset.a === 'legal') {
+      await guardar([{ tipo: 'dia', dia, quitar: true }], `¿Volver al máximo legal los ${nombre}?`);
+      return;
+    }
+    const ini = tr.querySelector('[data-c=ini]').value, fin = tr.querySelector('[data-c=fin]').value;
+    const cerrado = tr.querySelector('[data-c=cerrado]').checked;
+    const problema = motivoAjuste(dia, ini, fin, cerrado);
+    if (problema) { showToast(`${nombre}: ${problema}`, 'warning'); return; }
+    await guardar([{ tipo: 'dia', dia, inicio: ini, fin, cerrado }],
+      cerrado ? `¿Cerrar todos los ${nombre}? Ese día no corre ninguna programación ni carga.` : `¿Los ${nombre} de ${ini} a ${fin}?`);
+  });
+
+  document.getElementById('hrFechaCerrado').addEventListener('change', e => {
+    document.getElementById('hrFechaIni').disabled = e.target.checked;
+    document.getElementById('hrFechaFin').disabled = e.target.checked;
+  });
+  document.getElementById('hrFechaAgregar').addEventListener('click', async () => {
+    const fecha = document.getElementById('hrFecha').value, ini = document.getElementById('hrFechaIni').value;
+    const fin = document.getElementById('hrFechaFin').value, cerrado = document.getElementById('hrFechaCerrado').checked;
+    const nota = document.getElementById('hrFechaNota').value.trim();
+    if (!fecha) { showToast('Elige la fecha.', 'warning'); return; }
+    if (fecha < hoyIso()) { showToast('Esa fecha ya pasó.', 'warning'); return; }
+    const diaSemana = (new Date(fecha + 'T12:00:00').getDay() + 6) % 7;
+    const problema = motivoAjuste(diaSemana, ini, fin, cerrado);
+    if (problema) { showToast(problema, 'warning'); return; }
+    const ok = await guardar([{ tipo: 'fecha', fecha, inicio: ini, fin, cerrado, nota }],
+      cerrado ? `¿Cerrar el ${fecha}? Ese día no corre ninguna programación ni carga.` : `¿El ${fecha} de ${ini} a ${fin}?`);
+    if (ok) ['hrFecha', 'hrFechaIni', 'hrFechaFin', 'hrFechaNota'].forEach(id => { document.getElementById(id).value = ''; });
+  });
+  document.getElementById('hrFechas').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-a=quitar]'), tr = e.target.closest('tr[data-fecha]');
+    if (b && tr) await guardar([{ tipo: 'fecha', fecha: tr.dataset.fecha, quitar: true }], `¿Quitar el ajuste del ${tr.dataset.fecha}? Vuelve a su horario de la semana.`);
+  });
+
+  async function cargar() {
+    try {
+      horario = await leerJson(await fetch('/api/horario-contacto'));
+      pintar();
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  }
+  document.getElementById('hrFecha').min = hoyIso();
+  cargar();
+})();
+</script>
+{% endblock %}

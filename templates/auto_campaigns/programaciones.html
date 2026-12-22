@@ -1,0 +1,1063 @@
+{% extends "layouts/adminlte.html" %}
+
+{% block title %}Historial de Programaciones{% endblock %}
+
+{% block page_title %}Programaciones{% endblock %}
+{% block page_subtitle %}Lista de todas las programaciones de campañas Wolkvox{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="/auto-campaigns">Campañas</a></li>
+<li class="active">Programaciones</li>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+  :root {
+    --sms-primary: var(--primary);
+    --sms-primary-dark: var(--primary-hover);
+    --sms-primary-light: var(--primary-light);
+    --sms-success: var(--success);
+    --sms-danger: var(--danger);
+    --sms-warning: var(--warning);
+    --sms-info: var(--info);
+    --sms-text: var(--text-primary);
+    --sms-muted: var(--text-secondary);
+    --sms-border: var(--border);
+    --sms-radius: var(--r-md);
+    --sms-shadow: none;
+    --sms-transition: all 0.25s ease;
+  }
+
+
+
+  .table-card {
+    background: var(--surface);
+    border: 1px solid var(--sms-border);
+    border-radius: var(--sms-radius);
+    box-shadow: var(--sms-shadow);
+    overflow: hidden;
+  }
+  .table-card .card-header {
+    padding: 18px 24px;
+    border-bottom: 1px solid var(--sms-border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    background: var(--surface);
+  }
+  .table-card .card-header h3 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--sms-text);
+  }
+  .table-card .card-header h3 i {
+    color: var(--sms-primary);
+    margin-right: 8px;
+  }
+  .table-card .card-body {
+    padding: 0;
+    overflow-x: auto;
+  }
+  .table-card .table { min-width: 1000px; }
+  .table-card .table td.col-acciones { min-width: 330px; }
+
+  /* Badges */
+
+  /* Botones */
+
+  /* Filtros */
+  .filter-bar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .filter-bar select {
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    height: var(--control-h-sm);
+    padding: 0 var(--sp-2);
+    font-size: var(--fs-sm);
+    background: var(--surface);
+    color: var(--sms-text);
+    transition: var(--sms-transition);
+  }
+  .filter-bar select:focus {
+    border-color: var(--sms-primary);
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+
+
+  /* Estado vacío */
+  .empty-state {
+    text-align: center;
+    padding: 60px 20px;
+    color: var(--sms-muted);
+  }
+  /* Solo el ícono grande del estado vacío, no el del botón. */
+  .empty-state > i {
+    font-size: 3rem;
+    display: block;
+    margin-bottom: 16px;
+    opacity: 0.3;
+  }
+  .empty-state p {
+    font-size: 0.95rem;
+  }
+  .empty-state .btn {
+    margin-top: 12px;
+  }
+
+  /* Código */
+  code.text-primary {
+    color: var(--sms-primary);
+    background: var(--sms-primary-light);
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  /* ========== MODAL ========== */
+  .modal-overlay {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(11, 13, 16, 0.5);
+    z-index: 9998;
+    justify-content: center;
+    align-items: center;
+    animation: fadeIn 0.3s ease;
+  }
+  .modal-overlay.active {
+    display: flex;
+  }
+
+  .modal-box {
+    background: var(--surface);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-lg);
+    width: 90%;
+    max-width: 550px;
+    max-height: 90vh;
+    overflow-y: auto;
+    animation: slideUp 0.3s ease;
+    padding: 0;
+  }
+  .modal-header {
+    padding: 20px 24px;
+    border-bottom: 1px solid var(--sms-border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--surface);
+    border-radius: var(--sms-radius) var(--sms-radius) 0 0;
+  }
+  .modal-header h3 {
+    margin: 0;
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: var(--sms-text);
+  }
+  .modal-header h3 i {
+    color: var(--sms-primary);
+    margin-right: 8px;
+  }
+  .modal-close {
+    background: none;
+    border: none;
+    font-size: 1.5rem;
+    color: var(--sms-muted);
+    cursor: pointer;
+    padding: 0 8px;
+    transition: var(--sms-transition);
+  }
+  .modal-close:hover {
+    color: var(--text);
+  }
+
+  .modal-body {
+    padding: 24px;
+  }
+  .modal-body .sms-field {
+    margin-bottom: 16px;
+  }
+  .modal-body .sms-field label {
+    font-weight: 600;
+    font-size: 0.85rem;
+    color: var(--sms-text);
+    margin-bottom: 5px;
+    display: block;
+  }
+  .modal-body .sms-field label .badge-required {
+    background: var(--sms-danger);
+    color: #fff;
+    font-size: 0.6rem;
+    padding: 1px 8px;
+    border-radius: 20px;
+    margin-left: 4px;
+  }
+  .modal-body .form-control {
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    padding: 8px 12px;
+    font-size: 0.9rem;
+    color: var(--sms-text);
+    width: 100%;
+    transition: var(--sms-transition);
+  }
+  .modal-body .form-control:focus {
+    border-color: var(--sms-primary);
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+  .modal-body textarea.form-control {
+    min-height: 80px;
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    resize: vertical;
+  }
+  .modal-body .form-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .modal-body .form-row .sms-field {
+    margin-bottom: 0;
+  }
+
+  .modal-footer {
+    padding: 16px 24px;
+    border-top: 1px solid var(--sms-border);
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    background: var(--surface);
+    border-radius: 0 0 var(--sms-radius) var(--sms-radius);
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes slideUp {
+    from { transform: translateY(30px); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+
+  /* Toast */
+  #smsToastArea {
+    position: fixed;
+    top: 0.6rem;
+    right: 0.6rem;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 350px;
+    width: 100%;
+  }
+  .sms-toast {
+    background: var(--surface);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-md);
+    padding: 12px 16px;
+    border-left: 5px solid var(--sms-primary);
+    animation: slideIn 0.3s ease;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .sms-toast.success { border-left-color: var(--sms-success); }
+  .sms-toast.danger { border-left-color: var(--sms-danger); }
+  .sms-toast.warning { border-left-color: var(--sms-warning); }
+  .sms-toast.info { border-left-color: var(--sms-info); }
+  .sms-toast .icon { font-size: 1.2rem; flex-shrink: 0; margin-top: 2px; }
+  .sms-toast .content { flex: 1; font-size: 0.88rem; color: var(--sms-text); }
+  .sms-toast .close-btn {
+    background: none; border: none; font-size: 1.2rem;
+    color: var(--sms-muted); cursor: pointer; padding: 0 4px;
+  }
+  .sms-toast .close-btn:hover { color: var(--sms-text); }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(30px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  .spinner-sm {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    border: 2px solid var(--primary-100);
+    border-top-color: var(--sms-primary);
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .footer-info {
+    padding: 12px 20px;
+    background: var(--surface);
+    border-top: 1px solid var(--sms-border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 0.8rem;
+    color: var(--sms-muted);
+  }
+  .footer-info .total {
+    font-weight: 700;
+    color: var(--sms-primary);
+  }
+
+  @media (max-width: 768px) {
+    .table-card .card-header {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .filter-bar {
+      flex-wrap: wrap;
+    }
+    .filter-bar select {
+      flex: 1;
+      min-width: 120px;
+    }
+    .modal-box {
+      width: 95%;
+      margin: 10px;
+    }
+    .modal-body .form-row {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<div id="smsToastArea"></div>
+
+<!-- MODAL DE EDICIÓN -->
+<div class="modal-overlay" id="editModal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3><i class="fas fa-edit"></i> Editar Programación</h3>
+      <button class="modal-close" id="closeModal">&times;</button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="editId">
+      
+      <div class="sms-field">
+        <label>Nombre <span class="badge-required">requerido</span></label>
+        <input type="text" class="form-control" id="editNombre" placeholder="Nombre de la programación">
+      </div>
+
+      <div class="sms-field">
+        <label>Campaign ID <span class="badge-required">requerido</span></label>
+        <input type="text" class="form-control" id="editCampaignId" placeholder="Ej: 20213">
+      </div>
+
+      <div class="sms-field">
+        <label>Servidor <span class="badge-required">requerido</span></label>
+        <select class="form-control" id="editServerName">
+          <option value="">Seleccionar servidor</option>
+          {% for server in servers %}
+            <option value="{{ server.name }}">{{ server.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="sms-field">
+        <label>Consulta SQL <span class="badge-required">requerido</span></label>
+        <textarea class="form-control" id="editQuery" rows="4" placeholder="SELECT telefono, nombre FROM..."></textarea>
+      </div>
+
+      <div class="form-row">
+        <div class="sms-field">
+          <label>Fecha Programada</label>
+          <input type="datetime-local" class="form-control" id="editFechaProgramada">
+        </div>
+        <div class="sms-field">
+          <label>Hora de Terminar</label>
+          <input type="time" class="form-control" id="editHoraFin" placeholder="HH:MM">
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="sms-field">
+          <label>Tipo</label>
+          <select class="form-control" id="editTipo">
+            <option value="simple">Simple</option>
+            <option value="recurrente">Recurrente</option>
+          </select>
+        </div>
+        <div class="sms-field">
+          <label>Prefijo <span class="text-danger">*</span></label>
+          <select class="form-control" id="editPrefijo">
+            <option value="">Seleccionar prefijo</option>
+            <option value="9157">9157</option>
+            <option value="95">95</option>
+          </select>
+        </div>
+        <div class="sms-field">
+          <label>Saludo del robot</label>
+          <select class="form-control" id="editSaludo" data-saludos>
+            <option value="">Sin saludo</option>
+          </select>
+        </div>
+        <div class="sms-field">
+          <label>Duplicados del día</label>
+          <select class="form-control" id="editDuplicados">
+            <option value="1">Excluirlos</option>
+            <option value="0">Incluirlos</option>
+          </select>
+        </div>
+        <div class="sms-field">
+          <label>Al cargar</label>
+          <select class="form-control" id="editIniciar">
+            <option value="1">Iniciar la campaña</option>
+            <option value="0">Dejarla detenida</option>
+            <option value="terminar">Detenida, play al terminar otra</option>
+          </select>
+        </div>
+        <div class="sms-field edit-esperar" style="display:none;">
+          <label>Campaña a esperar <span class="text-danger">*</span></label>
+          <input class="form-control" id="editEsperarCampana" placeholder="Ej: 7982" inputmode="numeric">
+        </div>
+        <div class="sms-field edit-esperar" style="display:none;">
+          <label>Servidor de esa campaña</label>
+          <select class="form-control" id="editEsperarServidor">
+            <option value="">El mismo de la programación</option>
+            {% for server in servers %}
+              <option value="{{ server.name }}">{{ server.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="sms-field">
+          <label>Estado</label>
+          <select class="form-control" id="editEstado">
+            <option value="pendiente">Pendiente</option>
+            <option value="enviado">Enviado</option>
+            <option value="completado">Completado</option>
+            <option value="fallido">Fallido</option>
+            <option value="cancelado">Cancelado</option>
+          </select>
+        </div>
+      </div>
+      <!-- Recurrente cada N minutos (la hora de inicio es la de la recurrente) -->
+      <div class="sms-field" id="editIntervaloCampo">
+        <label>Recurrente: cada cuánto <small class="text-muted" id="editHoraInicioTxt"></small></label>
+        <input type="hidden" id="editHoraInicioRec">
+        <div id="editIntervalo"></div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" id="cancelEdit">Cancelar</button>
+      <button class="btn btn-primary" id="saveEdit">
+        <i class="fas fa-save"></i> Guardar cambios
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- TABLA -->
+<div class="prog-container">
+  <div class="table-card">
+    <div class="card-header">
+      <h3><i class="fas fa-calendar-alt"></i> Todas las programaciones</h3>
+      <div class="filter-bar">
+        <select id="filtroEstadoProg">
+          <option value="">Todos los estados</option>
+          <option value="pendiente">Pendiente</option>
+          <option value="en_curso">En curso</option>
+          <option value="enviado">Enviado</option>
+          <option value="completado">Completado</option>
+          <option value="fallido">Fallido</option>
+          <option value="cancelado">Cancelado</option>
+          <option value="bloqueado_copia">Bloqueado (copia)</option>
+        </select>
+        <select id="filtroTipoProg">
+          <option value="">Todos los tipos</option>
+          <option value="simple">Simple</option>
+          <option value="recurrente">Recurrente</option>
+        </select>
+        <button class="btn btn-outline-secondary btn-sm" id="btnRefrescarProg">
+          <i class="fas fa-sync-alt"></i> Refrescar
+        </button>
+        <a href="/auto-campaigns/programar" class="btn btn-primary btn-sm">
+          <i class="fas fa-plus"></i> Nueva
+        </a>
+      </div>
+    </div>
+    <div class="card-body" id="progListaContainer">
+      <div id="progLista">
+        <div class="text-center text-muted py-5">
+          <i class="fas fa-spinner fa-spin" style="font-size:2rem;"></i>
+          <p class="mt-3">Cargando programaciones...</p>
+        </div>
+      </div>
+    </div>
+    <div class="footer-info" id="footerInfo" style="display:none;">
+      <span><i class="fas fa-info-circle"></i> Total: <span class="total" id="totalCount">0</span> programaciones</span>
+      <span><i class="fas fa-calendar-alt"></i> Actualizado: <span id="updateTime">—</span></span>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
+<script src="{{ url_for('static', filename='omnic/programacion-remota.js') }}"></script>
+<script>
+(function() {
+  'use strict';
+
+  // ========== TOAST ==========
+  function showToast(message, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
+    const area = document.getElementById('smsToastArea');
+    const toast = document.createElement('div');
+    toast.className = 'sms-toast ' + (type || 'info');
+    const iconMap = {
+      success: 'fa-check-circle',
+      danger: 'fa-exclamation-circle',
+      warning: 'fa-exclamation-triangle',
+      info: 'fa-info-circle'
+    };
+    const icon = iconMap[type] || iconMap.info;
+    toast.innerHTML = `
+      <span class="icon"><i class="fas ${icon}"></i></span>
+      <div class="content">${message}</div>
+      <button class="close-btn" onclick="this.parentElement.remove()">&times;</button>
+    `;
+    area.appendChild(toast);
+    setTimeout(() => { if (toast.parentElement) toast.remove(); }, 5000);
+  }
+
+  // ========== MODAL ==========
+  const modal = document.getElementById('editModal');
+  const closeModalBtn = document.getElementById('closeModal');
+  const cancelEditBtn = document.getElementById('cancelEdit');
+
+  // "Al cargar" → play al terminar otra campaña
+  function escHtml(texto) {
+    return String(texto).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  }
+  function hoyIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  function mostrarEditEsperar() {
+    const ver = document.getElementById('editIniciar').value === 'terminar';
+    document.querySelectorAll('.edit-esperar').forEach(el => { el.style.display = ver ? '' : 'none'; });
+  }
+  document.getElementById('editIniciar').addEventListener('change', mostrarEditEsperar);
+
+  // Cada N minutos: solo para las recurrentes.
+  const editIntervalo = IntervaloProgramacion(document.getElementById('editIntervalo'),
+    document.getElementById('editHoraInicioRec'), { accion: 'carga' });
+  const mostrarEditIntervalo = () => {
+    document.getElementById('editIntervaloCampo').style.display =
+      document.getElementById('editTipo').value === 'recurrente' ? '' : 'none';
+  };
+  document.getElementById('editTipo').addEventListener('change', mostrarEditIntervalo);
+
+  // remota: la que se edita corre en otro PC (?editar=<id>&copia=<PC> desde Programaciones ›
+  // General): se llena con lo que ese PC subió y al guardar el cambio se le envía. Los saludos
+  // son de cada PC: el suyo se muestra y se deja igual (se cambia en ese PC).
+  let remota = false, saludosLocales = null;
+  function openModal(data, desdeOtroPC = false) {
+    remota = desdeOtroPC;
+    ProgramacionRemota.aviso(modal.querySelector('.modal-body'), data.id, remota);
+    const selSaludo = document.getElementById('editSaludo');
+    if (remota) {
+      saludosLocales = saludosLocales ?? selSaludo.innerHTML;
+      selSaludo.innerHTML = '';
+      selSaludo.appendChild(Object.assign(document.createElement('option'), {
+        value: data.saludo_id || '',
+        textContent: data.saludo_id ? `${data.saludo_nombre || 'Saludo ' + data.saludo_id} (se cambia en ${ProgramacionRemota.copia})` : 'Sin saludo'
+      }));
+    } else if (saludosLocales !== null) {
+      selSaludo.innerHTML = saludosLocales;
+      saludosLocales = null;
+    }
+    selSaludo.disabled = remota;
+    document.getElementById('editId').value = data.id;
+    document.getElementById('editNombre').value = data.nombre || '';
+    document.getElementById('editCampaignId').value = data.wolkvox_campaign_id || '';
+    document.getElementById('editServerName').value = data.server_name || '';
+    document.getElementById('editQuery').value = data.bigquery_query || '';
+    document.getElementById('editTipo').value = data.tipo_programacion || 'simple';
+    document.getElementById('editPrefijo').value = data.prefijo || '';
+    // El saludo guardado puede estar desactivado (no sale en la lista): se agrega.
+    const editSaludo = document.getElementById('editSaludo');
+    if (data.saludo_id && !editSaludo.querySelector(`option[value="${data.saludo_id}"]`)) {
+      const opcion = document.createElement('option');
+      opcion.value = data.saludo_id;
+      opcion.textContent = `${data.saludo_nombre || 'Saludo ' + data.saludo_id} (desactivado)`;
+      editSaludo.appendChild(opcion);
+    }
+    editSaludo.value = data.saludo_id || '';
+    document.getElementById('editDuplicados').value = data.excluir_duplicados === false ? '0' : '1';
+    document.getElementById('editIniciar').value =
+      data.iniciar_al_cargar !== false ? '1' : (data.esperar_campana ? 'terminar' : '0');
+    document.getElementById('editEsperarCampana').value = data.esperar_campana || '';
+    document.getElementById('editEsperarServidor').value =
+      data.esperar_servidor && data.esperar_servidor !== data.server_name ? data.esperar_servidor : '';
+    mostrarEditEsperar();
+    document.getElementById('editEstado').value = data.estado || 'pendiente';
+    
+    // Fecha programada
+    if (data.fecha_programada) {
+      // La fecha viene en hora de Colombia sin zona: se usa tal cual.
+      // (toISOString la pasaba a UTC y cada guardado corría la hora +5 h.)
+      document.getElementById('editFechaProgramada').value = String(data.fecha_programada).slice(0, 16);
+    } else {
+      document.getElementById('editFechaProgramada').value = '';
+    }
+    
+    document.getElementById('editHoraFin').value = data.hora_fin || '';
+    document.getElementById('editHoraInicioRec').value = data.hora_inicio || '';
+    document.getElementById('editHoraInicioTxt').textContent = data.hora_inicio ? `(inicio ${data.hora_inicio})` : '';
+    editIntervalo.poner(data);
+    mostrarEditIntervalo();
+
+    modal.classList.add('active');
+  }
+
+  function closeModal() {
+    modal.classList.remove('active');
+    if (remota) {   // la página vuelve a ser la de este PC
+      remota = false;
+      ProgramacionRemota.soltar();
+      ProgramacionRemota.aviso(modal.querySelector('.modal-body'), '', false);
+      const selSaludo = document.getElementById('editSaludo');
+      if (saludosLocales !== null) { selSaludo.innerHTML = saludosLocales; saludosLocales = null; }
+      selSaludo.disabled = false;
+    }
+  }
+
+  closeModalBtn.addEventListener('click', closeModal);
+  cancelEditBtn.addEventListener('click', closeModal);
+
+  // Cerrar modal al hacer clic fuera
+  modal.addEventListener('click', function(e) {
+    if (e.target === this) closeModal();
+  });
+
+  // ========== GUARDAR EDICIÓN ==========
+  document.getElementById('saveEdit').addEventListener('click', async function() {
+    const id = document.getElementById('editId').value;
+    const fechaProgramada = document.getElementById('editFechaProgramada').value;
+
+    const data = {
+      nombre: document.getElementById('editNombre').value.trim(),
+      wolkvox_campaign_id: document.getElementById('editCampaignId').value.trim(),
+      server_name: document.getElementById('editServerName').value,
+      bigquery_query: document.getElementById('editQuery').value.trim(),
+      tipo_programacion: document.getElementById('editTipo').value,
+      prefijo: document.getElementById('editPrefijo').value,
+      iniciar_al_cargar: document.getElementById('editIniciar').value === '1',
+      esperar_campana: document.getElementById('editIniciar').value === 'terminar'
+        ? document.getElementById('editEsperarCampana').value.trim() : '',
+      esperar_servidor: document.getElementById('editIniciar').value === 'terminar'
+        ? document.getElementById('editEsperarServidor').value : '',
+      saludo_id: document.getElementById('editSaludo').value || null,
+      excluir_duplicados: document.getElementById('editDuplicados').value === '1',
+      estado: document.getElementById('editEstado').value,
+      fecha_programada: fechaProgramada || null,
+      hora_fin: document.getElementById('editHoraFin').value || null
+    };
+    if (data.tipo_programacion === 'recurrente') {
+      const errorIntervalo = editIntervalo.error();
+      if (errorIntervalo) { showToast('⚠️ ' + errorIntervalo, 'warning'); return; }
+      // Con vueltas, "Hasta las" es la hora fin de la recurrente.
+      Object.assign(data, { cada_minutos: null }, editIntervalo.valores());
+    } else {
+      data.cada_minutos = null;
+    }
+
+    if (document.getElementById('editIniciar').value === 'terminar' && !/^\d+$/.test(data.esperar_campana)) {
+      showToast('⚠️ Escribe el ID de la campaña a esperar', 'warning');
+      return;
+    }
+
+    if (!data.nombre) {
+      showToast('⚠️ El nombre es obligatorio', 'warning');
+      return;
+    }
+    if (!data.wolkvox_campaign_id) {
+      showToast('⚠️ El Campaign ID es obligatorio', 'warning');
+      return;
+    }
+    if (!data.server_name) {
+      showToast('⚠️ El servidor es obligatorio', 'warning');
+      return;
+    }
+    if (!data.prefijo) {
+      showToast('⚠️ Elige el prefijo', 'warning');
+      document.getElementById('editPrefijo').focus();
+      return;
+    }
+    if (!data.bigquery_query) {
+      showToast('⚠️ La consulta SQL es obligatoria', 'warning');
+      return;
+    }
+
+    try {
+      this.disabled = true;
+      this.innerHTML = '<span class="spinner-sm"></span> Guardando...';
+
+      if (remota) {   // corre en otro PC: se le envía lo mismo que iría a este PATCH
+        const mensaje = await ProgramacionRemota.guardar('robot', id, data);
+        closeModal();
+        showToast(mensaje, 'success');
+        return;
+      }
+      const resp = await fetch(`/auto-campaigns/programaciones/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+      });
+      const result = await resp.json();
+
+      if (result.success) {
+        showToast('✅ Programación actualizada correctamente', 'success');
+        closeModal();
+        cargarProgramaciones();
+      } else {
+        showToast('❌ ' + (result.error || 'Error al actualizar'), 'danger');
+      }
+    } catch (e) {
+      showToast('❌ Error: ' + e.message, 'danger');
+    } finally {
+      this.disabled = false;
+      this.innerHTML = '<i class="fas fa-save"></i> Guardar cambios';
+    }
+  });
+
+  // ========== CARGAR PROGRAMACIONES ==========
+  // Confirmación de "Cancelar": dice si se va a tocar Wolkvox, con la misma regla
+  // que la ruta /cancelar (llego_a_cargar: si ya cargó alguna vez, detiene y limpia).
+  function mensajeConfirmarCancelacion(prog) {
+    const campana = prog.wolkvox_campaign_id || '—';
+    if (prog.llego_a_cargar) {
+      return `¿Cancelar la programación #${prog.id}?\n\n` +
+        `Esto DETENDRÁ y LIMPIARÁ la campaña ${campana} en Wolkvox ahora ` +
+        `(se borran sus registros cargados) y la programación no volverá a ejecutarse.`;
+    }
+    return `¿Cancelar la programación #${prog.id}?\n\n` +
+      `Nunca ha cargado: no se toca la campaña ${campana} en Wolkvox; ` +
+      `solo se cancela la programación para que no se ejecute.`;
+  }
+
+  async function cargarProgramaciones() {
+    const container = document.getElementById('progLista');
+    if (!container) return;
+
+    const estado = document.getElementById('filtroEstadoProg')?.value || '';
+    const tipo = document.getElementById('filtroTipoProg')?.value || '';
+
+    container.innerHTML = `
+      <div class="text-center text-muted py-5">
+        <i class="fas fa-spinner fa-spin" style="font-size:2rem;"></i>
+        <p class="mt-3">Cargando programaciones...</p>
+      </div>
+    `;
+    document.getElementById('footerInfo').style.display = 'none';
+
+    try {
+      let url = '/api/programaciones';
+      const params = new URLSearchParams();
+      if (estado) params.append('estado', estado);
+      if (tipo) params.append('tipo_programacion', tipo);
+      if (params.toString()) url += '?' + params.toString();
+
+      const resp = await fetch(url);
+      const data = await resp.json();
+
+      if (!data.success || !data.data || data.data.length === 0) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <i class="fas fa-inbox"></i>
+            <p>No hay programaciones registradas</p>
+            <a href="/auto-campaigns/programar" class="btn btn-primary btn-sm">
+              <i class="fas fa-plus"></i> Crear programación
+            </a>
+          </div>
+        `;
+        document.getElementById('footerInfo').style.display = 'none';
+        return;
+      }
+
+      document.getElementById('footerInfo').style.display = 'flex';
+      document.getElementById('totalCount').textContent = data.data.length;
+      document.getElementById('updateTime').textContent = new Date().toLocaleString('es-CO');
+
+      let html = `
+        <table class="table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Nombre</th>
+              <th>Campaign</th>
+              <th>Tipo</th>
+              <th>Fecha/Hora</th>
+              <th>Hora Fin</th>
+              <th>Últ. Ejecución</th>
+              <th>Estado</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+      `;
+
+      data.data.forEach(prog => {
+        const tipoBadge = prog.tipo_programacion === 'recurrente'
+          ? `<span class="badge badge-primary"><i class="fas fa-sync-alt"></i> Recurrente${prog.cada_minutos ? ' · vueltas' : ''}</span>`
+          : '<span class="badge badge-secondary"><i class="fas fa-clock"></i> Simple</span>';
+
+        // Cada N minutos: horario de las vueltas y cómo va hoy.
+        const fechaProg = prog.intervalo
+          ? `<small>${escHtml(prog.intervalo)}</small>${prog.hoy ? `<br><small class="text-muted">${escHtml(prog.hoy)}</small>` : ''}`
+          : prog.fecha_programada
+            ? new Date(prog.fecha_programada).toLocaleString('es-CO')
+            : (prog.hora_inicio || '—');
+
+        const horaFin = prog.hora_fin || '—';
+        const fechaEjec = prog.fecha_ejecucion 
+          ? new Date(prog.fecha_ejecucion).toLocaleString('es-CO')
+          : '—';
+
+        const estadoMap = {
+          'pendiente': '<span class="badge badge-warning"><i class="fas fa-hourglass-half"></i> Pendiente</span>',
+          'pausado': '<span class="badge badge-secondary" title="No carga hasta que la reanuden (Programaciones › General)"><i class="fas fa-pause"></i> Pausado</span>',
+          'en_curso': '<span class="badge badge-primary" title="Ya cargó en Wolkvox; se cierra en la hora de fin"><i class="fas fa-play-circle"></i> En curso</span>',
+          'bloqueado_copia': '<span class="badge badge-secondary" title="Bloqueada en la copia de prueba"><i class="fas fa-flask"></i> Bloqueado (copia)</span>',
+          'enviado': '<span class="badge badge-success"><i class="fas fa-check-circle"></i> Enviado</span>',
+          'completado': '<span class="badge badge-success"><i class="fas fa-check-double"></i> Completado</span>',
+          'fallido': '<span class="badge badge-danger"><i class="fas fa-times-circle"></i> Fallido</span>',
+          'cancelado': '<span class="badge badge-secondary"><i class="fas fa-ban"></i> Cancelado</span>'
+        };
+        // Se muestra el estado calculado (p. ej. 'en_curso'); los botones siguen usando prog.estado.
+        const estadoVisible = prog.estado_mostrado || prog.estado;
+        const estadoHtml = estadoMap[estadoVisible] || `<span class="badge badge-secondary">${estadoVisible}</span>`;
+
+        // Simples y recurrentes activas (una recurrente queda en 'enviado' tras su primera carga).
+        const puedeCancelar = ['pendiente', 'enviado'].includes(prog.estado);
+        // Una simple "en curso" (guardada como 'pendiente') tiene la campaña cargada: eliminarla
+        // no la detiene ni la limpia y se perdería el cierre en hora_fin. Primero se cancela.
+        const puedeEliminar = ['pendiente', 'completado', 'fallido', 'cancelado'].includes(prog.estado)
+          && estadoVisible !== 'en_curso';
+        const puedeReintentar = prog.estado === 'fallido';
+
+        html += `
+          <tr>
+            <td><code class="text-primary">#${prog.id}</code></td>
+            <td><strong>${prog.nombre || '—'}</strong></td>
+            <td><code>${prog.wolkvox_campaign_id || '—'}</code><br>
+              <small class="text-muted">${prog.prefijo ? 'Prefijo ' + prog.prefijo : 'Sin prefijo'}</small>
+              ${prog.saludo_nombre ? `<br><small class="text-muted" title="Saludo del robot"><i class="fas fa-comment-dots"></i> ${String(prog.saludo_nombre).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')}</small>` : ''}
+              ${prog.excluir_duplicados === false ? '<br><small class="text-warning" title="Carga también teléfonos ya cargados hoy"><i class="fas fa-clone"></i> Incluye duplicados</small>' : ''}
+              ${prog.iniciar_al_cargar === false && !prog.esperar_campana ? '<br><small class="text-warning" title="Se carga detenida: dale play con ▶"><i class="fas fa-pause-circle"></i> Carga detenida</small>' : ''}
+              ${prog.iniciar_al_cargar === false && prog.esperar_campana ? `<br><small class="text-info" title="Se carga detenida y se le da play sola cuando esa campaña termina (llamados = total)"><i class="fas fa-flag-checkered"></i> Play al terminar ${escHtml(prog.esperar_campana)}${prog.esperar_servidor && prog.esperar_servidor !== prog.server_name ? ' (' + escHtml(prog.esperar_servidor) + ')' : ''}${prog.fecha_inicio_al_terminar && prog.fecha_inicio_al_terminar.slice(0, 10) === hoyIso() ? ' · ▶ ' + prog.fecha_inicio_al_terminar.slice(11, 16) : ''}</small>` : ''}
+              ${puedeCancelar ? `<br><small class="wv-estado text-muted" data-key="${prog.server_name}|${prog.wolkvox_campaign_id}">Wolkvox: …</small>` : ''}</td>
+            <td>${tipoBadge}</td>
+            <td>${fechaProg}</td>
+            <td>${horaFin}</td>
+            <td>${fechaEjec}</td>
+            <td>${estadoHtml}</td>
+            <td class="col-acciones">
+              <div class="acciones-fila">
+                <button class="btn-accion editar-prog" data-id="${prog.id}" title="Editar programación"><i class="fas fa-pen"></i> Editar</button>
+                ${puedeCancelar ? `<button class="btn-accion iniciar-prog" data-id="${prog.id}" title="Iniciar la campaña en Wolkvox (play)"><i class="fas fa-play"></i> Iniciar</button>` : ''}
+                ${puedeReintentar ? `<button class="btn-accion reejecutar-prog" data-id="${prog.id}" title="Reintentar"><i class="fas fa-redo-alt"></i> Reintentar</button>` : ''}
+                ${puedeCancelar ? `<button class="btn-accion cancelar-prog" data-id="${prog.id}" title="Cancelar programación"><i class="fas fa-ban"></i> Cancelar</button>` : ''}
+                ${puedeCancelar || puedeEliminar ? '<span class="separador"></span>' : ''}
+                ${puedeCancelar ? `<button class="btn-accion peligro detener-prog" data-id="${prog.id}" title="Detener la campaña en Wolkvox (sin limpiar)"><i class="fas fa-stop"></i> Detener</button>` : ''}
+                ${puedeEliminar ? `<button class="btn-accion peligro eliminar-prog" data-id="${prog.id}" title="Eliminar programación"><i class="fas fa-trash"></i> Eliminar</button>` : ''}
+              </div>
+            </td>
+          </tr>
+        `;
+      });
+
+      html += `</tbody></table>`;
+      container.innerHTML = html;
+
+      // ========== EVENTOS ==========
+      // Editar (abrir modal)
+      container.querySelectorAll('.editar-prog').forEach(btn => {
+        btn.addEventListener('click', function() {
+          const id = this.dataset.id;
+          const prog = data.data.find(p => p.id == id);
+          if (prog) openModal(prog);
+        });
+      });
+
+      // Cancelar
+      container.querySelectorAll('.cancelar-prog').forEach(btn => {
+        btn.addEventListener('click', async function(e) {
+          e.stopPropagation();
+          const id = this.dataset.id;
+          const prog = data.data.find(p => p.id == id);
+          if (!prog || !confirm(mensajeConfirmarCancelacion(prog))) return;
+
+          try {
+            const resp = await fetch(`/auto-campaigns/programaciones/${id}/cancelar`, { method: 'POST' });
+            const data = await resp.json();
+            if (data.success) {
+              // El mensaje dice si la campaña se detuvo y limpió en Wolkvox (o por qué no).
+              showToast((data.aviso ? '⚠️ ' : '✅ ') + (data.message || 'Programación cancelada'),
+                        data.aviso ? 'warning' : 'success');
+              cargarProgramaciones();
+            } else {
+              showToast('❌ ' + data.error, 'danger');
+            }
+          } catch (e) {
+            showToast('❌ Error: ' + e.message, 'danger');
+          }
+        });
+      });
+
+      // Iniciar / Detener la campaña en Wolkvox
+      container.querySelectorAll('.iniciar-prog, .detener-prog').forEach(btn => {
+        btn.addEventListener('click', async function(e) {
+          e.stopPropagation();
+          const id = this.dataset.id;
+          const prog = data.data.find(p => p.id == id);
+          if (!prog) return;
+          const iniciar = this.classList.contains('iniciar-prog');
+          const pregunta = iniciar
+            ? `¿Iniciar (play) la campaña ${prog.wolkvox_campaign_id} en ${prog.server_name}?\n\nProgramación #${prog.id}: ${prog.nombre}`
+            : `¿Detener la campaña ${prog.wolkvox_campaign_id} en ${prog.server_name}?\n\nNo se limpian sus registros.`;
+          if (!confirm(pregunta)) return;
+
+          const icono = this.innerHTML;
+          try {
+            this.disabled = true;
+            this.innerHTML = '<span class="spinner-sm"></span>';
+            const resp = await fetch(`/auto-campaigns/programaciones/${id}/${iniciar ? 'iniciar' : 'detener'}`, { method: 'POST' });
+            const res = await resp.json();
+            if (res.success) {
+              showToast(iniciar ? '▶️ Campaña iniciada' : '⏹️ Campaña detenida', 'success');
+            } else {
+              showToast('❌ ' + (res.message || 'Error'), 'danger');
+            }
+          } catch (err) {
+            showToast('❌ Error: ' + err.message, 'danger');
+          } finally {
+            this.disabled = false;
+            this.innerHTML = icono;
+            // Wolkvox tarda unos segundos en reflejar el cambio.
+            setTimeout(cargarEstadoWolkvox, 5000);
+          }
+        });
+      });
+
+      cargarEstadoWolkvox();
+
+      // Eliminar
+      container.querySelectorAll('.eliminar-prog').forEach(btn => {
+        btn.addEventListener('click', async function(e) {
+          e.stopPropagation();
+          const id = this.dataset.id;
+          if (!confirm(`¿Eliminar permanentemente la programación #${id}?`)) return;
+
+          try {
+            const resp = await fetch(`/auto-campaigns/programaciones/${id}`, { method: 'DELETE' });
+            const data = await resp.json();
+            if (data.success) {
+              showToast('✅ Programación eliminada', 'success');
+              cargarProgramaciones();
+            } else {
+              showToast('❌ ' + data.error, 'danger');
+            }
+          } catch (e) {
+            showToast('❌ Error: ' + e.message, 'danger');
+          }
+        });
+      });
+
+      // Reintentar
+   
+      
+
+    } catch (e) {
+      container.innerHTML = `
+        <div class="alert alert-danger m-3" style="border-radius:8px;">
+          <i class="fas fa-exclamation-triangle"></i> Error al cargar: ${e.message}
+        </div>
+      `;
+    }
+  }
+
+  // ========== ESTADO EN WOLKVOX (en vivo) ==========
+  // Status y registros de las campañas de las programaciones activas, para ver
+  // cuándo una se queda sin registros y darle play a la siguiente.
+  async function cargarEstadoWolkvox() {
+    const celdas = document.querySelectorAll('.wv-estado');
+    if (!celdas.length) return;
+    try {
+      const resp = await fetch('/auto-campaigns/programaciones/estado-wolkvox');
+      const res = await resp.json();
+      const estados = (res && res.data) || {};
+      const nombres = { started: 'En play', stopped: 'Detenida' };
+      celdas.forEach(el => {
+        const info = estados[el.dataset.key];
+        if (!info) {
+          el.textContent = 'Wolkvox: sin dato';
+          el.className = 'wv-estado text-muted';
+          return;
+        }
+        const st = String(info.status || '').toLowerCase();
+        const registros = Number(info.records || 0);
+        el.textContent = `Wolkvox: ${nombres[st] || info.status} · ${registros.toLocaleString('es-CO')} registros`;
+        el.className = 'wv-estado ' + (st === 'started' ? (registros > 0 ? 'text-success' : 'text-danger') : 'text-muted');
+      });
+    } catch (e) {
+      celdas.forEach(el => { el.textContent = 'Wolkvox: sin dato'; });
+    }
+  }
+  setInterval(cargarEstadoWolkvox, 60000);
+
+  // ========== FILTROS ==========
+  document.getElementById('filtroEstadoProg')?.addEventListener('change', cargarProgramaciones);
+  document.getElementById('filtroTipoProg')?.addEventListener('change', cargarProgramaciones);
+  document.getElementById('btnRefrescarProg')?.addEventListener('click', cargarProgramaciones);
+
+  // ========== CARGAR AL INICIAR ==========
+  // ?editar=<id> (desde Programaciones › General): abre la edición de esa programación.
+  const editarPedida = new URLSearchParams(location.search).get('editar');
+  cargarProgramaciones().then(async () => {
+    if (!editarPedida) return;
+    if (ProgramacionRemota.activa()) {   // &copia=<PC>: la de otro PC
+      try {
+        openModal(await ProgramacionRemota.registro('robot', editarPedida), true);
+      } catch (err) {
+        showToast('❌ ' + err.message, 'danger');
+        ProgramacionRemota.soltar();
+      }
+      return;
+    }
+    const boton = document.querySelector(`.editar-prog[data-id="${CSS.escape(editarPedida)}"]`);
+    if (boton) boton.click();
+    else showToast(`La programación #${editarPedida} no está en la lista.`, 'warning');
+  });
+
+})();
+</script>
+<script src="{{ url_for('static', filename='js/saludos_select.js') }}"></script>
+{% endblock %}

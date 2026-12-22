@@ -1,0 +1,399 @@
+{% extends "layouts/adminlte.html" %}
+{# Base de las subventanas de Contacto (Diario, Gráficas, Clientes, Alertas).
+   Estilos del Tablero robots (prefijo .ct) y utilidades JS compartidas.
+   Datos: /api/contacto/* (contacto.py). #}
+
+{% block extra_css %}
+<style>
+/* Variables locales traducidas a los tokens de Omnic (static/omnic/tokens.css).
+   --s1..--s3: primeras series de la paleta de gráficas (CT.C en el JS, mismos valores). */
+.ct {
+  --ink: var(--text); --ink-2: var(--text-2); --ink-3: var(--text-3); --line: var(--border);
+  --accent: var(--primary-600); --accent-ink: var(--primary-700);
+  --s1: #007FBC; --s2: #eb6834; --s3: #1baf7a;
+  --good: var(--success-fg); --warning: var(--warning-fg); --critical: var(--danger-fg);
+  --good-bg: var(--success-bg); --critical-bg: var(--danger-bg); --rec-ink: var(--success-fg);
+  --radius: var(--r-md);
+  color: var(--ink); font-size: var(--fs-md); line-height: 1.45;
+}
+.ct * { box-sizing: border-box; }
+.ct .num { font-variant-numeric: tabular-nums; }
+/* Filtros fijos debajo de la barra superior (60 px) mientras se recorre la página. */
+.ct .top { position: sticky; top: var(--topbar-h); z-index: 90; background: var(--bg); border-bottom: 1px solid var(--line);
+  padding: var(--sp-2) 0 var(--sp-3); margin: calc(-1 * var(--sp-2)) 0 var(--sp-1); }
+.ct .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.ct .filter { display: grid; gap: 3px; }
+.ct .filter label { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--ink-2); font-weight: var(--fw-medium); margin: 0; }
+.ct .filter select { font: inherit; height: var(--control-h); padding: 0 30px 0 var(--sp-3); border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); min-width: 160px; }
+.ct .filter select:focus-visible, .ct button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.ct .acciones { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-left: auto; }
+.ct .acciones button[disabled] { opacity: .7; cursor: progress; }
+.ct .estado { padding: 24px 0; color: var(--ink-2); }
+.ct .estado.error { color: var(--critical); }
+.ct .page { display: grid; gap: 16px; padding-top: 16px; }
+.ct .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+.ct .c3 { grid-column: span 3; } .ct .c4 { grid-column: span 4; } .ct .c5 { grid-column: span 5; }
+.ct .c6 { grid-column: span 6; } .ct .c7 { grid-column: span 7; } .ct .c8 { grid-column: span 8; }
+.ct .c12 { grid-column: span 12; }
+@media (max-width: 1100px) {
+  .ct .c3 { grid-column: span 6; }
+  .ct .c4, .ct .c5, .ct .c6, .ct .c7, .ct .c8 { grid-column: span 12; }
+}
+@media (max-width: 560px) { .ct .c3 { grid-column: span 12; } }
+/* Celular: los filtros ocupan media pantalla; pegados arriba taparían lo que se está leyendo. */
+@media (max-width: 768px) {
+  .ct .top { position: static; }
+  .ct .filter select { min-width: 0; max-width: 100%; }
+  .ct .acciones { margin-left: 0; }
+  .ct .grid { gap: 12px; }
+  .ct .kpis { padding: var(--sp-3); gap: var(--sp-3); }
+  .ct .kpi.hero .val, .ct .kpi.cierre .val { font-size: 30px; line-height: 34px; }
+  .ct .chart { height: 260px; }
+}
+.ct .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-4); display: grid; gap: var(--sp-3); min-width: 0; align-content: start; }
+/* Encabezado de cada recuadro: barra de acento, icono en chip y línea inferior. */
+.ct .panel-head { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); justify-content: space-between; align-items: center;
+  margin: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) 0; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line); }
+.ct .panel h3 { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-semibold); margin: 0; color: var(--ink); display: flex; align-items: center; gap: var(--sp-2); }
+.ct .panel h3 > i { color: var(--acento); font-size: var(--fs-md); width: 20px; text-align: center; flex: none; }
+.ct .panel .sub { color: var(--ink-2); font-size: var(--fs-sm); margin: 0; }
+.ct .kpi { display: grid; gap: 4px; }
+.ct .kpi .lbl { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--ink-2); font-weight: var(--fw-medium); }
+.ct .kpi .val { font-size: var(--fs-kpi); line-height: var(--lh-kpi); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; color: var(--ink); }
+.ct .kpi .foot { display: flex; gap: var(--sp-2); align-items: center; font-size: var(--fs-xs); color: var(--ink-3); flex-wrap: wrap; }
+.ct .kpi.hero { box-shadow: inset 0 3px 0 var(--primary-500); }
+.ct .kpi.hero .val { font-size: 36px; line-height: 40px; color: var(--primary-600); }
+.ct .delta { display: inline-flex; align-items: center; gap: 3px; font-weight: var(--fw-semibold); font-size: var(--fs-xs); padding: 1px 6px; border-radius: var(--r-sm); white-space: nowrap; }
+.ct .delta.up { color: var(--good); background: var(--good-bg); }
+.ct .delta.down { color: var(--critical); background: var(--critical-bg); }
+.ct .delta.flat { color: var(--ink-2); background: var(--surface-2); }
+.ct .comp { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
+.ct .comp > div { padding: 4px 16px; border-left: 1px solid var(--line); display: grid; gap: 4px; align-content: start; }
+.ct .comp > div:first-child { border-left: 0; padding-left: 0; }
+.ct .comp .lbl { font-size: var(--fs-xs); color: var(--ink-2); font-weight: var(--fw-medium); }
+.ct .comp .v { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; }
+.ct .comp .n { font-size: 12.5px; color: var(--ink-3); }
+@media (max-width: 900px) { .ct .comp { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; } .ct .comp > div:nth-child(3) { border-left: 0; padding-left: 0; } }
+.ct .tbl-wrap { overflow-x: auto; }
+.ct table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ct th { text-align: right; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--ink-2); font-weight: var(--fw-semibold); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); white-space: normal; vertical-align: bottom; min-width: 64px; position: sticky; top: 0; background: var(--surface-2); height: auto; }
+.ct th:first-child, .ct td:first-child, .ct th.izq, .ct td.izq { text-align: left; }
+.ct td { text-align: right; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); white-space: nowrap; height: auto; }
+.ct tbody tr:hover td { background: var(--surface-2); }
+.ct tr.total td { border-top: 1px solid var(--border-strong); background: var(--surface-2); font-weight: var(--fw-bold); }
+.ct tr.peor td { background: var(--critical-bg); }
+.ct tr.grupo td { font-weight: var(--fw-semibold); background: var(--n-50); cursor: pointer; }
+.ct tr.grupo td:first-child i { width: 14px; color: var(--ink-3); }
+.ct tr.oper td:first-child { padding-left: 30px; }
+.ct .pill { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 2px var(--sp-2); border-radius: var(--r-sm); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+.ct .pill.good { color: var(--good); background: var(--good-bg); }
+.ct .pill.warn { color: var(--warning-fg); background: var(--warning-bg); }
+.ct .pill.crit { color: var(--critical); background: var(--critical-bg); }
+.ct .bar-cell { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.ct .bar-cell span.b { display: inline-block; height: 8px; border-radius: 0 4px 4px 0; background: var(--s1); }
+.ct .bar-cell span.b.neg { background: var(--critical); }
+.ct .alerts { display: grid; gap: 8px; }
+.ct .alert { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); border-left-width: 4px; margin: 0; }
+.ct .alert.crit { border-left-color: var(--critical); }
+.ct .alert.warn { border-left-color: var(--warning); }
+.ct .alert.good { border-left-color: var(--good); }
+.ct .alert.flat { border-left-color: var(--ink-3); }
+.ct .alert i { margin-top: 3px; }
+.ct .alert.crit i { color: var(--critical); } .ct .alert.warn i { color: var(--warning); } .ct .alert.good i { color: var(--good); }
+.ct .alert b { font-weight: 600; }
+.ct .alert p { margin: 2px 0 0; color: var(--ink-2); font-size: 13px; }
+.ct .alert .sec { font-size: var(--fs-xs); color: var(--ink-3); font-weight: var(--fw-medium); margin-left: var(--sp-2); }
+.ct .note { font-size: 12.5px; color: var(--ink-3); }
+.ct .legend { display: flex; flex-wrap: wrap; gap: 6px 8px; font-size: 12.5px; }
+.ct .legend button { font: inherit; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); border-radius: 999px; padding: 2px 10px; cursor: pointer; }
+.ct .legend button i.sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
+.ct .legend button.off { opacity: .4; }
+.ct .legend button.mejor { border-color: var(--s3); background: var(--good-bg); color: var(--rec-ink); font-weight: 700; }
+.ct .legend button.actual { border-color: var(--s1); color: var(--s1); font-weight: 700; }
+.ct .chart { position: relative; height: 320px; }
+.ct .heat td { text-align: center; font-size: 12px; padding: 6px 4px; min-width: 42px; border: 1px solid var(--surface); }
+.ct .heat th { text-align: center; min-width: 0; }
+.ct .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; }
+.ct .seg button { font-family: inherit; font-weight: var(--fw-medium); font-size: var(--fs-sm); height: var(--control-h-sm); padding: 0 var(--sp-3); background: var(--surface); color: var(--ink-2); border: 0; border-right: 1px solid var(--line); cursor: pointer; }
+.ct .seg button:last-child { border-right: 0; }
+.ct .seg button[aria-pressed="true"] { background: var(--primary-50); color: var(--primary-600); font-weight: var(--fw-semibold); }
+.ct .stack { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--surface-2); min-width: 140px; }
+.ct .stack span { display: block; height: 100%; }
+.ct .dif { font-weight: 600; font-size: 12px; white-space: nowrap; color: var(--ink-2); }
+.ct .dif.neg { color: var(--critical); } .ct .dif.pos { color: var(--good); }
+.ct .kpi.cierre { box-shadow: inset 0 3px 0 var(--warning); background: var(--warning-bg); border-color: var(--warning-border); }
+.ct .kpi.cierre .val { font-size: 36px; line-height: 40px; color: var(--warning); }
+.ct .dia { display: grid; gap: 6px; align-content: start; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); }
+.ct .dia .lbl, .ct .ref .lbl { font-size: var(--fs-xs); color: var(--ink-2); font-weight: var(--fw-medium); }
+.ct .dia .v { font-size: var(--fs-kpi); line-height: var(--lh-kpi); font-weight: var(--fw-black); color: var(--ink); font-variant-numeric: tabular-nums; }
+.ct .ref { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 13px; border-top: 1px dashed var(--line); padding-top: 6px; }
+.ct .ref .lbl { flex-basis: 100%; }
+.ct .tbl-wrap.alto { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
+.ct .emb { display: grid; gap: 8px; align-content: start; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); border-top: 4px solid var(--s1); }
+.ct .emb.e-LOCALIZADO { border-top-color: var(--s3); } .ct .emb.e-NO_LOCALIZADO { border-top-color: var(--warning); } .ct .emb.e-PERDIDO { border-top-color: var(--critical); }
+.ct .emb h4 { margin: 0; font-size: 15px; font-weight: 600; }
+.ct .emb .pe { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: baseline; }
+.ct .emb .pe .t { font-size: 12.5px; color: var(--ink-2); }
+.ct .emb .pe .n { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.ct .emb .pe .r { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-3); }
+.ct .emb .barra { display: block; height: 6px; min-width: 50px; border-radius: 3px; background: var(--surface-2); overflow: hidden; flex: 1; }
+.ct .emb .barra span { display: block; height: 100%; background: var(--s1); border-radius: 0 3px 3px 0; }
+.ct .chart.alto { height: auto; }
+/* KPIs: ancho según el contenido, icono por indicador y anillo de avance. */
+/* Franja de KPIs: fondo azul oscuro de Omnic (del casi negro de la marca al azul Omnic) para
+   resaltar los indicadores principales; las tarjetas siguen blancas (y amarilla la de días al
+   cierre). 200 px mínimo: caben 4 tarjetas en un portátil de 1280 px. */
+.ct .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: var(--sp-4); margin: 0;
+  padding: var(--sp-4); border-radius: var(--r-lg);
+  background: linear-gradient(135deg, var(--n-950) 0%, color-mix(in srgb, var(--acento) 30%, var(--n-950)) 55%, color-mix(in srgb, var(--acento) 70%, var(--n-950)) 100%); }
+.ct .kpis .panel { border: 0; box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .45); }
+.ct .kpis .panel.kpi:not(.hero):not(.cierre) { box-shadow: inset 0 3px 0 var(--acento), 0 6px 16px -6px rgba(0, 0, 0, .45); }
+.ct .kpis .kpi.hero { box-shadow: inset 0 3px 0 #3AA0E8, 0 6px 16px -6px rgba(0, 0, 0, .45); }
+.ct .kpis .kpi.cierre { box-shadow: inset 0 3px 0 var(--warning), 0 6px 16px -6px rgba(0, 0, 0, .45); }
+/* Detalle emergente de un KPI: aparece al pasar el mouse (o con el foco del teclado). */
+.ct .kpis .kpi { position: relative; overflow: visible; }
+.ct .kpis .kpi[data-pop], .ct .kpis .kpi[tabindex] { cursor: help; }
+.ct .kpi .pop { display: none; position: absolute; top: calc(100% - 4px); left: 0; z-index: 200; width: 460px; max-width: 92vw;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--sp-3) var(--sp-4); color: var(--ink);
+  box-shadow: var(--shadow-lg); text-transform: none; letter-spacing: 0; font-weight: 400; cursor: default; }
+.ct .kpi .pop.der { left: auto; right: 0; }
+.ct .kpi:hover .pop, .ct .kpi:focus-within .pop { display: grid; gap: 8px; }
+.ct .kpi .pop > b { font-size: var(--fs-md); color: var(--ink); }
+.ct .pop-chart { position: relative; height: 240px; }
+.ct .pop-tabla { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
+.ct .pop-tabla td { padding: 4px 8px; text-align: right; }
+.ct .pop-tabla td:nth-child(2) { text-align: left; }
+.ct .pop-tabla tr.proy td { color: var(--ink-3); font-style: italic; background: var(--n-50); }
+.ct .cierre-tot { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; }
+.ct .cierre-tot > div { display: grid; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); background: var(--surface-2); }
+.ct .cierre-tot .lbl { font-size: var(--fs-xs); color: var(--ink-2); font-weight: var(--fw-medium); }
+.ct .cierre-tot b { font-size: var(--fs-xl); color: var(--ink); font-variant-numeric: tabular-nums; }
+.ct .kpi .lbl i.ic { width: 16px; text-align: center; margin-right: var(--sp-1); color: var(--acento); font-size: var(--fs-xs); }
+/* minmax(0, 1fr): la columna del texto no se estira con la cifra y no se sale de la tarjeta. */
+.ct .kpi.anillo { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; align-items: center; }
+.ct .kpi.anillo .lbl { grid-column: 1 / -1; }
+/* Las cifras no se parten en dos renglones ("$933,9" arriba y "M" abajo). */
+.ct .kpis .kpi .val { white-space: nowrap; }
+/* Cifras grandes (36 px) solo cuando hay ancho; en portátiles bajan al tamaño normal de KPI. */
+.ct .kpis .kpi.hero .val, .ct .kpis .kpi.cierre .val { font-size: clamp(var(--fs-kpi), 1.9vw, 36px); line-height: 1.12; }
+/* 100 px: el hueco (74 px) alcanza para "cumplimiento" sin salirse del anillo. */
+.ct .ring { position: relative; width: 100px; height: 100px; flex: none; }
+.ct .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ct .ring .c { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; line-height: 1.05; }
+.ct .ring .c b { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ct .ring .c small { font-size: 10px; line-height: 12px; color: var(--ink-3); }
+/* Tarjeta con anillo angosta (portátiles de 1280 px): anillo y cifra más chicos para que nada toque el borde. */
+.ct .kpi.anillo { container-type: inline-size; }
+@container (max-width: 300px) {
+  .ct .kpi.anillo .ring { width: 84px; height: 84px; }
+  .ct .kpi.anillo .ring .c b { font-size: 18px; }
+  .ct .kpi.anillo .ring .c small { font-size: 9px; }
+  /* Angosta (portátil): la cifra va debajo del anillo, a todo el ancho de la tarjeta. */
+  .ct .kpi.anillo > div:not(.ring):not(.pop) { grid-column: 1 / -1; }
+  .ct .kpi.anillo .val { font-size: min(var(--fs-kpi), calc(100cqi / 5.6)) !important; line-height: var(--lh-kpi) !important; }
+}
+.ct .ring.mini { width: 64px; height: 64px; } .ct .ring.mini .c b { font-size: 15px; }
+/* Celdas con barra de datos, flechas de estado y semáforo. */
+.ct td.db { background-image: linear-gradient(90deg, var(--db, var(--primary-100)) var(--w, 0%), transparent var(--w, 0%)); background-repeat: no-repeat; }
+.ct .fl { font-weight: 700; font-size: 12px; white-space: nowrap; }
+.ct .fl.up { color: var(--good); } .ct .fl.down { color: var(--critical); } .ct .fl.flat { color: var(--ink-3); }
+.ct td.crit, .ct td.t-crit { background: var(--critical-bg) !important; color: var(--critical); font-weight: 600; }
+.ct td.t-warn { background: var(--warning-bg) !important; }
+.ct td.t-good { background: var(--good-bg) !important; }
+.ct tr.domingo td { color: var(--ink-3); background: var(--n-50); }
+.ct .sparks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
+.ct .spark { border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 10px; display: grid; gap: 2px; }
+.ct .spark .lbl { font-size: var(--fs-xs); color: var(--ink-2); font-weight: var(--fw-medium); }
+.ct .spark .v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ct .spark svg { width: 100%; height: 38px; display: block; }
+/* Tablas ordenables: clic en el encabezado. */
+.ct table[data-ord] th { cursor: pointer; user-select: none; }
+.ct table[data-ord] th:hover { color: var(--ink); }
+.ct table[data-ord] th.asc::after { content: ' ▲'; color: var(--accent); }
+.ct table[data-ord] th.desc::after { content: ' ▼'; color: var(--accent); }
+</style>
+{% block contacto_css %}{% endblock %}
+{% endblock %}
+
+{% block content %}
+<div class="ct">
+  <div class="top"><div class="filters" id="filtros">{% block filtros %}{% endblock %}
+    <div class="acciones">{% block acciones %}{% endblock %}
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-refrescar" title="Vuelve a leer BigQuery sin usar la caché"><i class="fas fa-sync-alt"></i> Actualizar</button>
+    </div>
+  </div></div>
+  <main id="app"><p class="estado">Cargando datos de BigQuery…</p></main>
+  <section class="page" id="alertas-pie" hidden>
+    <div class="panel"><div class="panel-head"><h3><i class="fas fa-bell"></i> Alertas</h3>
+      <a class="note" href="/contacto/alertas">Ver el detalle de todas las alertas →</a></div>
+      <div class="alerts" id="alertas-lista"></div></div>
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+/* ---------- utilidades compartidas de Contacto ---------- */
+const CT = (() => {
+  /* Paleta de gráficas Omnic (validada para daltonismo, en este orden): azul Omnic,
+     naranja, aguamarina, amarillo, magenta, verde, violeta. Estados aparte
+     (bien/mal/alerta) con los tokens semánticos; nunca usar los de estado como serie. */
+  const C = { s1: '#007FBC', s2: '#eb6834', s3: '#1baf7a', s4: '#eda100', s5: '#e87ba4', s6: '#008300', s7: '#4a3aa7',
+              bien: '#067647', mal: '#B42318', alerta: '#B54708', tinta: '#22282F', texto2: '#4D5762', gris: '#98A3AF',
+              rejilla: '#DFE4EA', claro: '#86b6ef' };
+  // Grupos siempre en este orden (dona, barras apiladas, leyendas) y con estos colores: la
+  // secuencia azul, naranja, aguamarina, amarillo, rosado, violeta, gris pasa la validación de
+  // color entre vecinos (también daltonismo), incluido el cierre de la dona (gris junto a azul).
+  const GRUPOS_ORDEN = ['DIGITAL', 'EXTERNOS', 'RBK', 'RECAUDO', 'JURIDICO', 'MANTENIMIENTO', 'OTROS'];
+  const GRUPO = { DIGITAL: C.s1, EXTERNOS: C.s2, RBK: C.s3, RECAUDO: C.s4, JURIDICO: C.s5, MANTENIMIENTO: C.s7, OTROS: C.gris };
+  const ordenGrupo = g => { const i = GRUPOS_ORDEN.indexOf(g); return i < 0 ? 99 : i; };
+  // Chart.js con la letra y los grises de Omnic en todas las gráficas.
+  if (window.Chart) {
+    Chart.defaults.font.family = getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim() || 'Manrope, sans-serif';
+    Chart.defaults.font.size = 12;
+    Chart.defaults.color = C.texto2;
+    Chart.defaults.borderColor = C.rejilla;
+  }
+  const MESES = ['', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const nombreMes = m => m ? MESES[+m.slice(5, 7)] + ' ' + m.slice(0, 4) : '–';
+  const mesCorto = m => m ? MESES[+m.slice(5, 7)].slice(0, 3) + ' ' + m.slice(2, 4) : '–';
+  const nf = (n, d = 0) => (n == null || !isFinite(n)) ? '–' : Number(n).toLocaleString('es-CO', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const money = n => (n == null || !isFinite(n)) ? '–' : '$' + nf(n);
+  const moneyM = n => (n == null || !isFinite(n)) ? '–' : (Math.abs(n) >= 1e6 ? '$' + nf(n / 1e6, 1) + ' M' : money(n));
+  const pct = (n, d = 1) => (n == null || !isFinite(n)) ? '' : nf(n * 100, d) + '%';
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const fecha = f => f ? f.slice(8, 10) + '/' + f.slice(5, 7) : '–';
+  const DIAS = ['', 'Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const DIA_SEM = f => ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'][new Date(f + 'T12:00:00').getDay()];
+  // Pastilla de variación: verde si sube, roja si baja (al revés con mayorEsMejor=false).
+  function delta(v, mayorEsMejor = true, d = 1) {
+    if (v == null || !isFinite(v)) return '<span class="delta flat">–</span>';
+    const bueno = mayorEsMejor ? v > 0 : v < 0;
+    const cls = Math.abs(v) < 0.0005 ? 'flat' : (bueno ? 'up' : 'down');
+    const flecha = v > 0 ? '▲' : (v < 0 ? '▼' : '');
+    return `<span class="delta ${cls}">${flecha} ${(v > 0 ? '+' : '') + nf(v * 100, d)}%</span>`;
+  }
+  function deltaPts(v, mayorEsMejor = true) {
+    if (v == null || !isFinite(v)) return '<span class="delta flat">–</span>';
+    const bueno = mayorEsMejor ? v > 0 : v < 0;
+    const cls = Math.abs(v) < 0.0005 ? 'flat' : (bueno ? 'up' : 'down');
+    return `<span class="delta ${cls}">${(v > 0 ? '+' : '') + nf(v * 100, 1)} pts</span>`;
+  }
+  const ICONO = { crit: 'fa-exclamation-circle', warn: 'fa-exclamation-triangle', good: 'fa-check-circle', flat: 'fa-info-circle' };
+  const ORDEN = { crit: 0, warn: 1, good: 2, flat: 3 };
+  function alertas(lista, conDetalle = false) {
+    if (!lista || !lista.length) return '<p class="note">Sin alertas por ahora.</p>';
+    return [...lista].sort((a, b) => ORDEN[a.nivel] - ORDEN[b.nivel]).map(a => `
+      <div class="alert ${a.nivel}"><i class="fas ${ICONO[a.nivel] || ICONO.flat}"></i><div>
+        <b>${esc(a.titulo)}</b>${conDetalle ? `<span class="sec">${esc(a.seccion)}</span><p>${esc(a.detalle)}</p>` : ''}
+      </div></div>`).join('');
+  }
+  function pintarAlertas(lista) {
+    document.getElementById('alertas-lista').innerHTML = alertas(lista);
+    document.getElementById('alertas-pie').hidden = false;
+  }
+  function opciones(sel, valores, actual, todos = 'Todos') {
+    sel.innerHTML = (todos ? `<option value="">${todos}</option>` : '') +
+      valores.map(v => { const [val, txt] = Array.isArray(v) ? v : [v, v];
+        return `<option value="${esc(val)}" ${val === actual ? 'selected' : ''}>${esc(txt)}</option>`; }).join('');
+  }
+  async function cargar(url, params, refrescar = false) {
+    const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
+    if (refrescar) q.set('refrescar', '1');
+    const r = await fetch(url + '?' + q.toString());
+    const d = await r.json().catch(() => ({ error: 'Respuesta no válida del servidor' }));
+    if (!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status));
+    return d;
+  }
+  function excel(tipo, params) {
+    const q = new URLSearchParams(Object.entries({ tipo, ...params }).filter(([, v]) => v));
+    window.location.href = '/api/contacto/excel?' + q.toString();
+  }
+  function error(e) {
+    document.getElementById('app').innerHTML = `<p class="estado error"><i class="fas fa-exclamation-triangle"></i> ${esc(e.message || e)}</p>`;
+  }
+  // rotulo: Diario, Gráficas, Cartera y Alertas pasan 'datos del intradía al' con la hora de la
+  // carga del intradía de sus datos (no la de la recarga); sin hora no se pinta nada.
+  function actualizado(txt, rotulo = 'actualizado') {
+    const s = document.querySelector('.page-sub');
+    if (s) s.innerHTML = `<small class="text-muted">${s.dataset.base || ''}${txt ? ` · ${esc(rotulo)} ${esc(txt)}` : ''}</small>`;
+  }
+  // Color de celda (escala azul) para mapas de calor.
+  const ESCALA = ['#e6eef8', '#b7d3f6', '#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#104281'];
+  const colorEscala = t => ESCALA[Math.max(0, Math.min(ESCALA.length - 1, Math.floor(t * ESCALA.length)))];
+  // Anillo de avance (p de 0 a 1) con texto al centro.
+  function anillo(p, centro, sub = '', color = 'var(--accent)', mini = false) {
+    const r = 42, l = 2 * Math.PI * r, v = Math.max(0, Math.min(1, p || 0));
+    return `<div class="ring ${mini ? 'mini' : ''}" role="img" aria-label="${esc(sub)} ${Math.round(v * 100)}%">
+      <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}" fill="none" stroke="var(--surface-2)" stroke-width="10"/>
+      <circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="10" stroke-linecap="round"
+        stroke-dasharray="${(v * l).toFixed(1)} ${l.toFixed(1)}"/></svg>
+      <div class="c"><b>${centro}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div></div>`;
+  }
+  // Minigráfico de línea con el último punto marcado.
+  function spark(vals, color = C.s1) {
+    const xs = vals.map((v, i) => [i, v]).filter(([, v]) => v != null && isFinite(v));
+    if (xs.length < 2) return '<svg></svg>';
+    const min = Math.min(...xs.map(x => x[1])), max = Math.max(...xs.map(x => x[1])), n = vals.length - 1 || 1;
+    const X = i => 2 + i / n * 196, Y = v => 34 - (max > min ? (v - min) / (max - min) : .5) * 30;
+    const pts = xs.map(([i, v]) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
+    const [li, lv] = xs[xs.length - 1];
+    return `<svg viewBox="0 0 200 38" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      <circle cx="${X(li)}" cy="${Y(lv)}" r="3" fill="${color}"/></svg>`;
+  }
+  // Flecha de estado: ▲ verde si sube, ▼ roja si baja (al revés con mayorEsMejor=false).
+  function flecha(v, mayorEsMejor = true) {
+    if (v == null || !isFinite(v)) return '<span class="fl flat">–</span>';
+    const cls = Math.abs(v) < 0.005 ? 'flat' : ((v > 0) === mayorEsMejor ? 'up' : 'down');
+    return `<span class="fl ${cls}">${v > 0 ? '▲' : v < 0 ? '▼' : '●'} ${(v > 0 ? '+' : '') + nf(v * 100, 0)}%</span>`;
+  }
+  // Atributos de una celda con barra de datos proporcional a v/max.
+  const barra = (v, max, color) => `class="db" data-v="${v ?? ''}" style="--w:${max ? Math.round(Math.max(0, v) / max * 100) : 0}%${color ? ';--db:' + color : ''}"`;
+
+  // Ordenar tablas por cualquier columna (clic en el encabezado). Las filas de
+  // operador (tr.oper) viajan con su grupo y los totales quedan al final.
+  function valorCelda(td) {
+    if (!td) return '';
+    if (td.dataset.v !== undefined) { const n = parseFloat(td.dataset.v); return td.dataset.v === '' ? '' : isNaN(n) ? td.dataset.v : n; }
+    const t = td.textContent.replace(/[▲▼●★]/g, '').replace(/−/g, '-').trim();
+    const m = t.match(/-?\s?\$?\s?\d[\d.]*(,\d+)?/);
+    if (!m) return t === '–' ? '' : t.toLowerCase();
+    let n = parseFloat(m[0].replace(/[$\s]/g, '').replace(/\./g, '').replace(',', '.'));
+    if (/^\s*M\b/.test(t.slice(m.index + m[0].length))) n *= 1e6;
+    return n;
+  }
+  function ordenable(tabla) {
+    tabla.dataset.ord = '1';
+    const ths = [...tabla.querySelectorAll('thead th')];
+    ths.forEach((th, col) => th.addEventListener('click', () => {
+      const asc = !th.classList.contains('asc');
+      ths.forEach(x => x.classList.remove('asc', 'desc'));
+      th.classList.add(asc ? 'asc' : 'desc');
+      const tb = tabla.tBodies[0];
+      const bloques = [], fijos = [];
+      for (const tr of [...tb.rows]) {
+        if (tr.classList.contains('total')) fijos.push(tr);
+        else if (tr.classList.contains('oper') && bloques.length) bloques[bloques.length - 1].push(tr);
+        else bloques.push([tr]);
+      }
+      bloques.sort((a, b) => {
+        const x = valorCelda(a[0].cells[col]), y = valorCelda(b[0].cells[col]);
+        if (x === '' && y !== '') return 1;
+        if (y === '' && x !== '') return -1;
+        const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'es', { numeric: true });
+        return asc ? r : -r;
+      });
+      bloques.flat().concat(fijos).forEach(tr => tb.appendChild(tr));
+    }));
+  }
+  new MutationObserver(() => document.querySelectorAll('.ct table:not(.heat):not([data-ord])').forEach(ordenable))
+    .observe(document.body, { childList: true, subtree: true });
+
+  return { C, GRUPO, GRUPOS_ORDEN, ordenGrupo, nombreMes, mesCorto, nf, money, moneyM, pct, esc, fecha, DIAS, DIA_SEM, delta, deltaPts, alertas,
+           pintarAlertas, opciones, cargar, excel, error, actualizado, colorEscala, anillo, spark, flecha, barra };
+})();
+document.querySelectorAll('.page-sub').forEach(s => s.dataset.base = s.textContent.trim());
+</script>
+{% block contacto_js %}{% endblock %}
+{% endblock %}

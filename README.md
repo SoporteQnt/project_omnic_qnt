@@ -18,7 +18,7 @@ Sistema integral desarrollado en **Python con Flask** para la gestión centraliz
 10. [Interfaz Web](#interfaz-web)
 11. [Rutas Principales](#rutas-principales)
 12. [Flujo de Trabajo Automático](#flujo-de-trabajo-automático)
-13. [Configuración y Credenciales](#configuración-y-credenciales)
+13. [Configuración y Credenciales](#configuración-y-credenciales) · [Usuarios y perfiles](#usuarios-y-perfiles)
 14. [Instalación y Ejecución](#instalación-y-ejecución)
 15. [Conceptos Clave](#conceptos-clave)
 
@@ -337,6 +337,7 @@ Los handlers se ubican en `api_handlers/` y son cargados dinámicamente por `api
 | `config_apis.html` | `/config-apis` | Registro de APIs (archivo, método HTTP, URL, frecuencia). |
 | `config_server_apis.html` | `/config-server-apis` | Tabla con checkboxes servidor × API. |
 | `config_flujos_proceso.html` | `/config-flujos-proceso` | Gestión de flujos de proceso. |
+| `programar.html` | `/auto-campaigns/programar` | Programación y validación de campañas automáticas con consulta SQL. Incluye caché de estado en localStorage. |
 | `reportes.html` | `/reportes` | Vista para descarga de reportes XLSX. |
 
 ---
@@ -409,6 +410,58 @@ CADA MINUTO:
 | **`config/google_key.json`** | Service account para BigQuery (proyecto `capable-arbor-209819`). |
 | **`config/credentials.json`**, **`token.json`** | Credenciales OAuth y tokens de sesión para Google Sheets/Drive. |
 | **`requirements.txt`** | Dependencias Python. |
+
+## Usuarios y perfiles
+
+La app pide usuario y clave (`usuarios.py`). Toda ruta exige sesión; sin ella las páginas
+van a `/login` y las APIs responden 401 `{"success": false, "message": "Inicia sesión"}`.
+
+| Perfil | Puede |
+|--------|-------|
+| **Analítica** | Todo: cargues IVR, SMS, email, Wolkvox, programar, editar, borrar, configuración. Administra usuarios (`/usuarios`) y ve el registro (`/registro`). |
+| **Comercial** | Solo ver tableros y descargar positivos. Cualquier otra página o API (escrita a mano o no) responde 403. |
+
+**Qué ve Comercial** (solo `GET`, lista `RUTAS_COMERCIAL` de `usuarios.py`): Tablero de inicio
+(`/`, `/api/dashboard`, actividad en vivo `/api/recent_logs`), Positivos (`/positivos`,
+`/positivos/descargar`, `/api/positivos/cargues|operaciones|resumen|estado_embudo`),
+Tablero robots (`/tablero-robots`, `/api/tablero-robots/datos`), Gastos Wolkvox en lectura
+(`/gastos-wolkvox`, `/api/gastos-wolkvox/resumen|estado`), Dashboard marcador
+(`/ivr/dashboard`, `/api/ivr/dashboard`) y Dashboard SMS
+(`/dashboards`, `/api/dashboards`, `/api/dashboards/mensajes|exportar|detalles/...`). Único
+POST permitido: `/api/dashboard/refresh`, que solo lee las campañas en tiempo real para la
+tabla del Tablero. En esas páginas no ve los botones de acción (iniciar/detener/limpiar
+campañas, actualizar embudo, actualizar gastos, guardar tarifas) y el menú solo muestra sus páginas.
+
+**Usuario inicial.** Al arrancar, si no existe el usuario `admin` se crea (Analítica) con la
+clave `usuario_admin_clave` de `config.json` o, si está vacía, `Admin123`. Como esa clave es
+pública, `admin` queda con *debe cambiar clave*: al ingresar solo puede ir a `/cambiar-clave`
+(mínimo 8 caracteres) hasta cambiarla. Si `admin` ya existe no se toca (no se reinicia su clave).
+El usuario no distingue mayúsculas (`Admin` = `admin`).
+
+**Usuarios (`/usuarios`, Analítica).** Crear (usuario, nombre, perfil, clave), cambiar perfil,
+poner clave (la persona debe cambiarla en su siguiente ingreso), activar/desactivar y eliminar.
+Nadie puede desactivarse, eliminarse ni cambiar su propio perfil, y siempre queda al menos un
+Analítica activo. De respaldo, por consola (no arranca el scheduler):
+
+```bash
+python usuarios.py crear <usuario> "<Nombre>" <analitica|comercial>   # pide la clave dos veces
+python usuarios.py clave <usuario>
+```
+
+**Registro (`/registro`, Analítica).** Tabla `registro_acciones`: cada petición que no es GET
+(cargues, envíos, programaciones, cambios, borrados, también los intentos rechazados con 403),
+las descargas (`/positivos/descargar`, `/api/dashboards/exportar`, `/downloads/...`) y los
+ingresos (correctos y fallidos). Guarda fecha, usuario, perfil, método, ruta, canal (sms, email,
+ivr, wolkvox, positivos, dashboards, usuarios, config, otro), acción, campaña (de `campana`,
+`nombre`, `campaign_name`... de la petición), registros (de `enviados`, `records_sent`, `total`...
+de la respuesta), código HTTP y resultado (`ok`/`error` + mensaje, máx. 300 caracteres). Nunca
+guarda cuerpos, teléfonos, correos ni claves. Filtros por usuario, canal y fechas; 100 filas por página.
+
+**Sesiones.** Se firman con `SECRET_KEY` (variable de entorno) o `"secret_key"` de `config.json`.
+Sin ninguna se genera una al azar y cada reinicio cierra las sesiones (aviso en el log). Para
+generarla: `python -c "import secrets; print(secrets.token_hex(32))"`. La cookie es HttpOnly,
+SameSite=Lax y dura un año desde la última vez que se usa (se renueva en cada petición): solo se
+sale con Salir, si el usuario queda inactivo o si cambia la clave de sesiones.
 
 ### Tablas BigQuery utilizadas
 
@@ -518,6 +571,26 @@ gunicorn -w 4 -b 0.0.0.0:5000 backend:app
 - Console output: Información en tiempo real
 - Base de datos: Histórico de campañas y ejecuciones
 - Alertas: Disponibles para configurar por error
+
+---
+
+### Persistencia de Página (Caché en localStorage) — `/auto-campaigns/programar`
+
+El formulario de programación de campañas (`<templates/auto_campaigns/programar.html>`) implementa una estrategia de **stale-while-revalidate** usando `localStorage` del navegador:
+
+- **Campos del formulario** se guardan automáticamente en cada evento `input`/`change` de los 11 campos.
+- **Resultados de validación** (estadísticas, columnas detectadas, contenido del recuadro de resultados, estadísticas laterales) se guardan en caché tras cada ejecución de validación.
+- Al **cargar la página**, los valores en caché y los resultados de validación se restauran inmediatamente, brindando respuesta instantánea.
+- Si la caché es válida (TTL de 30 minutos) y contiene una consulta previamente validada, se ejecuta una **revalidación en segundo plano** en modo silencioso para actualizar los datos.
+- La caché se **borra automáticamente** al programar correctamente una campaña (simple o recurrente).
+- Clave de caché: `programar_cache_v1`. TTL: 30 minutos.
+
+| Función | Descripción |
+|----------|-------------|
+| `saveFormState()` | Lee los valores actuales del DOM y escribe el estado completo en `localStorage`. |
+| `restoreFormState()` | Lee el estado en caché, aplica los valores de los campos y la pantalla de validación. Respeto el TTL de 30 minutos. |
+| `clearFormCache()` | Elimina la clave de caché (se llama tras programar correctamente). |
+| `validarConsulta(silent)` | Función unificada de validación. Cuando `silent=true`, suprime notificaciones (toasts) mientras actualiza los datos en caché en segundo plano. |
 
 ---
 

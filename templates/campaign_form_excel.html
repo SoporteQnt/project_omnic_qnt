@@ -1,0 +1,454 @@
+{% extends "layouts/adminlte.html" %}
+
+{% block title %}Enviar Excel a Wolkvox{% endblock %}
+
+{% block page_title %}Carga a Wolkvox{% endblock %}
+{% block page_subtitle %}Subir Excel · Enriquecer con BigQuery · Enviar{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="/auto-campaigns">Campañas</a></li>
+<li class="active">Enviar Excel</li>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+  /* Estado del Excel subido (el resto de estilos viene de qntkubo.css, igual que Enviar). */
+  .excel-status {
+    margin-top: 10px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    display: none;
+    align-items: center;
+    gap: 10px;
+  }
+  .excel-status.visible { display: flex; }
+  .excel-status.info { background: var(--info-bg); color: var(--info-fg); }
+  .excel-status.success { background: var(--success-bg); color: var(--success-fg); }
+  .excel-status.error { background: var(--danger-bg); color: var(--danger-fg); }
+  .excel-status.warning { background: var(--warning-bg); color: var(--warning-fg); }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<div id="smsToastArea"></div>
+
+<div class="sms-tabs" id="smsTabs" style="margin-bottom:18px;">
+  <a href="/auto-campaigns/new" class="tab">
+    <i class="fas fa-paper-plane"></i> Enviar
+  </a>
+  <a href="/auto-campaigns/programar" class="tab">
+    <i class="fas fa-clock"></i> Programar
+  </a>
+  <button class="tab active" data-tab="excel" type="button">
+    <i class="fas fa-file-excel"></i> Enviar Excel
+  </button>
+</div>
+
+<div class="carga-grid">
+
+  <!-- IZQUIERDA: 3 PASOS -->
+  <div class="sms-card"><div class="sms-card-body">
+
+    <!-- PASO 1: DESTINO -->
+    <div class="paso">
+      <div class="paso-titulo"><span class="paso-num">1</span> Destino en Wolkvox</div>
+      <div class="sms-field">
+        <label for="excelDesdeCampana">Desde una campaña (opcional)</label>
+        <select class="form-control form-control-sm" id="excelDesdeCampana"
+                onchange="window.location.href = this.value ? '/auto-campaigns/' + this.value + '/excel' : '/auto-campaigns/excel';">
+          <option value="">Ninguna: escribir los datos a mano</option>
+          {% for c in campanas %}
+            <option value="{{ c.id }}" {% if campana and campana.id == c.id %}selected{% endif %}>
+              {{ c.name }} · {{ c.wolkvox_campaign_id }} · {{ c.server_name }}
+            </option>
+          {% endfor %}
+        </select>
+        <div class="sms-help">
+          <span>Llena nombre, Campaign ID, servidor y tipo con los de esa campaña. Se pueden cambiar antes de enviar.</span>
+        </div>
+      </div>
+      <div class="sms-field">
+        <label for="excelNombre">Nombre <span class="text-danger">*</span></label>
+        <input class="form-control form-control-sm" id="excelNombre" maxlength="120"
+               placeholder="Ej: Cobro Septiembre RBK localizados"
+               value="{{ campana.name if campana else '' }}">
+      </div>
+      <div class="fila-campos">
+        <div class="sms-field">
+          <label for="excelServerName">Servidor <span class="text-danger">*</span></label>
+          <select class="form-control form-control-sm" id="excelServerName">
+            <option value="">Seleccionar servidor</option>
+            {% for server in servers %}
+              <option value="{{ server.name }}" {% if campana and campana.server_name == server.name %}selected{% endif %}>{{ server.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="sms-field">
+          <label for="excelCampaignId">Campaign ID <span class="text-danger">*</span></label>
+          <input class="form-control form-control-sm" id="excelCampaignId" placeholder="Ej: 20213"
+                 inputmode="numeric" value="{{ campana.wolkvox_campaign_id if campana else '' }}">
+        </div>
+        <div class="sms-field">
+          <label for="excelCampaignType">Tipo <span class="text-danger">*</span></label>
+          <select class="form-control form-control-sm" id="excelCampaignType">
+            <option value="predictive" {% if campana and campana.campaign_type == 'predictive' %}selected{% endif %}>Predictivo</option>
+            <option value="preview" {% if campana and campana.campaign_type == 'preview' %}selected{% endif %}>Vista previa</option>
+          </select>
+        </div>
+        <div class="sms-field">
+          <label for="excelPrefijo">Prefijo <span class="text-danger">*</span></label>
+          <select class="form-control form-control-sm" id="excelPrefijo">
+            <option value="">Seleccionar prefijo</option>
+            <option value="9157">9157</option>
+            <option value="95">95</option>
+          </select>
+        </div>
+      </div>
+      <div class="sms-help" style="margin-top:0;">
+        <span>El prefijo se aplica a tel1. Si lo cambias después de enriquecer, hay que enriquecer de nuevo.</span>
+      </div>
+      <div class="sms-field" style="margin-top:12px;margin-bottom:0;">
+        <label for="excelSaludo">Saludo del robot</label>
+        <select class="form-control form-control-sm" id="excelSaludo" data-saludos>
+          <option value="">Sin saludo (el flujo no lo usa)</option>
+        </select>
+        <div class="sms-help" data-saludo-texto></div>
+      </div>
+    </div>
+
+    <!-- PASO 2: CONTACTOS -->
+    <div class="paso">
+      <div class="paso-titulo"><span class="paso-num">2</span> Contactos (archivo Excel)</div>
+      <div class="sms-field">
+        <input type="file" id="excelFile" class="form-control form-control-sm" accept=".xlsx,.xls">
+        <div class="sms-help">
+          <span>Debe tener columna <code>Contacto__c</code>. Opcionales: teléfono, saldo capital y valor oferta (si no vienen, teléfono y saldo se toman del intradía y la oferta va vacía).</span>
+        </div>
+      </div>
+      <div class="fila-acciones">
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="btnEnriquecer">
+          <i class="fas fa-magic"></i> Enriquecer
+        </button>
+        <label class="opcion-carga" style="margin:0;">
+          <input type="checkbox" id="excelDuplicados" checked>
+          <span>Excluir duplicados del día <span class="text-muted">— teléfonos cargados hoy</span></span>
+        </label>
+      </div>
+      <div class="excel-status" id="excelStatus"></div>
+    </div>
+
+    <!-- PASO 3: CÓMO CARGAR -->
+    <div class="paso">
+      <div class="paso-titulo"><span class="paso-num">3</span> Cómo cargar</div>
+      <div class="sms-help" style="margin-top:0;">
+        <span>Detiene la campaña, la limpia y carga los contactos del Excel; al terminar queda iniciada. Para detenerla después usa "Controlar una campaña" en la pestaña Enviar o Programaciones.</span>
+      </div>
+    </div>
+
+  </div></div>
+
+  <!-- DERECHA: RESUMEN FIJO CON EL BOTÓN PRINCIPAL -->
+  <div class="panel-resumen">
+    <div class="sms-card"><div class="sms-card-body">
+      <div class="vk-summary">
+        <div class="vk-summary-header">
+          <h4><i class="fas fa-clipboard-check"></i> Resumen</h4>
+          <span class="vk-summary-badge" id="vkSummaryTime">sin enriquecer</span>
+        </div>
+      </div>
+      <div class="destino-mini">
+        <div><span>Destino</span><b id="resDestino">—</b></div>
+        <div><span>Prefijo</span><b id="resPrefijo">—</b></div>
+        <div><span>Saludo</span><b id="resSaludo">Sin saludo</b></div>
+      </div>
+      <table class="tabla-resumen">
+        <tr><td>Total Excel</td><td id="vkTotal">—</td></tr>
+        <tr><td>Inválidos</td><td class="rojo" id="vkInvalidos">—</td></tr>
+        <tr><td>Lista negra (tutelas)</td><td class="rojo" id="vkListaNegra">—</td></tr>
+        <tr><td>Duplicados hoy</td><td class="ambar" id="vkDuplicados">—</td></tr>
+        <tr class="total"><td>A cargar</td><td id="vkAEnviar">—</td></tr>
+      </table>
+      <div class="resumen-pie">
+        <button type="button" class="btn btn-primary" id="btnEnviarExcel" disabled>
+          <i class="fas fa-upload"></i> Enviar registros
+        </button>
+        <div class="sms-help" id="excelHint">Enriquece el Excel (paso 2) para poder enviar.</div>
+        <div id="resultBox" class="result-box">
+          <div id="resultContent" class="result-content"></div>
+        </div>
+      </div>
+    </div></div>
+  </div>
+
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function() {
+  'use strict';
+
+  let uploadId = null;
+  let prefijoEnriquecido = null;
+
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n) => (n || 0).toLocaleString('es-CO');
+  const btnEnviar = $('btnEnviarExcel');
+
+  // Destino, prefijo y saludo del panel derecho, al día con el paso 1.
+  function actualizarDestino() {
+    const server = $('excelServerName').value;
+    const id = $('excelCampaignId').value.trim();
+    $('resDestino').textContent = server || id ? `${server || '?'} · ${id || '?'}` : '—';
+    $('resPrefijo').textContent = $('excelPrefijo').value || '—';
+    const saludo = $('excelSaludo');
+    $('resSaludo').textContent = saludo.value ? saludo.selectedOptions[0].textContent : 'Sin saludo';
+  }
+  ['excelServerName', 'excelCampaignId', 'excelPrefijo', 'excelSaludo'].forEach(id => {
+    $(id).addEventListener('input', actualizarDestino);
+    $(id).addEventListener('change', actualizarDestino);
+  });
+  actualizarDestino();
+
+  function limpiarResumen() {
+    ['vkTotal', 'vkInvalidos', 'vkListaNegra', 'vkDuplicados', 'vkAEnviar']
+      .forEach(id => { $(id).textContent = '—'; });
+    $('vkSummaryTime').textContent = 'sin enriquecer';
+    desactivarEnviar();
+  }
+
+  function desactivarEnviar() {
+    btnEnviar.disabled = true;
+    btnEnviar.innerHTML = '<i class="fas fa-upload"></i> Enviar registros';
+    $('excelHint').textContent = 'Enriquece el Excel (paso 2) para poder enviar.';
+  }
+
+  // Cambiar el archivo o el prefijo invalida lo enriquecido: hay que enriquecer de nuevo.
+  function invalidarEnriquecido() {
+    if (!uploadId) return;
+    uploadId = null;
+    prefijoEnriquecido = null;
+    limpiarResumen();
+    const statusBox = document.getElementById('excelStatus');
+    statusBox.className = 'excel-status visible info';
+    statusBox.innerHTML = 'ℹ️ Cambió el archivo o el prefijo: vuelve a enriquecer.';
+  }
+  document.getElementById('excelFile').addEventListener('change', invalidarEnriquecido);
+  document.getElementById('excelPrefijo').addEventListener('change', invalidarEnriquecido);
+  document.getElementById('excelDuplicados').addEventListener('change', invalidarEnriquecido);
+
+  // ══════════════════════════════════════════════════════
+  // TOAST
+  // ══════════════════════════════════════════════════════
+  function showToast(message, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
+    const area = document.getElementById('smsToastArea');
+    const toast = document.createElement('div');
+    toast.className = 'sms-toast ' + (type || 'info');
+    const iconMap = { success: 'fa-check-circle', danger: 'fa-exclamation-circle',
+                      warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
+    const icon = iconMap[type] || iconMap.info;
+    toast.innerHTML = `<span class="icon"><i class="fas ${icon}"></i></span>
+                       <div class="content">${message}</div>
+                       <button class="close-btn">&times;</button>`;
+    toast.querySelector('.close-btn').onclick = () => toast.remove();
+    area.appendChild(toast);
+    setTimeout(() => { if (toast.parentElement) toast.remove(); }, 5000);
+  }
+
+  function showResult(success, message, extraData) {
+    const box = document.getElementById('resultBox');
+    const content = document.getElementById('resultContent');
+    box.className = 'result-box visible ' + (success ? 'success' : 'error');
+    let html = message;
+    if (extraData) {
+      html += `<div class="resumen-carga">
+          <strong>Estadísticas</strong>
+          <span class="ok"><i class="fas fa-check-circle"></i>Enviados: ${extraData.records_sent || 0}</span>
+          <span class="bloq"><i class="fas fa-ban"></i>Bloqueados: ${extraData.records_blocked || 0}</span>
+          <span class="dup"><i class="fas fa-clone"></i>Duplicados: ${extraData.duplicados || 0}</span>
+          <span class="tot"><i class="fas fa-list"></i>Total: ${extraData.records_fetched || 0}</span>
+        </div>`;
+    }
+    content.innerHTML = html;
+  }
+
+  function setLoading(btn, loading, text) {
+    if (!btn) return;
+    if (loading) {
+      btn._orig = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-sm"></span> ' + (text || 'Procesando...');
+    } else {
+      btn.disabled = false;
+      if (btn._orig) btn.innerHTML = btn._orig;
+    }
+  }
+
+  // ══════════════════════════════════════════════════════
+  // ENRIQUECER
+  // ══════════════════════════════════════════════════════
+  document.getElementById('btnEnriquecer').addEventListener('click', async () => {
+    const file = document.getElementById('excelFile').files[0];
+    const prefijo = document.getElementById('excelPrefijo').value.trim();
+    const statusBox = document.getElementById('excelStatus');
+
+    if (!prefijo) {
+      showToast('⚠️ Elige el prefijo', 'warning');
+      document.getElementById('excelPrefijo').focus();
+      return;
+    }
+    if (!file) { showToast('⚠️ Selecciona un archivo Excel', 'warning'); return; }
+
+    // Lo enriquecido antes deja de valer: si este intento falla, Enviar no
+    // puede quedar activo con el Excel anterior.
+    uploadId = null;
+    prefijoEnriquecido = null;
+    limpiarResumen();
+
+    const btn = document.getElementById('btnEnriquecer');
+    setLoading(btn, true, 'Enriqueciendo...');
+    statusBox.className = 'excel-status visible info';
+    statusBox.innerHTML = '⏳ Procesando Excel...';
+
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('prefijo', prefijo);
+      formData.append('excluir_duplicados', $('excelDuplicados').checked ? '1' : '0');
+
+      const resp = await fetch('/auto-campaigns/upload-excel', { method: 'POST', body: formData });
+      const data = await resp.json();
+
+      if (data.success) {
+        uploadId = data.upload_id;
+        prefijoEnriquecido = prefijo;
+
+        // Resumen de validación (panel derecho)
+        const menos = (n) => n > 0 ? '−' + fmt(n) : '0';
+        const excluyendo = data.excluir_duplicados !== false;
+        $('vkTotal').textContent = fmt(data.total_consulta);
+        $('vkInvalidos').textContent = menos(data.invalidos || 0);
+        $('vkListaNegra').textContent = menos(data.lista_negra || 0);
+        $('vkDuplicados').textContent =
+          excluyendo ? menos(data.duplicados || 0) : fmt(data.duplicados) + ' incluidos';
+        $('vkAEnviar').textContent = fmt(data.a_enviar);
+        $('vkSummaryTime').textContent = 'enriquecido ' +
+          new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+        // Sin contactos para enviar: Enviar queda desactivado y se dice por qué.
+        if (!(data.a_enviar > 0)) {
+          const motivos = [];
+          if (data.duplicados > 0) motivos.push(`${data.duplicados} duplicados del día`);
+          if (data.lista_negra > 0) motivos.push(`${data.lista_negra} en tutelas`);
+          if (data.invalidos > 0) motivos.push(`${data.invalidos} inválidos`);
+          if (data.filtro_cartera > 0) motivos.push(`${data.filtro_cartera} por el filtro de cartera`);
+          const consejo = data.duplicados > 0 && data.excluir_duplicados !== false
+            ? ' Si quieres incluir los duplicados, desmarca "Excluir duplicados del día" y enriquece de nuevo.'
+            : '';
+          statusBox.className = 'excel-status visible warning';
+          statusBox.innerHTML = `⚠️ Enriquecido, pero no hay contactos para enviar`
+            + (motivos.length ? ` (${motivos.join(', ')}).` : '.') + consejo;
+          uploadId = null;
+          prefijoEnriquecido = null;
+          desactivarEnviar();
+          showToast('⚠️ No hay contactos para enviar', 'warning');
+          return;
+        }
+
+        statusBox.className = 'excel-status visible success';
+        statusBox.innerHTML = `✅ Enriquecido: ${fmt(data.a_enviar)} contactos listos`;
+        btnEnviar.disabled = false;
+        btnEnviar.innerHTML = `<i class="fas fa-upload"></i> Enviar ${fmt(data.a_enviar)} registros`;
+        $('excelHint').textContent = 'Detiene, limpia y carga; al terminar queda iniciada.';
+
+        showToast(`✅ ${fmt(data.a_enviar)} contactos listos`, 'success');
+      } else {
+        statusBox.className = 'excel-status visible error';
+        statusBox.innerHTML = '❌ ' + (data.message || 'Error');
+        limpiarResumen();
+        showToast('❌ ' + data.message, 'danger');
+      }
+    } catch (e) {
+      statusBox.className = 'excel-status visible error';
+      statusBox.innerHTML = '❌ Error: ' + e.message;
+      showToast('❌ Error: ' + e.message, 'danger');
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  // ══════════════════════════════════════════════════════
+  // ENVIAR
+  // ══════════════════════════════════════════════════════
+  document.getElementById('btnEnviarExcel').addEventListener('click', async () => {
+    if (!uploadId) { showToast('⚠️ Primero enriquece el Excel', 'warning'); return; }
+
+    const wolkvox_campaign_id = document.getElementById('excelCampaignId').value.trim();
+    const server_name = document.getElementById('excelServerName').value;
+    const campaign_type = document.getElementById('excelCampaignType').value;
+    const nombre = document.getElementById('excelNombre').value.trim();
+
+    if (!nombre) {
+      showToast('⚠️ El nombre es obligatorio', 'warning');
+      document.getElementById('excelNombre').focus();
+      return;
+    }
+    if (!wolkvox_campaign_id) { showToast('⚠️ El Campaign ID es obligatorio', 'warning'); return; }
+    if (!server_name) { showToast('⚠️ El servidor es obligatorio', 'warning'); return; }
+
+    const saludoExcel = document.getElementById('excelSaludo');
+    if (!confirm(`¿Enviar los contactos del Excel a Wolkvox?\n\nNombre: ${nombre}\nServidor: ${server_name}\nCampaign ID: ${wolkvox_campaign_id}\nPrefijo: ${prefijoEnriquecido}\nSaludo: ${saludoExcel.value ? saludoExcel.selectedOptions[0].textContent : 'sin saludo'}`)) return;
+
+    const btn = document.getElementById('btnEnviarExcel');
+    setLoading(btn, true, 'Enviando...');
+
+    try {
+      const resp = await fetch('/auto-campaigns/load-excel-wkv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          upload_id: uploadId,
+          nombre: nombre,
+          wolkvox_campaign_id: wolkvox_campaign_id,
+          server_name: server_name,
+          campaign_type: campaign_type,
+          saludo_id: saludoExcel.value || null,
+        })
+      });
+      const data = await resp.json();
+
+      if (data.success) {
+        let message = `✅ ${data.records_sent || 0} contactos enviados.`;
+        if (data.records_blocked > 0) message += ` 🚫 ${data.records_blocked} bloqueados.`;
+        if (data.duplicados > 0) message += ` 📋 ${data.duplicados} duplicados.`;
+        if (data.excluidos_saludo > 0) message += ` 💬 ${data.excluidos_saludo} sin los datos del saludo (no se cargaron).`;
+        showResult(true, message, data);
+        showToast('✅ Envío completado', 'success');
+
+        uploadId = null;
+        prefijoEnriquecido = null;
+        document.getElementById('excelFile').value = '';
+        document.getElementById('excelStatus').className = 'excel-status';
+        limpiarResumen();
+      } else {
+        showResult(false, '❌ ' + (data.message || 'Error'), data.records_fetched ? data : null);
+        showToast('❌ ' + (data.message || 'Error en el envío'), 'danger');
+      }
+    } catch (e) {
+      showResult(false, '❌ Error: ' + e.message);
+      showToast('❌ Error: ' + e.message, 'danger');
+    } finally {
+      setLoading(btn, false);
+      // setLoading vuelve a activar el botón: sin Excel enriquecido queda apagado.
+      if (!uploadId) desactivarEnviar();
+    }
+  });
+
+})();
+</script>
+<script src="{{ url_for('static', filename='js/saludos_select.js') }}"></script>
+{% endblock %}

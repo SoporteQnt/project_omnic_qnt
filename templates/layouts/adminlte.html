@@ -1,75 +1,225 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}QNT Kubo{% endblock %} | Contact Center</title>
+    <title>{% block title %}Omnic{% endblock %} | Omnic</title>
+    <link rel="icon" href="{{ url_for('static', filename='omnic/logos/favicon-halloween.svg' if tema_temporada == 'halloween' else 'omnic/logos/favicon.svg') }}" type="image/svg+xml">
+    <link rel="icon" href="{{ url_for('static', filename='omnic/logos/omnic-app-icon-32.png') }}" sizes="32x32" type="image/png">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='omnic/logos/omnic-app-icon-180.png') }}">
     
     <!-- Font Awesome -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.2/css/all.min.css">
     
-    <!-- QNT Kubo Design System -->
+    <!-- Omnic: tokens de marca primero; qntkubo.css traduce sus variables a esos tokens.
+         data-theme="light" fijo hasta que todas las páginas usen solo tokens (si no,
+         el modo oscuro del sistema dejaría textos oscuros sobre fondo oscuro). -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='omnic/tokens.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='omnic/omnic-motion.css') }}">
+    {% if tema_temporada == 'halloween' %}<link rel="stylesheet" href="{{ url_for('static', filename='omnic/halloween.css') }}">{% endif %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/qntkubo.css') }}">
     
+    {% if usuario_actual and usuario_actual.perfil != 'admin' %}
+    {# Analítica y Comercial: el servidor ya rechaza estas acciones (usuarios.py); aquí
+       solo se ocultan los botones de cargar, programar, editar y configurar de las
+       páginas que sí pueden ver. Actualizar embudo y completar días sí los usan. #}
+    <style>
+        .acciones-fila, #gwGuardar, #geTarifaCaja, #cdGuardarCaja,
+        a[href="/auto-campaigns/new"], a[href="/auto-campaigns/programar"], a[href="/auto-campaigns/excel"],
+        a[href="/config-sms"], a[href="/config-email"], a[href="/ivr/campanas"], a[href="/saludos-robot"],
+        a[href="/config-servers"], a[href="/config-bigquery"] { display: none !important; }
+        /* Marcador › En vivo (Comercial lo ve desde 18/12/2026): líneas, pausar, cambiar base, fechas, borrar y corregir */
+        .eq .stepper, .eq .herr [data-a="pausa"], .eq .herr [data-a="cambiar"], .eq .herr [data-a="editar"],
+        .eq .herr [data-a="borrar"], .eq .herr .div, #alertaPred .corregir { display: none !important; }
+    </style>
+    {% endif %}
     {% block extra_css %}{% endblock %}
+    <script src="{{ url_for('static', filename='omnic/pausa-refresco.js') }}"></script>
+    <style>
+        .pausa-refresco { position: fixed; right: 16px; bottom: 16px; z-index: 1080; display: flex; align-items: center; gap: 10px;
+                          max-width: calc(100vw - 32px); padding: 8px 10px 8px 14px; border-radius: var(--r-pill);
+                          background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-md);
+                          color: var(--text-2); font-size: var(--fs-sm); }
+        .pausa-refresco[hidden] { display: none; }
+        .pausa-refresco button { border: 0; border-radius: var(--r-pill); padding: 4px 12px; cursor: pointer;
+                                 background: var(--primary-600); color: var(--text-on-primary); font-size: var(--fs-sm); }
+    </style>
+    <style>
+        .sidebar-usuario { padding: 14px 20px; border-top: 1px solid rgba(255, 255, 255, 0.06);
+                           display: flex; align-items: center; gap: 10px; color: #fff; font-size: .82rem; }
+        .sidebar-usuario .quien { flex: 1; min-width: 0; }
+        .sidebar-usuario .nombre { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .sidebar-usuario .perfil { color: var(--text-sidebar); font-size: .72rem; }
+        .sidebar-usuario a { color: var(--text-sidebar); text-decoration: none; white-space: nowrap; }
+        .sidebar-usuario a:hover { color: #fff; }
+    </style>
 </head>
-<body>
+{# Menú: cada grupo se despliega al hacer clic en su nombre. El grupo de la
+   página actual arranca abierto. "activo" decide qué opción se resalta y
+   también arma la ruta (Grupo > Página) de la barra superior. #}
+{% set ep = current_endpoint or '' %}
+{# Orden del menú: Performance primero (lo que más se mira), luego Marcador y los demás canales.
+   Dentro de cada canal siempre el mismo orden por secciones ('sec'):
+   Resultados (tableros y reportes) → Operación (enviar, programar) → Ajustes
+   (plantillas, saludos). Así cada canal se lee igual.
+   Canales (Robot, Marcador, SMS, Email): mismas pestañas con el mismo nombre, solo las que
+   apliquen: Resultados (Tablero, Positivos, Gastos) → Descargas (Reportes) → Operación
+   (En vivo, Enviar, Programaciones) → Ajustes (Comunicaciones). Faltantes: #52, #53. Cada pestaña lleva el ícono que tiene en Robot. "Flujos de proceso" (/config-flujos-proceso)
+   queda fuera del menú hasta retomarlo en Robot. #}
+{% set menu = [
+    {'id': 'contacto', 'titulo': 'Performance', 'icono': 'fa-chart-column', 'items': [
+        {'sec': '', 'url': '/contacto/clientes', 'texto': 'Cartera', 'icono': 'fa-users', 'activo': ep == 'contacto_clientes_pagina'},
+        {'sec': '', 'url': '/cumplimiento', 'texto': 'Cumplimiento', 'icono': 'fa-bullseye', 'activo': ep == 'cumplimiento_pagina'},
+        {'sec': '', 'url': '/recaudo-ritmo', 'texto': 'Ritmo de recaudo', 'icono': 'fa-gauge-high', 'activo': ep == 'recaudo_ritmo_pagina'},
+        {'sec': '', 'url': '/recaudo-esperado', 'texto': 'Recaudo esperado', 'icono': 'fa-hand-holding-dollar', 'activo': ep == 'recaudo_esperado_pagina'},
+        {'sec': '', 'url': '/agentes', 'texto': 'Agentes', 'icono': 'fa-headset', 'activo': ep == 'agentes_pagina'},
+        {'sec': 'Planeación', 'url': '/ciclo', 'texto': 'Ciclo de clientes', 'icono': 'fa-arrows-spin', 'activo': ep == 'ciclo_pagina'},
+        {'sec': 'Planeación', 'url': '/agente-marcador', 'texto': 'Agente del marcador', 'icono': 'fa-robot', 'activo': ep == 'agente_marcador_pagina'},
+        {'sec': 'Planeación', 'url': '/flujos', 'texto': 'Flujos', 'icono': 'fa-diagram-project', 'activo': ep == 'flujos_pagina'},
+        {'sec': 'Planeación', 'url': '/estrategias', 'texto': 'Estrategias', 'icono': 'fa-chess', 'activo': ep == 'estrategias_pagina'},
+        {'sec': 'Planeación', 'url': '/acuerdos', 'texto': 'Acuerdos', 'icono': 'fa-handshake', 'activo': ep == 'acuerdos_pagina'},
+        {'sec': 'Contacto', 'url': '/contacto/diario', 'texto': 'Diario', 'icono': 'fa-sun', 'activo': ep == 'contacto_diario_pagina'},
+        {'sec': 'Contacto', 'url': '/contacto/graficas', 'texto': 'Gráficas', 'icono': 'fa-chart-line', 'activo': ep == 'contacto_graficas_pagina'},
+        {'sec': 'Contacto', 'url': '/contacto/intensidad', 'texto': 'Intensidad a la venta', 'icono': 'fa-fire', 'activo': ep == 'contacto_intensidad_pagina'},
+        {'sec': 'Contacto', 'url': '/contacto/alertas', 'texto': 'Alertas', 'icono': 'fa-bell', 'activo': ep == 'contacto_alertas_pagina'},
+        {'sec': 'Contacto', 'url': '/contacto/seguimiento', 'texto': 'Seguimiento tareas', 'icono': 'fa-list-check', 'activo': ep == 'contacto_seguimiento_pagina'},
+    ]},
+    {'id': 'ivr', 'titulo': 'Marcador', 'icono': 'fa-voicemail', 'items': [
+        {'sec': 'Resultados', 'url': '/ivr/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'ivr_dashboard_pagina'},
+        {'sec': 'Resultados', 'url': '/ivr/analitica', 'texto': 'Analítica', 'icono': 'fa-flask', 'activo': ep == 'ivr_analitica_pagina'},
+        {'sec': 'Resultados', 'url': '/ivr/positivos', 'texto': 'Positivos', 'icono': 'fa-circle-check', 'activo': ep == 'ivr_positivos_pagina'},
+        {'sec': 'Resultados', 'url': '/gastos-ivr', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_ivr_pagina'},
+        {'sec': 'Resultados', 'url': '/bitacora/tareas', 'texto': 'Bitácora de tareas', 'icono': 'fa-clipboard-check', 'activo': ep == 'bitacora_tareas_pagina'},
+        {'sec': 'Descargas', 'url': '/bitacora', 'texto': 'Bitácora', 'icono': 'fa-book', 'activo': ep == 'bitacora_pagina'},
+        {'sec': 'Operación', 'url': '/ivr/canales', 'texto': 'Canales en vivo', 'icono': 'fa-signal', 'activo': ep == 'ivr_canales_pagina'},
+        {'sec': 'Operación', 'url': '/ivr/campanas-estaq', 'texto': 'En vivo', 'icono': 'fa-tower-broadcast', 'activo': ep == 'ivr_campanas_estaq_pagina'},
+        {'sec': 'Operación', 'url': '/ivr/censo', 'texto': 'Censo', 'icono': 'fa-clipboard-list', 'activo': ep == 'ivr_censo_pagina'},
+        {'sec': 'Operación', 'url': '/ivr/seguimiento', 'texto': 'Seguimiento de procesos', 'icono': 'fa-chart-column', 'activo': ep == 'ivr_seguimiento_pagina'},
+        {'sec': 'Operación', 'url': '/ivr/campanas', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina', 'ivr_analitica_pagina', 'ivr_campanas_estaq_pagina', 'ivr_positivos_pagina', 'ivr_puente_pagina', 'ivr_censo_pagina', 'ivr_seguimiento_pagina', 'ivr_canales_pagina']},
+        {'sec': 'Operación', 'url': '/ivr/programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep == 'ivr_programaciones_pagina'},
+        {'sec': 'Operación', 'url': '/ivr/puente', 'texto': 'Puente en vivo', 'icono': 'fa-bridge', 'activo': ep == 'ivr_puente_pagina'},
+    ]},
+    {'id': 'robot', 'titulo': 'Robot', 'icono': 'fa-robot', 'items': [
+        {'sec': 'Resultados', 'url': '/tablero-robots', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'tablero_robots_pagina'},
+        {'sec': 'Resultados', 'url': '/positivos', 'texto': 'Positivos', 'icono': 'fa-check-circle', 'activo': ep == 'positivos_pagina'},
+        {'sec': 'Resultados', 'url': '/gastos-wolkvox', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_wolkvox_pagina'},
+        {'sec': 'Descargas', 'url': '/reportes', 'texto': 'Reportes', 'icono': 'fa-file-excel', 'activo': ep == 'reportes'},
+        {'sec': 'Operación', 'url': '/campanas-en-vivo', 'texto': 'En vivo', 'icono': 'fa-tower-broadcast', 'activo': ep == 'campanas_en_vivo_pagina'},
+        {'sec': 'Operación', 'url': '/auto-campaigns/new', 'texto': 'Enviar', 'icono': 'fa-upload',
+         'activo': (ep.startswith('auto_campaigns') and ep not in ['auto_campaigns_programaciones', 'auto_campaigns_programacioness']) or ep == 'campaign_form_excel'},
+        {'sec': 'Operación', 'url': '/auto-campaigns/ver_programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep == 'auto_campaigns_programaciones'},
+        {'sec': 'Ajustes', 'url': '/saludos-robot', 'texto': 'Comunicaciones', 'icono': 'fa-comment-dots', 'activo': ep == 'saludos_robot_pagina'},
+    ]},
+    {'id': 'sms', 'titulo': 'SMS', 'icono': 'fa-sms', 'items': [
+        {'sec': 'Resultados', 'url': '/dashboards', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'dashboards_page'},
+        {'sec': 'Resultados', 'url': '/sms/resultados', 'texto': 'Resultados por campaña', 'icono': 'fa-bullseye', 'activo': ep in ['sms_resultados_pagina', 'sms_positivos_pagina']},
+        {'sec': 'Resultados', 'url': '/gastos-sms', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_sms_pagina'},
+        {'sec': 'Descargas', 'url': '/sms/reportes', 'texto': 'Reportes', 'icono': 'fa-file-excel', 'activo': ep == 'sms_reportes_pagina' or (ep == 'envios_pagina' and request.args.get('canal') == 'sms')},
+        {'sec': 'Operación', 'url': '/sms/parrilla', 'texto': 'Parrilla de hoy', 'icono': 'fa-table-list', 'activo': ep == 'sms_parrilla_pagina'},
+        {'sec': 'Operación', 'url': '/sms/apoyos', 'texto': 'Subir apoyo', 'icono': 'fa-file-arrow-up', 'activo': ep == 'sms_apoyos_pagina'},
+        {'sec': 'Operación', 'url': '/sms/bitacora', 'texto': 'Bitácora', 'icono': 'fa-book', 'activo': ep in ['sms_bitacora_pagina', 'sms_en_vivo_pagina']},
+        {'sec': 'Operación', 'url': '/config-sms', 'texto': 'Envío por consulta', 'icono': 'fa-upload', 'activo': ep == 'config_sms'},
+        {'sec': 'Operación', 'url': '/api/sms/ver_programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': (ep in ['auto_campaigns_programacioness', 'auto_campaigns_programars']) or (ep == 'programaciones_historial' and request.args.get('canal') == 'sms')},
+        {'sec': 'Ajustes', 'url': '/plantillas?canal=sms', 'texto': 'Plantillas', 'icono': 'fa-images', 'activo': (ep == 'plantillas_galeria' and request.args.get('canal') == 'sms') or ep == 'config_mensajes'},
+    ]},
+    {'id': 'whatsapp', 'titulo': 'WhatsApp', 'familia': 'fa-brands', 'icono': 'fa-whatsapp', 'items': [
+        {'sec': 'Resultados', 'url': '/whatsapp/tablero', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'whatsapp_tablero_pagina'},
+    ]},
+    {'id': 'email', 'titulo': 'Email', 'icono': 'fa-envelope', 'items': [
+        {'sec': 'Resultados', 'url': '/email/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'email_dashboard_pagina'},
+        {'sec': 'Resultados', 'url': '/email/positivos', 'texto': 'Positivos', 'icono': 'fa-check-circle', 'activo': ep == 'email_positivos_pagina'},
+        {'sec': 'Resultados', 'url': '/gastos-email', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_email_pagina'},
+        {'sec': 'Descargas', 'url': '/email/reportes', 'texto': 'Reportes', 'icono': 'fa-file-excel', 'activo': ep == 'email_reportes_pagina'},
+        {'sec': 'Descargas', 'url': '/envios?canal=email', 'texto': 'Envíos', 'icono': 'fa-paper-plane', 'activo': ep == 'envios_pagina' and request.args.get('canal') != 'sms'},
+        {'sec': 'Operación', 'url': '/config-email', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep == 'config_email'},
+        {'sec': 'Operación', 'url': '/email/programaciones', 'texto': 'Programaciones', 'icono': 'fa-envelope', 'activo': ep == 'email_programaciones_pagina'},
+        {'sec': 'Operación', 'url': '/programaciones?canal=email', 'texto': 'Historial', 'icono': 'fa-clock-rotate-left', 'activo': ep == 'programaciones_historial' and request.args.get('canal') != 'sms'},
+        {'sec': 'Ajustes', 'url': '/email/plantillas', 'texto': 'Comunicaciones', 'icono': 'fa-comment-dots', 'activo': ep == 'email_plantillas_pagina'},
+        {'sec': 'Ajustes', 'url': '/plantillas', 'texto': 'Galería', 'icono': 'fa-images', 'activo': ep == 'plantillas_galeria' and request.args.get('canal') != 'sms'},
+    ]},
+    {'id': 'inbound', 'titulo': 'Inbound', 'icono': 'fa-phone-volume', 'items': [
+        {'sec': 'Resultados', 'url': '/inbound/tablero', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'inbound_tablero_pagina'},
+        {'sec': 'Resultados', 'url': '/inbound/positivos', 'texto': 'Positivos', 'icono': 'fa-check-circle', 'activo': ep == 'inbound_positivos_pagina'},
+        {'sec': 'Descargas', 'url': '/inbound/reportes', 'texto': 'Reportes', 'icono': 'fa-file-excel', 'activo': ep == 'inbound_reportes_pagina'},
+    ]},
+    {'id': 'programaciones', 'titulo': 'Programaciones', 'icono': 'fa-calendar-check', 'items': [
+        {'sec': '', 'url': '/programaciones/centro', 'texto': 'Centro de control', 'icono': 'fa-gauge-high', 'activo': ep == 'programaciones_centro_pagina'},
+        {'sec': '', 'url': '/programaciones/general', 'texto': 'General', 'icono': 'fa-list-check', 'activo': ep == 'programaciones_general_pagina'},
+        {'sec': '', 'url': '/programaciones/horarios', 'texto': 'Horarios', 'icono': 'fa-clock', 'activo': ep == 'programaciones_horarios_pagina'},
+    ]},
+    {'id': 'config', 'titulo': 'Administración', 'icono': 'fa-user-shield', 'items': [
+        {'sec': 'Seguridad', 'url': '/usuarios', 'texto': 'Usuarios', 'icono': 'fa-users', 'activo': ep == 'usuarios_pagina'},
+        {'sec': 'Seguridad', 'url': '/registro', 'texto': 'Registro', 'icono': 'fa-list', 'activo': ep == 'registro_pagina'},
+        {'sec': 'Configuración', 'url': '/config-general', 'texto': 'Parámetros generales', 'icono': 'fa-sliders-h', 'activo': ep == 'config_general'},
+        {'sec': 'Configuración', 'url': '/config-servers', 'texto': 'Servidores', 'icono': 'fa-server', 'activo': ep == 'config_servers'},
+        {'sec': 'Configuración', 'url': '/config-apis', 'texto': 'APIs', 'icono': 'fa-plug', 'activo': ep == 'config_apis'},
+        {'sec': 'Configuración', 'url': '/config-server-apis', 'texto': 'APIs por servidor', 'icono': 'fa-th', 'activo': ep == 'config_server_apis'},
+    ]},
+] %}
+{% set ns = namespace(grupo=None, item=None) %}
+{% for g in menu %}{% for it in g['items'] if it['activo'] %}{% set ns.grupo = g %}{% set ns.item = it %}{% endfor %}{% endfor %}
+
+{# grupo-<id>: estilos por grupo del menú (p. ej. ajustes de Omnic solo en Robot). #}
+<body class="{{ 'perfil-' ~ usuario_actual.perfil if usuario_actual else '' }} {{ 'grupo-' ~ ns.grupo['id'] if ns.grupo else '' }} {{ 'tema-' ~ tema_temporada if tema_temporada else '' }}">
 
 <div class="wrapper">
 
     <!-- SIDEBAR -->
     <aside class="sidebar" id="sidebar">
-        <div class="sidebar-logo">
-            <div class="logo-icon">Q</div>
-            <div>
-                <div class="logo-text">QNT</div>
-            </div>
-        </div>
+        <a href="/" class="sidebar-logo" aria-label="Omnic, ir al inicio">
+            <span class="omnic-logo-wrap" id="omnicLogo" style="--omnic-h: 30px; color: #fff">{% include '_omnic_logo.svg' %}</span>
+        </a>
         
+
         <nav class="sidebar-nav">
-            <div class="sidebar-section">INICIO</div>
-            <a href="/" class="sidebar-link {% if current_endpoint == 'index' %}active{% endif %}">
-                <i class="fas fa-tachometer-alt nav-icon"></i> Tablero
+            {# Cada opción se muestra solo si el perfil puede abrirla (usuarios.puede). #}
+            {% if puede_ver('/') %}
+            <a href="/" class="sidebar-link {% if ep == 'index' %}active{% endif %}">
+                <i class="fas fa-house nav-icon"></i> Inicio
             </a>
-            
-            
-            <div class="sidebar-section">PARAMETRIZACIÓN</div>
-            <a href="/config-general" class="sidebar-link {% if current_endpoint == 'config_general' %}active{% endif %}">
-                <i class="fas fa-cog nav-icon"></i> Parámetros generales
+            {% endif %}
+            {% if puede_ver('/licuadora') %}
+            <a href="/licuadora" class="sidebar-link {% if ep == 'licuadora_pagina' %}active{% endif %}">
+                <i class="fas fa-blender nav-icon"></i> Licuadora
             </a>
-            <a href="/config-bigquery" class="sidebar-link {% if current_endpoint == 'config_bigquery' %}active{% endif %}">
-                <i class="fas fa-database nav-icon"></i> Campañas BigQuery
-            </a>
-            <a href="/config-email" class="sidebar-link {% if current_endpoint == 'config_email' %}active{% endif %}">
-                <i class="fas fa-envelope nav-icon"></i> Envío Email
-            </a>
-            <a href="/config-sms" class="sidebar-link {% if current_endpoint == 'config_sms' %}active{% endif %}">
-                <i class="fas fa-sms nav-icon"></i> SMS
-            </a>
-            <a href="/config-mensajes" class="sidebar-link {% if current_endpoint == 'config_mensajes' %}active{% endif %}">
-                <i class="fas fa-envelope nav-icon"></i> Configuración Mensajes
-            </a>
-            <a href="/auto-campaigns/new" class="sidebar-link {% if current_endpoint and current_endpoint.startswith('auto_campaigns') %}active{% endif %}">
-                <i class="fas fa-robot nav-icon"></i> Crear 
-            </a>
-            <a href="/reportes" class="sidebar-link {% if current_endpoint == 'reportes' %}active{% endif %}">
-                <i class="fas fa-chart-bar nav-icon"></i> Reportes
-            </a>
-            <a href="/config-servers" class="sidebar-link {% if current_endpoint == 'config_servers' %}active{% endif %}">
-                <i class="fas fa-server nav-icon"></i> Servidores
-            </a>
-            <a href="/config-flujos-proceso" class="sidebar-link {% if current_endpoint == 'config_flujos_proceso' %}active{% endif %}">
-                <i class="fas fa-project-diagram nav-icon"></i> Flujos de proceso
-            </a>
-            <a href="/config-apis" class="sidebar-link {% if current_endpoint == 'config_apis' %}active{% endif %}">
-                <i class="fas fa-plug nav-icon"></i> APIs
-            </a>
-            <a href="/config-server-apis" class="sidebar-link {% if current_endpoint == 'config_server_apis' %}active{% endif %}">
-                <i class="fas fa-th nav-icon"></i> APIs por servidor
-            </a>
+            {% endif %}
+            {% for g in menu %}
+            {% set visibles = [] %}
+            {% for it in g['items'] if puede_ver(it['url']) %}{% set _ = visibles.append(it) %}{% endfor %}
+            {% if visibles %}
+            {% set abierto = ns.grupo and ns.grupo['id'] == g['id'] %}
+            <div class="sidebar-group {% if abierto %}open{% endif %}" data-grupo="{{ g['id'] }}" {% if abierto %}data-actual="1"{% endif %}>
+                <button type="button" class="sidebar-group-toggle" aria-expanded="{{ 'true' if abierto else 'false' }}">
+                    <i class="{{ g.get('familia', 'fas') }} {{ g['icono'] }} nav-icon"></i>
+                    <span>{{ g['titulo'] }}</span>
+                    <i class="fas fa-chevron-down sidebar-group-chevron"></i>
+                </button>
+                <div class="sidebar-group-items">
+                    {# Subtítulo de sección solo si el grupo visible tiene más de una. #}
+                    {% set secs = visibles | map(attribute='sec') | select | unique | list %}
+                    {% set ps = namespace(sec=None) %}
+                    {% for it in visibles %}
+                    {% if it['sec'] and secs | length > 1 and it['sec'] != ps.sec %}<div class="sidebar-subtitulo">{{ it['sec'] }}</div>{% set ps.sec = it['sec'] %}{% endif %}
+                    <a href="{{ it['url'] }}" class="sidebar-link {% if it['activo'] %}active{% endif %}">
+                        <i class="fas {{ it['icono'] }} nav-icon"></i> {{ it['texto'] }}
+                    </a>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+            {% endfor %}
         </nav>
-        
-        
+
+        {% if usuario_actual %}
+        <div class="sidebar-usuario">
+            <i class="fas fa-user-circle" style="font-size:1.4rem;"></i>
+            <div class="quien">
+                <div class="nombre" title="{{ usuario_actual.usuario }}">{{ usuario_actual.nombre or usuario_actual.usuario }}</div>
+                <div class="perfil">{{ perfil_actual }} · <a href="/cambiar-clave">Clave</a></div>
+            </div>
+            <a href="/logout" title="Salir"><i class="fas fa-sign-out-alt"></i> Salir</a>
+        </div>
+        {% endif %}
     </aside>
 
     <!-- CONTENT WRAPPER -->
@@ -81,22 +231,31 @@
                 <button class="menu-toggle" id="menuToggle">
                     <i class="fas fa-bars"></i>
                 </button>
-                <span class="nav-title">{% block navbar_title %}QNT Kubo{% endblock %}</span>
+                <span class="nav-title">{% block navbar_title %}
+                    {%- if ns.item -%}
+                    <span class="nav-ruta">{{ ns.grupo['titulo'] }}</span>
+                    <i class="fas fa-chevron-right nav-ruta-sep"></i>
+                    {{ ns.item['texto'] }}
+                    {%- elif ep == 'index' -%}Inicio{%- else -%}Omnic{%- endif -%}
+                {% endblock %}</span>
             </div>
-            <div class="nav-right">
-                <a href="/" title="Inicio"><i class="fas fa-home"></i></a>
-            </div>
+            {% if usuario_actual and puede_ver('/api/ivr/estaq/fin-alertas') %}
+            {# Alarma de campañas por terminar (static/omnic/alerta-fin-campanas.js, jtortiz 11/12/2026) #}
+            <div class="nav-right"><button type="button" class="alarma-fin-btn" id="alarmaFinBtn" aria-haspopup="true">
+                <i class="fas fa-bell-slash"></i><span class="txt">Alarma</span></button></div>
+            {% endif %}
         </nav>
 
         <!-- CONTENT -->
         <div class="content">
             <div class="content-header">
-                {% block page_title %}<h1>Panel</h1>{% endblock %}
-                {% block page_subtitle %}{% endblock %}
-                <ol class="breadcrumb">
-                    <li><a href="/">Inicio</a></li>
-                    {% block breadcrumb %}{% endblock %}
-                </ol>
+                {% if ns.item or ep == 'index' %}
+                <div class="page-icon"><i class="fas {{ ns.item['icono'] if ns.item else 'fa-house' }}"></i></div>
+                {% endif %}
+                <div class="page-head-text">
+                    <div class="page-head">{% block page_title %}<h1>Panel</h1>{% endblock %}</div>
+                    <div class="page-sub">{% block page_subtitle %}{% endblock %}</div>
+                </div>
             </div>
             
             {% block content %}{% endblock %}
@@ -109,6 +268,141 @@
 <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js"></script>
 <script>
+// Avisos de advertencia o error que muestra una pantalla (showToast de cada página) →
+// logs/ del servidor con quién y en qué página (registro_logs.registrar_aviso_pantalla).
+// Muchas veces la pantalla frena la acción sin llamar al servidor; así queda el porqué.
+window.registrarAvisoPantalla = (function () {
+  const ultimos = {};
+  return function (mensaje, tipo) {
+    try {
+      if (!['warning', 'danger', 'error'].includes(tipo)) return;
+      const texto = String(mensaje || '').slice(0, 300);
+      const ahora = Date.now();
+      if (ultimos[texto] && ahora - ultimos[texto] < 5000) return;  // el mismo aviso repetido
+      ultimos[texto] = ahora;
+      const datos = JSON.stringify({ pagina: location.pathname, mensaje: texto, tipo: tipo });
+      navigator.sendBeacon('/api/registro/aviso-pantalla', new Blob([datos], { type: 'application/json' }));
+    } catch (e) { /* el registro nunca rompe la pantalla */ }
+  };
+})();
+// Logo del menú como indicador de carga (guía Omnic: .is-loading + .has-waves):
+// la O gira y salen las ondas mientras una consulta tarda más de 400 ms.
+// El log en vivo se consulta cada pocos segundos y no cuenta.
+// Halloween: con "reducir movimiento" el murciélago no vuela (se queda en la i).
+(function () {
+    const svg = document.querySelector('#omnicLogo .omnic-logo');
+    if (svg && svg.pauseAnimations && matchMedia('(prefers-reduced-motion: reduce)').matches) svg.pauseAnimations();
+})();
+(function () {
+    const logo = document.getElementById('omnicLogo');
+    if (!logo || !window.fetch) return;
+    const IGNORAR = ['/api/recent_logs'];
+    let pendientes = 0, encender = null, apagar = null;
+    const original = window.fetch;
+    window.fetch = function (recurso) {
+        const url = typeof recurso === 'string' ? recurso : (recurso && recurso.url) || '';
+        if (IGNORAR.some(u => url.indexOf(u) !== -1)) return original.apply(this, arguments);
+        pendientes++;
+        clearTimeout(apagar);
+        if (!encender) encender = setTimeout(() => logo.classList.add('has-waves', 'is-loading'), 400);
+        return original.apply(this, arguments).finally(() => {
+            if (--pendientes > 0) return;
+            pendientes = 0;
+            clearTimeout(encender); encender = null;
+            apagar = setTimeout(() => logo.classList.remove('is-loading'), 300);
+        });
+    };
+})();
+
+// Textos de carga ("Cargando…", "Consultando…", "Calculando…", "Leyendo…", "Midiendo…",
+// "Validando…") con la animación de Omnic: bloque → loader completo; en botón o en línea → O pequeña.
+// Revisa también lo que las páginas pintan después (MutationObserver).
+(function () {
+    const PATRON = /^\s*(cargando|consultando|calculando|leyendo|midiendo|validando|procesando|actualizando)\b[^]*?(\.\.\.|…)\s*\)?\s*$/i;
+    const SALTAR = 'script,style,select,option,textarea,input,svg,.omnic-logo-wrap,.logs-panel,pre,code';
+    function textoPropio(el) {
+        let t = '';
+        for (const n of el.childNodes) if (n.nodeType === 3) t += n.textContent;
+        return t;
+    }
+    function revisar(el) {
+        if (!(el instanceof Element) || el.closest(SALTAR)) return;
+        const t = textoPropio(el);
+        const tiene = el.classList.contains('omnic-cargando') || el.classList.contains('omnic-cargando-mini');
+        if (t.trim() && PATRON.test(t) && !el.querySelector('.fa-spin,.spinner,.spinner-sm,.wkv-spinner,.spinner-border')) {
+            if (tiene) return;
+            // En botones, elementos en línea o cajas angostas va la O pequeña para no descuadrar.
+            const enLinea = el.closest('button,.btn') || /^inline/.test(getComputedStyle(el).display) || el.getBoundingClientRect().width < 280;
+            el.classList.add(enLinea ? 'omnic-cargando-mini' : 'omnic-cargando');
+        } else if (tiene) {
+            el.classList.remove('omnic-cargando', 'omnic-cargando-mini');
+        }
+    }
+    function barrer(raiz) {
+        if (!(raiz instanceof Element)) return;
+        revisar(raiz);
+        raiz.querySelectorAll('*').forEach(revisar);
+    }
+    const raiz = document.querySelector('.content-wrapper');
+    if (!raiz) return;
+    barrer(raiz);
+    new MutationObserver(cambios => {
+        for (const c of cambios) {
+            if (c.type === 'characterData') revisar(c.target.parentElement);
+            else { revisar(c.target); c.addedNodes.forEach(barrer); }
+        }
+    }).observe(raiz, { childList: true, subtree: true, characterData: true });
+})();
+
+// Columna fija: las tablas deslizables dejan fija su primera columna (qntkubo.css). Si la tabla
+// empieza con Fecha o ID y el nombre viene después (Campaña, Nombre, Agente, Tarea, Cliente),
+// se fija esa columna en su lugar: marca la tabla con data-col-fija y sus celdas con .col-fija.
+// Solo mira los títulos; las tablas con casilla de selección (.sel-col) llevan su propia regla.
+(function () {
+    const CAJAS = '.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja, ' +
+        '.rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla, ' +
+        '.table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body';
+    const PRIMERA_SIN_NOMBRE = /^(fecha|enviado|entrega|última llamada|primer sms|cuándo|id|sms)\b/i;
+    const NOMBRE = /^(campaña|nombre|agente|tarea|cliente)\b/i;
+    const texto = c => (c.textContent || '').replace(/[▲▼↑↓]/g, '').trim();
+    function columnaDe(tabla) {
+        if (tabla.querySelector('.sel-col')) return 0;
+        const cab = tabla.tHead && tabla.tHead.rows.length ? tabla.tHead.rows[tabla.tHead.rows.length - 1] : null;
+        if (!cab || !cab.cells.length || !PRIMERA_SIN_NOMBRE.test(texto(cab.cells[0]))) return 0;
+        for (let i = 1; i < Math.min(cab.cells.length, 4); i++) if (NOMBRE.test(texto(cab.cells[i]))) return i;
+        return 0;
+    }
+    function marcar(tabla) {
+        const n = columnaDe(tabla);
+        if (!n) {
+            if (tabla.hasAttribute('data-col-fija')) {
+                tabla.removeAttribute('data-col-fija');
+                tabla.querySelectorAll('.col-fija').forEach(c => c.classList.remove('col-fija'));
+            }
+            return;
+        }
+        tabla.setAttribute('data-col-fija', n);
+        for (const fila of tabla.rows) {
+            let col = 0;
+            for (const c of fila.cells) {
+                c.classList.toggle('col-fija', col === n && c.colSpan === 1);
+                col += c.colSpan || 1;
+            }
+        }
+    }
+    let pendiente = false;
+    function revisar() {
+        pendiente = false;
+        document.querySelectorAll(CAJAS).forEach(caja => caja.querySelectorAll('table').forEach(marcar));
+    }
+    function programar() { if (!pendiente) { pendiente = true; requestAnimationFrame(revisar); } }
+    const raiz = document.querySelector('.content-wrapper');
+    if (!raiz) return;
+    programar();
+    // Solo cambios de contenido (no de atributos): marcar celdas no vuelve a disparar la revisión.
+    new MutationObserver(programar).observe(raiz, { childList: true, subtree: true });
+})();
+
 (function() {
     const sidebar = document.getElementById('sidebar');
     const toggle = document.getElementById('menuToggle');
@@ -133,7 +427,7 @@
         } else {
             sidebar.classList.remove('hidden');
             contentWrapper.classList.remove('full');
-            mainFooter.classList.remove('full');
+            if (mainFooter) mainFooter.classList.remove('full');
         }
     }
     
@@ -144,7 +438,7 @@
         } else {
             sidebar.classList.add('hidden');
             contentWrapper.classList.add('full');
-            mainFooter.classList.add('full');
+            if (mainFooter) mainFooter.classList.add('full');
         }
     }
     
@@ -174,6 +468,26 @@
         overlay.classList.remove('active');
     });
     
+    const CLAVE_GRUPOS = 'menu_grupos_abiertos';
+    let abiertos = {};
+    try { abiertos = JSON.parse(localStorage.getItem(CLAVE_GRUPOS)) || {}; } catch (e) { abiertos = {}; }
+    document.querySelectorAll('.sidebar-group').forEach(function(grupo) {
+        const id = grupo.dataset.grupo;
+        const boton = grupo.querySelector('.sidebar-group-toggle');
+        // El grupo de la página actual siempre arranca abierto.
+        if (!grupo.dataset.actual && abiertos[id]) {
+            grupo.classList.add('open');
+            boton.setAttribute('aria-expanded', 'true');
+        }
+        boton.addEventListener('click', function() {
+            const abrir = !grupo.classList.contains('open');
+            grupo.classList.toggle('open', abrir);
+            boton.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+            abiertos[id] = abrir;
+            try { localStorage.setItem(CLAVE_GRUPOS, JSON.stringify(abiertos)); } catch (e) {}
+        });
+    });
+
     document.addEventListener('keydown', function(e) {
         if (e.key === 'Escape') {
             sidebar.classList.remove('open');
@@ -182,6 +496,9 @@
     });
 })();
 </script>
+{% if usuario_actual and puede_ver('/api/ivr/estaq/fin-alertas') %}
+<script src="{{ url_for('static', filename='omnic/alerta-fin-campanas.js', v='20261216b') }}"></script>
+{% endif %}
 {% block extra_js %}{% endblock %}
 </body>
 </html>

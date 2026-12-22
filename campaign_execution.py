@@ -17,7 +17,7 @@ import csv
 import re
 import time
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from apis import get_api
@@ -36,6 +36,10 @@ API_CARGUE_CLIENTES = "Cargue de clientes"
 
 _running_lock = threading.Lock()
 _running_campaign_ids: set[int] = set()
+
+# Tipos de campaña que cancelan el cargue si falla "Borrar clientes campaña".
+# WhatsApp no está: conserva el comportamiento anterior (aviso y continúa).
+TIPOS_ABORTAN_SI_FALLA_LIMPIEZA: tuple[str, ...] = ("Llamada",)
 
 # Campos numéricos habituales en respuesta Wolkvox (ES / EN)
 # real_time.php?api=campaigns usa: records, dial, answer, status, campaign (nombre)
@@ -561,7 +565,22 @@ def _step_consultar(
     return result, row, finished
 
 
-def _run_prepare_steps(campaign: Campaign) -> bool:
+def _run_prepare_steps(
+    campaign: Campaign,
+    abortar_si_falla_limpieza_tipos: tuple[str, ...] = TIPOS_ABORTAN_SI_FALLA_LIMPIEZA,
+) -> bool:
+    """
+    Parar → borrar clientes → cargue.
+
+    abortar_si_falla_limpieza_tipos: tipos de campaña para los que, si falla
+    "Borrar clientes campaña", se cancela el cargue. Los tipos que no estén
+    en la lista (por defecto WhatsApp) mantienen el comportamiento anterior:
+    se registra un aviso y se continúa con el cargue.
+    """
+    tipo_campana = (campaign.tipo_campana or "").strip()
+    abortar_si_falla_limpieza = tipo_campana.lower() in {
+        t.strip().lower() for t in abortar_si_falla_limpieza_tipos
+    }
     rules = get_campaign_execution_rules()
     for step in rules["prepare_campaign"]:
         api_name = step["api"]
@@ -593,6 +612,14 @@ def _run_prepare_steps(campaign: Campaign) -> bool:
             try:
                 result = _invoke_named_api(api_name, campaign)
                 if not result.get("success"):
+                    if abortar_si_falla_limpieza:
+                        _log(
+                            f"[API] {step['description']} (id={campaign.id}): "
+                            f"{result.get('message')} — cargue cancelado "
+                            f"(tipo {tipo_campana})",
+                            level="ERROR",
+                        )
+                        return False
                     _log(
                         f"[API] {step['description']} (id={campaign.id}): "
                         f"{result.get('message')} — se continúa con el cargue",
@@ -601,6 +628,13 @@ def _run_prepare_steps(campaign: Campaign) -> bool:
                 else:
                     _log(f"[API] {step['description']} (id={campaign.id}): OK")
             except Exception as exc:
+                if abortar_si_falla_limpieza:
+                    _log(
+                        f"[API] {step['description']} (id={campaign.id}): "
+                        f"excepción {exc} — cargue cancelado (tipo {tipo_campana})",
+                        level="ERROR",
+                    )
+                    return False
                 _log(
                     f"[API] {step['description']} (id={campaign.id}): "
                     f"excepción {exc} — se continúa con el cargue",
@@ -663,6 +697,20 @@ def run_campaign_wolkvox_workflow(campaign_id: int) -> None:
         )
         return
 
+    # Copia de prueba: solo el servidor 'prueba' y la campaña permitida (el
+    # flujo_proceso_id es el ID de la campaña en Wolkvox). Además del bloqueo
+    # en invoke_handler.
+    from modo_prueba import motivo_bloqueo_objetivo
+    motivo_copia = motivo_bloqueo_objetivo(
+        (campaign.servidor or "").strip(), (campaign.flujo_proceso_id or "").strip()
+    )
+    if motivo_copia:
+        _log(
+            f"[API] Secuencia Wolkvox omitida campaña id={campaign.id}: {motivo_copia}",
+            level="WARNING",
+        )
+        return
+
     rules = get_campaign_execution_rules()
     _log(
         f"[API] Inicio secuencia Wolkvox campaña id={campaign.id} "
@@ -703,7 +751,7 @@ def run_campaign_wolkvox_workflow(campaign_id: int) -> None:
 
             server_name = (campaign.servidor or "").strip()
             campaign_name = (campaign.nombre or "").strip() or f"campaign_{campaign.id}"
-            end_dt = datetime.utcnow()
+            end_dt = datetime.now(timezone.utc).replace(tzinfo=None)
 
             # Ventana: día completo del end_dt
             date_ini = end_dt.replace(hour=0, minute=0, second=0, microsecond=0).strftime("%Y-%m-%d")
@@ -750,6 +798,13 @@ def run_campaign_wolkvox_workflow(campaign_id: int) -> None:
                 f"&date_ini={date_ini_ts}"
                 f"&date_end={date_end_ts}"
             )
+
+            # Copia de prueba: el CDR es de toda la instancia, no solo de la
+            # campaña permitida → no se descarga (queda registrado como aviso).
+            from modo_prueba import motivo_bloqueo_solo_lectura_global
+            motivo_copia = motivo_bloqueo_solo_lectura_global("el reporte CDR de toda la instancia")
+            if motivo_copia:
+                raise RuntimeError(motivo_copia)
 
             headers = get_authorization_headers(server_name) or {}
             resp = requests.get(url, headers=headers, timeout=60)

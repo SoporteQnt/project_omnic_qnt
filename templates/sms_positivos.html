@@ -1,0 +1,366 @@
+{% extends "layouts/adminlte.html" %}
+{# SMS › Positivos (#55): misma estructura que Email › Positivos y Marcador › Positivos (filtros, tarjeta por
+   operación con su Excel, tortas por campaña) más la tabla por campaña y la lista de personas.
+   Datos: /api/sms/positivos (positivos_sms.resumen); Excel: /api/sms/positivos/descargar. #}
+{% block title %}Positivos SMS{% endblock %}
+{% block page_title %}Resultados por campaña{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Clientes que después del SMS hicieron clic en el link, llamaron, escribieron por WhatsApp o pagaron, por operación y campaña</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Resultados por campaña</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .sp-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .sp-filtros .form-group { margin-bottom: 0; }
+  .sp-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
+  .sp-kpi { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; min-width: 0; }
+  .sp-kpi .l { font-size: .95rem; font-weight: 700; color: var(--text); }
+  .sp-kpi .m { font-size: .74rem; color: var(--text-3); margin-top: 1px; }
+  .sp-kpi .v { font-size: 1.8rem; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
+  .sp-kpi .s { font-size: .78rem; color: var(--text-3); }
+
+  .pos-grupos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 12px; }
+  .pos-grupo { border: 1px solid var(--border); border-top: 4px solid var(--c); border-radius: 8px; padding: 14px;
+               display: flex; flex-direction: column; gap: 6px; }
+  .pos-grupo .nombre { font-weight: 700; font-size: .85rem; color: var(--c); letter-spacing: .02em; }
+  .pos-grupo .total { font-size: 1.9rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .pos-grupo .detalle { font-size: .75rem; color: var(--text-secondary); min-height: 1.1em; }
+  .pos-grupo.vacio { opacity: .5; }
+
+  .pos-torta-root {
+    --serie-1: #007FBC; --serie-2: #eb6834; --serie-3: #1baf7a; --serie-4: #eda100; --serie-5: #e87ba4;
+    --serie-6: #008300; --serie-7: #4a3aa7; --serie-8: #e34948; --gris-1: #c3c2b7; --gris-2: #a3a29a;
+    --superficie: var(--surface);
+  }
+  .pos-muestra { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .pos-tortas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 16px; }
+  .pos-torta { border: 1px solid var(--border); border-top: 4px solid var(--c); border-radius: 8px; padding: 14px; }
+  .pos-torta h4 { font-size: .9rem; font-weight: 700; margin: 0 0 8px; color: var(--c); }
+  .pos-torta svg { display: block; margin: 0 auto 10px; overflow: visible; }
+  .pos-torta path { stroke: var(--superficie); stroke-width: 2; cursor: default; transition: opacity .15s; }
+  .pos-torta svg:hover path { opacity: .55; }
+  .pos-torta svg path:hover { opacity: 1; }
+  .pos-torta .centro-num { font-size: 22px; font-weight: 700; fill: var(--text-primary); }
+  .pos-torta .centro-txt { font-size: 11px; fill: var(--text-muted); }
+  .pos-torta .tabla-cargues { max-height: 220px; overflow-y: auto; }
+  .pos-torta table { width: 100%; font-size: .8rem; color: var(--text-secondary); }
+  .pos-torta td { padding: 2px 0; vertical-align: top; text-align: left; }
+  .pos-torta td.cifra { text-align: right; white-space: nowrap; padding-left: 8px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  .pos-tooltip { position: fixed; pointer-events: none; background: var(--text-primary); color: #fff; font-size: .8rem;
+                 padding: 6px 10px; border-radius: var(--r-md); box-shadow: var(--shadow-md); display: none; z-index: 1000; max-width: 280px; }
+
+  .sp-tabla-caja { max-height: 66vh; overflow: auto; }
+  .sp-tabla { font-size: .82rem; }
+  .sp-tabla thead th { position: sticky; top: 0; background: var(--surface-2); z-index: 1; white-space: nowrap; }
+  .sp-tabla td { vertical-align: middle; }
+  .sp-tabla td.num, .sp-tabla th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .sp-campana { display: inline-block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+  .sp-senal { margin-right: 3px; }
+</style>
+{% endblock %}
+
+{% block content %}
+{% with grupo='resultados', activa='mes' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}
+<div class="card card-outline card-primary">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-filter mr-1"></i> Filtros</h3></div>
+  <div class="card-body">
+    <div class="sp-filtros">
+      <div class="form-group"><label for="spDesde">SMS desde</label>
+        <input type="date" id="spDesde" class="form-control" value="{{ desde }}"></div>
+      <div class="form-group"><label for="spHasta">SMS hasta</label>
+        <input type="date" id="spHasta" class="form-control" value="{{ hasta }}"></div>
+      <div class="form-group" style="min-width:200px;"><label for="spOperacion">Operación</label>
+        <select id="spOperacion" class="form-control"><option value="">Todas las operaciones</option></select></div>
+      <div class="form-group" style="flex:1; min-width:260px;"><label for="spCampana">Campaña</label>
+        <select id="spCampana" class="form-control"><option value="">Todas las campañas</option></select></div>
+      <button type="button" class="btn btn-primary" id="spConsultar"><i class="fas fa-sync-alt mr-1"></i> Actualizar</button>
+    </div>
+    <div class="mt-2 small text-muted">
+      Un positivo es un cliente que, después de recibir el SMS, respondió por el canal al que apuntaba (destino del
+      Id Mensaje): llamó a la línea si era PBX u OPBX, escribió por WhatsApp si era WS, pagó si era PAG o hizo clic si era landing
+      (LAN/LAND/DIAG). La respuesta cuenta solo si es del mismo mes del SMS, y si recibió varios SMS de
+      ese destino antes de responder se le asigna al último. Las fechas deben estar dentro de un mismo mes.
+    </div>
+    <div id="spEstado" class="text-muted mt-2 small"></div>
+  </div>
+</div>
+
+<div class="sp-kpis franja-kpis">
+  <div class="sp-kpi"><div class="l">Total</div><div class="m">Clientes positivos</div><div class="v" id="kPos">—</div><div class="s" id="kPosSub"></div></div>
+  <div class="sp-kpi"><div class="l">Link pagos</div><div class="m">Clientes que pagaron · SMS PAG</div><div class="v" id="kPago">—</div><div class="s" id="kPagoSub"></div></div>
+  <div class="sp-kpi"><div class="l">Link landing</div><div class="m">Clientes con clic en el link · SMS LAN/LAND/DIAG</div><div class="v" id="kClic">—</div><div class="s" id="kClicSub"></div></div>
+  <div class="sp-kpi"><div class="l">WhatsApp</div><div class="m">Clientes que escribieron · SMS WS</div><div class="v" id="kWhatsapp">—</div><div class="s" id="kWhatsappSub"></div></div>
+  <div class="sp-kpi"><div class="l">Llamadas inbound</div><div class="m">Clientes que llamaron · SMS PBX/OPBX</div><div class="v" id="kInbound">—</div><div class="s" id="kInboundSub"></div></div>
+</div>
+
+<div class="card card-outline card-success">
+  <div class="card-header d-flex align-items-center justify-content-between">
+    <h3 class="card-title"><i class="fas fa-file-excel mr-1"></i> Positivos por operación — <span id="spTotal">…</span></h3>
+    <button type="button" class="btn btn-success btn-sm" id="spExcel"><i class="fas fa-file-excel mr-1"></i> Descargar todos (Excel)</button>
+  </div>
+  <div class="card-body">
+    <div class="pos-grupos" id="spGrupos"><span class="text-muted small">Cargando…</span></div>
+    <p class="text-muted small mt-3 mb-0">
+      Clientes sin repetir. La operación es la del cliente en el intradía (foto de fin de mes si el mes ya cerró).
+      Cada Excel trae un renglón por cliente y SMS positivo, y la hoja "Por campaña".
+    </p>
+  </div>
+</div>
+
+<div class="card card-outline card-info pos-torta-root">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-chart-pie mr-1"></i> Positivos por campaña en cada operación</h3></div>
+  <div class="card-body">
+    <div class="pos-tortas" id="spTortas"><span class="text-muted small">Cargando…</span></div>
+    <p class="text-muted small mt-3 mb-0">
+      Cada campaña es una tajada (nombre del envío sin la fecha). El centro son los clientes sin repetir; un cliente
+      que respondió a SMS de dos campañas cuenta en las dos tajadas. En cada torta, sus 8 campañas más grandes llevan color
+      y las demás van en gris, también con su fila en la tabla.
+    </p>
+  </div>
+</div>
+
+<div class="card card-outline card-secondary">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-table mr-1"></i> Resultado por campaña</h3></div>
+  <div class="card-body">
+    <div class="sp-tabla-caja table-responsive">
+      <table class="table table-sm table-hover sp-tabla mb-0">
+        <thead><tr><th>Operación</th><th>Campaña</th><th>Destino</th><th class="num">Envíos</th><th class="num">SMS entregados</th>
+          <th class="num">Clientes</th><th class="num">Positivos</th><th class="num">% positivos</th><th class="num">Clic</th>
+          <th class="num">Inbound</th><th class="num">WhatsApp</th><th class="num">Pago</th></tr></thead>
+        <tbody id="tCampanas"><tr><td colspan="12" class="text-muted text-center py-4">Cargando…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="small text-muted mt-2">% positivos = clientes positivos ÷ clientes que recibieron esa campaña. Destino = sufijo
+      del Id Mensaje (PBX y OPBX llamada, WS WhatsApp, PAG pagos, LAN portal): solo cuenta la respuesta de su destino (el clic, solo en landing).</div>
+  </div>
+</div>
+
+<div class="card card-outline card-secondary">
+  <div class="card-header d-flex align-items-center justify-content-between">
+    <h3 class="card-title"><i class="fas fa-users mr-1"></i> Personas — <span id="spPersonas">…</span></h3>
+    <select id="spSenal" class="form-control form-control-sm" style="width:auto;"><option value="">Toda señal</option></select>
+  </div>
+  <div class="card-body">
+    <div class="sp-tabla-caja table-responsive">
+      <table class="table table-sm table-hover sp-tabla mb-0">
+        <thead><tr><th>SMS</th><th>Nombre</th><th>Teléfono</th><th>Operador</th><th>Campaña</th><th>Señales</th>
+          <th>Primera llamada</th><th>Primer WhatsApp</th><th>Pago</th><th class="num">Valor pagado</th></tr></thead>
+        <tbody id="tPersonas"><tr><td colspan="10" class="text-muted text-center py-4">Cargando…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="small text-muted mt-2">La tabla muestra hasta <span id="spMax">2.000</span> renglones (cliente × SMS); el Excel trae todos.</div>
+  </div>
+</div>
+<div class="pos-tooltip" id="spTooltip"></div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const fmt = n => Number(n || 0).toLocaleString('es-CO');
+  const plata = v => v ? `$ ${fmt(Math.round(v))}` : '—';
+  const pct = (a, b) => b ? `${(a / b * 100).toLocaleString('es-CO', { maximumFractionDigits: 2 })} %` : '—';
+  const escapar = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // Mismos colores por operación que Marcador › Positivos y Email › Positivos.
+  const COLORES = { DIGITAL: '#1570ef', SATELITES: '#6938ef', MANTENIMIENTO: '#039855', RBK: '#dc6803',
+                    MONTOS_ALTOS: '#3e4784', OTRO: '#c11574', SIN: '#667085' };
+  const DESTINO = { clic: 'landing', inbound: 'PBX/OPBX', whatsapp: 'WS', pago: 'PAG' };
+  const BADGE = { 'Clic en el link': 'badge-info', 'Llamada inbound': 'badge-primary', 'WhatsApp': 'badge-success', 'Pago': 'badge-warning' };
+  let personas = [], totalPersonas = 0, sinOperacion = 'SIN', senales = {};
+  const nombreGrupo = g => g === sinOperacion ? 'Sin operación' : String(g || '').replace(/_/g, ' ');
+  const filtroGrupo = g => g === sinOperacion ? 'SIN' : `G:${g}`;
+
+  function parametros(extra) {
+    return new URLSearchParams(Object.assign({ desde: $('spDesde').value, hasta: $('spHasta').value,
+      operacion: $('spOperacion').value, campana: $('spCampana').value }, extra || {})).toString();
+  }
+
+  function pintarOperaciones(grupos, actual) {
+    const sel = $('spOperacion');
+    const nombres = grupos.map(g => g.grupo).filter(g => g !== sinOperacion);
+    sel.innerHTML = '<option value="">Todas las operaciones</option>'
+      + nombres.map(g => `<option value="G:${escapar(g)}">${escapar(nombreGrupo(g))}</option>`).join('')
+      + '<option value="SIN">Sin operación</option>';
+    sel.value = actual || '';
+  }
+
+  function pintarCampanas(lista, actual) {
+    const sel = $('spCampana');
+    sel.innerHTML = '<option value="">Todas las campañas</option>'
+      + lista.map(c => `<option value="${escapar(c)}">${escapar(c)}</option>`).join('');
+    sel.value = lista.includes(actual) ? actual : '';
+  }
+
+  function pintarKpis(t) {
+    $('kPos').textContent = fmt(t.clientes_positivos);
+    $('kPosSub').textContent = `${pct(t.clientes_positivos, t.clientes)} de ${fmt(t.clientes)} clientes con SMS · ${fmt(t.entregados)} SMS entregados`;
+    [['clic', 'kClic'], ['inbound', 'kInbound'], ['whatsapp', 'kWhatsapp'], ['pago', 'kPago']].forEach(([k, id]) => {
+      $(id).textContent = fmt(t[`cli_${k}`]);
+      const base = (t.base || {})[k] || 0;
+      $(id + 'Sub').textContent = `${pct(t[`cli_${k}`], base)} de ${fmt(base)} que recibieron ese SMS`;
+    });
+    $('kWhatsappSub').textContent += ' · canal apagado desde octubre';
+    $('kPagoSub').textContent += ` · ${plata(t.valor_pagos)} pagados (Registro_Pago)`;
+  }
+
+  function pintarGrupos(grupos) {
+    $('spGrupos').innerHTML = grupos.map(g => `
+      <div class="pos-grupo${g.total ? '' : ' vacio'}" style="--c:${COLORES[g.grupo] || '#667085'}">
+        <div class="nombre">${escapar(nombreGrupo(g.grupo))}</div>
+        <div class="total">${fmt(g.total)}</div>
+        <div class="detalle">${g.total ? `${fmt(g.clic)} clic · ${fmt(g.inbound)} inbound · ${fmt(g.whatsapp)} WhatsApp · ${fmt(g.pago)} pago` : ''}</div>
+        <button type="button" class="btn btn-outline-success btn-sm descargar" data-grupo="${escapar(g.grupo)}"${g.total ? '' : ' disabled'}>
+          <i class="fas fa-download mr-1"></i> XLSX</button>
+      </div>`).join('');
+  }
+
+  // ── Tortas por operación (como Marcador › Positivos) ──────────────────
+  const tooltip = $('spTooltip');
+  const MAX_COLOR = 8;
+  const colorFila = i => i < MAX_COLOR ? `var(--serie-${i + 1})` : (i % 2 ? 'var(--gris-2)' : 'var(--gris-1)');
+  function arco(r, rInt, a0, a1) {
+    if (a1 - a0 >= Math.PI * 2 - 1e-6) return arco(r, rInt, a0, a0 + Math.PI) + ' ' + arco(r, rInt, a0 + Math.PI, a1);
+    const p = (rad, a) => `${(rad * Math.sin(a)).toFixed(2)} ${(-rad * Math.cos(a)).toFixed(2)}`;
+    const grande = a1 - a0 > Math.PI ? 1 : 0;
+    return `M ${p(r, a0)} A ${r} ${r} 0 ${grande} 1 ${p(r, a1)} L ${p(rInt, a1)} A ${rInt} ${rInt} 0 ${grande} 0 ${p(rInt, a0)} Z`;
+  }
+  function pintarTortas(grupos) {
+    const cont = $('spTortas');
+    const conDatos = grupos.filter(g => g.total);
+    if (!conDatos.length) { cont.innerHTML = '<span class="text-muted small">Sin positivos con estos filtros.</span>'; return; }
+    const R = 80, RI = 50;
+    const pctTexto = (n, t) => { const p = n / t * 100; return p > 0 && p < 1 ? '<1%' : p.toFixed(0) + '%'; };
+    cont.innerHTML = conDatos.map(({ grupo, por_campana: filas, total: clientes }) => {
+      const nombre = nombreGrupo(grupo);
+      const total = filas.reduce((s, f) => s + f.total, 0);
+      let a = 0;
+      const tajadas = filas.map((f, i) => {
+        const a1 = a + (f.total / total) * Math.PI * 2, d = arco(R, RI, a, a1);
+        a = a1;
+        return `<path d="${d}" fill="${colorFila(i)}"${filas.length === 1 ? ' style="stroke:none"' : ''}
+          data-tip="${escapar(f.campana)}|${fmt(f.total)} positivos · ${(f.total / total * 100).toFixed(1)}% de ${escapar(nombre)}"></path>`;
+      }).join('');
+      const tabla = filas.map((f, i) => `<tr><td><i class="pos-muestra d-inline-block mr-1" style="background:${colorFila(i)}"></i>${escapar(f.campana)}</td>
+        <td class="cifra">${fmt(f.total)} · ${escapar(pctTexto(f.total, total))}</td></tr>`).join('');
+      return `<div class="pos-torta" style="--c:${COLORES[grupo] || '#667085'}"><h4>${escapar(nombre)}</h4>
+        <svg width="${R * 2}" height="${R * 2}" viewBox="${-R} ${-R} ${R * 2} ${R * 2}" role="img" aria-label="Positivos de ${escapar(nombre)} por campaña">
+          ${tajadas}<text class="centro-num" text-anchor="middle" y="4">${fmt(clientes)}</text>
+          <text class="centro-txt" text-anchor="middle" y="20">clientes</text></svg>
+        <div class="tabla-cargues"><table>${tabla}</table></div></div>`;
+    }).join('');
+  }
+  $('spTortas').addEventListener('mousemove', ev => {
+    const t = ev.target.closest('path[data-tip]');
+    if (!t) { tooltip.style.display = 'none'; return; }
+    const [titulo, detalle] = t.dataset.tip.split('|');
+    tooltip.innerHTML = `<strong>${titulo}</strong><br>${detalle}`;
+    Object.assign(tooltip.style, { display: 'block', left: (ev.clientX + 14) + 'px', top: (ev.clientY + 14) + 'px' });
+  });
+  $('spTortas').addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
+
+  function pintarTablaCampanas(filas) {
+    $('tCampanas').innerHTML = filas.map(c => `<tr>
+        <td class="text-nowrap">${escapar(nombreGrupo(c.grupo))}</td>
+        <td><span class="sp-campana" title="${escapar(c.campana)}">${escapar(c.campana || 'Sin nombre')}</span></td>
+        <td>${escapar(c.destinos || '—')}</td>
+        <td class="num">${fmt(c.envios)}</td><td class="num">${fmt(c.entregados)}</td><td class="num">${fmt(c.clientes)}</td>
+        <td class="num"><strong>${fmt(c.positivos)}</strong></td><td class="num">${pct(c.positivos, c.clientes)}</td>
+        <td class="num">${fmt(c.clic)}</td><td class="num">${fmt(c.inbound)}</td><td class="num">${fmt(c.whatsapp)}</td>
+        <td class="num">${fmt(c.pago)}</td></tr>`).join('')
+      || '<tr><td colspan="12" class="text-muted text-center py-4">No hay SMS entregados con estos filtros.</td></tr>';
+  }
+
+  function pintarPersonas() {
+    const senal = $('spSenal').value;
+    const filas = personas.filter(f => !senal || f.senales.includes(senal));
+    const deMas = !senal && totalPersonas > personas.length ? ` (de ${fmt(totalPersonas)}; el Excel trae todos)` : '';
+    $('spPersonas').textContent = `${fmt(filas.length)} renglones${deMas}`;
+    $('tPersonas').innerHTML = filas.map(f => `<tr>
+        <td class="text-nowrap">${escapar(f.fecha_sms || '—')}</td>
+        <td><strong>${escapar(f.nombre || '—')}</strong><div class="small text-muted">${escapar(f.Contacto__c)}</div></td>
+        <td class="text-nowrap">${escapar(f.telefono || '—')}</td>
+        <td>${escapar(f.operador || 'Sin operación')}</td>
+        <td><span class="sp-campana" title="${escapar(f.envio)}">${escapar(f.campana)}</span></td>
+        <td>${f.senales.map(s => `<span class="badge ${BADGE[s] || 'badge-secondary'} sp-senal">${escapar(s)}</span>`).join('')}</td>
+        <td class="text-nowrap">${escapar(f.primera_inbound || '—')}</td>
+        <td class="text-nowrap">${escapar(f.primera_whatsapp || '—')}</td>
+        <td class="text-nowrap">${escapar(f.fecha_pago || '—')}</td>
+        <td class="num">${plata(f.valor_pago)}</td></tr>`).join('')
+      || '<tr><td colspan="10" class="text-muted text-center py-4">No hay positivos con estos filtros.</td></tr>';
+  }
+
+  function pintar(d) {
+    sinOperacion = d.sin_operacion || 'SIN';
+    senales = d.senales || {};
+    personas = d.personas || [];
+    totalPersonas = d.total_personas || 0;
+    $('spTotal').textContent = `${fmt(d.totales.clientes_positivos)} clientes`;
+    $('spMax').textContent = fmt(d.max);
+    const elegida = $('spSenal').value;
+    $('spSenal').innerHTML = '<option value="">Toda señal</option>'
+      + Object.values(senales).map(s => `<option>${escapar(s)}</option>`).join('');
+    $('spSenal').value = Object.values(senales).includes(elegida) ? elegida : '';
+    pintarKpis(d.totales);
+    pintarOperaciones(d.grupos || [], d.operacion);
+    pintarCampanas(d.lista_campanas || [], d.campana);
+    pintarGrupos(d.grupos || []);
+    pintarTortas(d.grupos || []);
+    pintarTablaCampanas(d.campanas || []);
+    pintarPersonas();
+  }
+
+  async function consultar(refrescar) {
+    const estado = $('spEstado');
+    estado.className = 'text-muted mt-2 small';
+    estado.textContent = 'Consultando BigQuery (unos 10 segundos)…';
+    $('spConsultar').disabled = true;
+    try {
+      const d = await (await fetch('/api/sms/positivos?' + parametros(refrescar ? { refrescar: 1 } : {}))).json();
+      if (!d.success) throw new Error(d.message);
+      pintar(d);
+      const hasta = d.ultimo_dia ? ` · los SMS están cargados hasta el ${d.ultimo_dia} (se cargan a primera hora con el día anterior)` : '';
+      estado.textContent = `SMS del ${d.desde} al ${d.hasta}${hasta} · consultado a las ${new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}`;
+    } catch (e) {
+      estado.innerHTML = `<span class="text-danger">Error: ${escapar(e.message)}</span>`;
+    } finally {
+      $('spConsultar').disabled = false;
+    }
+  }
+
+  async function excel(boton, extra) {
+    const estado = $('spEstado');
+    boton.disabled = true;
+    estado.className = 'text-muted mt-2 small';
+    estado.textContent = 'Armando el Excel…';
+    try {
+      const r = await fetch('/api/sms/positivos/descargar?' + parametros(extra));
+      if (!r.ok) {
+        let msg = `HTTP ${r.status}`;
+        try { msg = (await r.json()).message || msg; } catch (_) {}
+        throw new Error(msg);
+      }
+      const nombre = ((r.headers.get('content-disposition') || '').match(/filename="?([^";]+)"?/) || [])[1] || 'positivos_sms.xlsx';
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      estado.innerHTML = '<span class="text-success">Excel descargado.</span>';
+    } catch (e) {
+      estado.innerHTML = `<span class="text-danger">Error: ${escapar(e.message)}</span>`;
+    } finally {
+      boton.disabled = false;
+    }
+  }
+
+  $('spConsultar').addEventListener('click', () => consultar(true));
+  $('spExcel').addEventListener('click', () => excel($('spExcel')));
+  $('spGrupos').addEventListener('click', ev => {
+    const b = ev.target.closest('.descargar');
+    if (b) excel(b, { operacion: filtroGrupo(b.dataset.grupo) });
+  });
+  $('spSenal').addEventListener('change', pintarPersonas);
+  [$('spDesde'), $('spHasta'), $('spOperacion'), $('spCampana')].forEach(el => el.addEventListener('change', () => consultar(false)));
+  consultar(false);
+})();
+</script>
+{% endblock %}

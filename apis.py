@@ -1,7 +1,7 @@
 import json
 import os
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 
 from campaigns import has_pending_campaigns_for_api, pending_campaigns_for_api
 from api_runner import validate_handler
@@ -50,7 +50,7 @@ def ensure_demo_api():
             apis = cfg.get("apis", [])
             if any(a.get("name") == ensure_demo["name"] for a in apis):
                 return
-            apis.append({**ensure_demo, "created_at": datetime.utcnow().isoformat()})
+            apis.append({**ensure_demo, "created_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat()})
             cfg["apis"] = apis
             _write_config(cfg)
     except Exception:
@@ -183,7 +183,7 @@ def save_api(
                     "frecuencia_ejecucion": frecuencia,
                     "archivo": archivo,
                     "metodo": metodo,
-                    "created_at": datetime.utcnow().isoformat(),
+                    "created_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
                 })
             else:
                 if name != original_name and any(
@@ -199,7 +199,7 @@ def save_api(
                 entry["frecuencia_ejecucion"] = frecuencia
                 entry["archivo"] = archivo
                 entry["metodo"] = metodo
-                entry["updated_at"] = datetime.utcnow().isoformat()
+                entry["updated_at"] = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
 
                 if name != original_name:
                     _rename_api_in_campaigns(original_name, name)

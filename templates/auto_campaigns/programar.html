@@ -1,0 +1,632 @@
+{% extends "layouts/adminlte.html" %}
+
+{% block title %}Programar carga a Wolkvox{% endblock %}
+
+{% block page_title %}Carga a Wolkvox{% endblock %}
+{% block page_subtitle %}Programar una carga: una vez o todos los días{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="/auto-campaigns">Campañas</a></li>
+<li class="active">Programar</li>
+{% endblock %}
+
+{% block content %}
+
+<div id="smsToastArea"></div>
+
+<div class="sms-tabs" id="smsTabs" style="margin-bottom:18px;">
+  <a href="/auto-campaigns/new" class="tab">
+    <i class="fas fa-paper-plane"></i> Enviar
+  </a>
+  <button class="tab active" type="button" data-tab="schedule">
+    <i class="fas fa-clock"></i> Programar
+  </button>
+  <a href="/auto-campaigns/excel" class="tab">
+    <i class="fas fa-file-excel"></i> Enviar Excel
+  </a>
+</div>
+
+<div class="carga-grid">
+
+  <!-- IZQUIERDA: 3 PASOS -->
+  <div class="sms-card"><div class="sms-card-body">
+
+    <!-- PASO 1: DESTINO -->
+    <div class="paso">
+      <div class="paso-titulo"><span class="paso-num">1</span> Destino en Wolkvox</div>
+      <div class="sms-field">
+        <label for="progNombre">Nombre <span class="text-danger">*</span></label>
+        <input class="form-control form-control-sm" id="progNombre" placeholder="Ej: Cobro Septiembre">
+      </div>
+      <div class="fila-campos">
+        <div class="sms-field">
+          <label for="progServerName">Servidor <span class="text-danger">*</span></label>
+          <select class="form-control form-control-sm" id="progServerName">
+            <option value="">Seleccionar servidor</option>
+            {% for server in servers %}
+              <option value="{{ server.name }}">{{ server.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="sms-field">
+          <label for="progCampaignId">Campaign ID <span class="text-danger">*</span></label>
+          <input class="form-control form-control-sm" id="progCampaignId" placeholder="Ej: 20213" inputmode="numeric">
+        </div>
+        <div class="sms-field">
+          <label for="progCampaignType">Tipo <span class="text-danger">*</span></label>
+          <select class="form-control form-control-sm" id="progCampaignType">
+            <option value="predictive">Predictivo</option>
+            <option value="preview">Vista previa</option>
+          </select>
+        </div>
+        <div class="sms-field">
+          <label for="progPrefijo">Prefijo <span class="text-danger">*</span></label>
+          <select class="form-control form-control-sm" id="progPrefijo">
+            <option value="">Seleccionar prefijo</option>
+            <option value="9157">9157</option>
+            <option value="95">95</option>
+          </select>
+        </div>
+      </div>
+      <div class="sms-help" style="margin-top:0;">
+        <span>El prefijo se aplica a tel1, tel2 y tel3. tel4 (WhatsApp) va con 57.</span>
+      </div>
+      <div class="sms-field" style="margin-top:12px;margin-bottom:0;">
+        <label for="progSaludo">Saludo del robot</label>
+        <select class="form-control form-control-sm" id="progSaludo" data-saludos>
+          <option value="">Sin saludo (el flujo no lo usa)</option>
+        </select>
+        <div class="sms-help" data-saludo-texto></div>
+      </div>
+    </div>
+
+    <!-- PASO 2: CONTACTOS -->
+    <div class="paso">
+      <div class="paso-titulo"><span class="paso-num">2</span> Contactos (consulta SQL)</div>
+      <div class="sms-field">
+        <textarea id="progQuery" class="form-control textarea-code"
+                  placeholder="SELECT telefono, nombre FROM..." rows="4"></textarea>
+        <div class="sms-help">
+          <span>Incluye columna de teléfono: <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code>.</span>
+        </div>
+      </div>
+      <div class="fila-acciones">
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="btnProgValidar">
+          <i class="fas fa-check-circle"></i> Validar
+        </button>
+        <span class="status-pill idle" id="validateStatusProg">
+          <i class="fas fa-circle" style="font-size:6px;"></i> Sin validar
+        </span>
+        <label class="opcion-carga" style="margin:0;">
+          <input type="checkbox" id="progDuplicados" checked>
+          <span>Excluir duplicados del día <span class="text-muted">— teléfonos cargados hoy</span></span>
+        </label>
+      </div>
+      <div id="columnsInfoProg" class="sms-help" style="display:none;">
+        <span><i class="fas fa-table"></i> Columnas detectadas: <span id="detectedColumnsProg"></span></span>
+      </div>
+      <div class="sms-help">
+        <span>Validar es opcional: la consulta se corre de nuevo al momento de cargar. Incluir duplicados puede llamar dos veces al mismo cliente en el día.</span>
+      </div>
+    </div>
+
+    <!-- PASO 3: CUÁNDO CARGAR -->
+    <div class="paso">
+      <div class="paso-titulo"><span class="paso-num">3</span> Cuándo cargar</div>
+      <div class="fila-campos">
+        <div class="sms-field">
+          <label for="progRepetir">Repetir</label>
+          <select class="form-control form-control-sm" id="progRepetir">
+            <option value="una">Una vez</option>
+            <option value="diaria">Todos los días (recurrente)</option>
+          </select>
+        </div>
+        <div class="sms-field prog-una">
+          <label for="progFecha">Fecha <span class="text-danger">*</span></label>
+          <input type="date" id="progFecha" class="form-control form-control-sm">
+        </div>
+        <div class="sms-field prog-una">
+          <label for="progHora">Hora</label>
+          <input type="time" id="progHora" class="form-control form-control-sm" value="08:00">
+        </div>
+        <div class="sms-field prog-una">
+          <label for="progHorater">Hora de terminar <span class="text-danger">*</span></label>
+          <input type="time" id="progHorater" class="form-control form-control-sm">
+        </div>
+        <div class="sms-field prog-diaria" style="display:none;">
+          <label for="progFechaInicio">Desde</label>
+          <input type="date" id="progFechaInicio" class="form-control form-control-sm">
+        </div>
+        <div class="sms-field prog-diaria" style="display:none;">
+          <label for="progHoraRecurrente">Hora <span class="text-danger">*</span></label>
+          <input type="time" id="progHoraRecurrente" class="form-control form-control-sm" value="08:00">
+        </div>
+        <div class="sms-field prog-diaria" style="display:none;">
+          <label for="progFechaFin">Hasta (opcional)</label>
+          <input type="date" id="progFechaFin" class="form-control form-control-sm">
+        </div>
+      </div>
+      <!-- Cada N minutos: la primera vuelta del día detiene, limpia y carga; las demás solo agregan clientes nuevos -->
+      <div class="prog-diaria" id="intervaloRobot" style="display:none;margin-bottom:12px;"></div>
+      <div class="fila-campos">
+        <div class="sms-field">
+          <label for="progIniciar">Al cargar</label>
+          <select class="form-control form-control-sm" id="progIniciar">
+            <option value="1">Iniciar la campaña</option>
+            <option value="0">Dejarla detenida</option>
+            <option value="terminar">Detenida, play al terminar otra</option>
+          </select>
+        </div>
+        <div class="sms-field prog-esperar" style="display:none;">
+          <label for="progEsperarCampana">Campaña a esperar <span class="text-danger">*</span></label>
+          <input class="form-control form-control-sm" id="progEsperarCampana" placeholder="Ej: 7982" inputmode="numeric">
+        </div>
+        <div class="sms-field prog-esperar" style="display:none;">
+          <label for="progEsperarServidor">Servidor de esa campaña</label>
+          <select class="form-control form-control-sm" id="progEsperarServidor">
+            <option value="">El mismo de la programación</option>
+            {% for server in servers %}
+              <option value="{{ server.name }}">{{ server.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="sms-help" style="margin-top:0;">
+        <span id="progIniciarAyuda"></span>
+      </div>
+    </div>
+
+  </div></div>
+
+  <!-- DERECHA: RESUMEN FIJO CON EL BOTÓN PRINCIPAL -->
+  <div class="panel-resumen">
+    <div class="sms-card"><div class="sms-card-body">
+      <div class="vk-summary">
+        <div class="vk-summary-header">
+          <h4><i class="fas fa-clipboard-check"></i> Resumen</h4>
+          <span class="vk-summary-badge" id="vkSummaryTime">sin validar</span>
+        </div>
+      </div>
+      <div class="destino-mini">
+        <div><span>Destino</span><b id="resDestino">—</b></div>
+        <div><span>Prefijo</span><b id="resPrefijo">—</b></div>
+        <div><span>Saludo</span><b id="resSaludo">Sin saludo</b></div>
+        <div><span>Cuándo</span><b id="resCuando">—</b></div>
+      </div>
+      <table class="tabla-resumen">
+        <tr><td>Total consulta</td><td id="statTotalProg">—</td></tr>
+        <tr><td>Inválidos</td><td class="rojo" id="statInvalidosProg">—</td></tr>
+        <tr><td>Lista negra (tutelas)</td><td class="rojo" id="statBlacklistProg">—</td></tr>
+        <tr><td>Duplicados hoy</td><td class="ambar" id="statDuplicadosProg">—</td></tr>
+        <tr class="total"><td>A cargar hoy</td><td id="statAEnviarProg">—</td></tr>
+      </table>
+      <div class="resumen-pie">
+        <button type="button" class="btn btn-primary" id="btnProgramar">
+          <i class="fas fa-clock"></i> Programar carga
+        </button>
+        <div class="sms-help">Se valida de nuevo al momento de cargar.</div>
+        <div id="resultBoxProg" class="result-box">
+          <div id="resultContentProg" class="result-content"></div>
+        </div>
+      </div>
+    </div></div>
+  </div>
+
+</div>
+
+{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/intervalo-programacion.css') }}">
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
+<script>
+(function() {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  // Recurrente cada N minutos (vueltas).
+  const intervalo = IntervaloProgramacion($('intervaloRobot'), $('progHoraRecurrente'), { accion: 'carga' });
+
+  // ══════════════════════════════════════════════════════════════════
+  // TOAST
+  // ══════════════════════════════════════════════════════════════════
+  function showToast(message, type = 'info') {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
+    const area = $('smsToastArea');
+    if (!area) return;
+    const icons = {
+      success: 'fa-check-circle',
+      danger: 'fa-exclamation-circle',
+      warning: 'fa-exclamation-triangle',
+      info: 'fa-info-circle'
+    };
+    const el = document.createElement('div');
+    el.className = 'sms-toast ' + type;
+    el.innerHTML = `
+      <span class="icon"><i class="fas ${icons[type] || icons.info}"></i></span>
+      <div class="content">${message}</div>
+      <button class="close-btn">&times;</button>
+    `;
+    el.querySelector('.close-btn').onclick = () => el.remove();
+    area.appendChild(el);
+    setTimeout(() => el.remove(), 5000);
+  }
+
+  function showResult(success, message, extra) {
+    const box = $('resultBoxProg');
+    const content = $('resultContentProg');
+    if (!box || !content) return;
+
+    box.className = 'result-box visible ' + (success ? 'success' : 'error');
+    let html = message;
+
+    if (extra) {
+      html += `
+        <div class="resumen-carga">
+          <strong>Estadísticas</strong>
+          <span class="ok"><i class="fas fa-check-circle"></i>Válidos: ${extra.validos || 0}</span>
+          <span class="bloq"><i class="fas fa-ban"></i>Bloqueados: ${extra.lista_negra || 0}</span>
+          <span class="tot"><i class="fas fa-list"></i>Total: ${extra.total_consulta || 0}</span>
+        </div>
+      `;
+    }
+    content.innerHTML = html;
+
+    if (success) setTimeout(() => { box.className = 'result-box'; }, 10000);
+  }
+
+  function setLoading(btn, loading, text = 'Procesando...') {
+    if (!btn) return;
+    if (loading) {
+      btn._orig = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner-sm"></span> ${text}`;
+    } else {
+      btn.disabled = false;
+      if (btn._orig) btn.innerHTML = btn._orig;
+    }
+  }
+
+  const fmt = (n) => (n || 0).toLocaleString('es-CO');
+  const IDS_RESUMEN = ['statTotalProg', 'statInvalidosProg', 'statBlacklistProg', 'statDuplicadosProg', 'statAEnviarProg'];
+
+  function updateStats(data) {
+    const menos = (n) => n > 0 ? '−' + fmt(n) : '0';
+    const excluyendo = data.excluir_duplicados !== false;
+    $('statTotalProg').textContent = fmt(data.total_consulta);
+    $('statInvalidosProg').textContent = menos(data.invalidos || 0);
+    $('statBlacklistProg').textContent = menos(data.lista_negra || 0);
+    $('statDuplicadosProg').textContent =
+      excluyendo ? menos(data.duplicados || 0) : fmt(data.duplicados) + ' incluidos';
+    $('statAEnviarProg').textContent = fmt(data.a_enviar);
+    $('vkSummaryTime').textContent = 'validado ' +
+      new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  }
+
+  function limpiarResumen() {
+    IDS_RESUMEN.forEach(id => { $(id).textContent = '—'; });
+    $('vkSummaryTime').textContent = 'sin validar';
+    $('validateStatusProg').className = 'status-pill idle';
+    $('validateStatusProg').innerHTML = '<i class="fas fa-circle" style="font-size:6px;"></i> Sin validar';
+  }
+
+  function fechaCorta(iso) {
+    const [a, m, d] = iso.split('-');
+    return `${d}/${m}/${a}`;
+  }
+
+  // Destino, prefijo, saludo y cuándo del panel derecho, al día con los pasos.
+  function actualizarDestino() {
+    const server = $('progServerName').value;
+    const id = $('progCampaignId').value.trim();
+    $('resDestino').textContent = server || id ? `${server || '?'} · ${id || '?'}` : '—';
+    $('resPrefijo').textContent = $('progPrefijo').value || '—';
+    const saludo = $('progSaludo');
+    $('resSaludo').textContent = saludo.value ? saludo.selectedOptions[0].textContent : 'Sin saludo';
+    let cuando = '—';
+    if ($('progRepetir').value === 'diaria') {
+      const hora = $('progHoraRecurrente').value;
+      const vueltas = intervalo.valores();
+      if (hora) {
+        cuando = vueltas.cada_minutos ? `Cada ${vueltas.cada_minutos} min de ${hora} a ${vueltas.hora_fin}` : `Todos los días ${hora}`;
+        if ($('progFechaInicio').value) cuando += ` desde ${fechaCorta($('progFechaInicio').value)}`;
+        if ($('progFechaFin').value) cuando += ` hasta ${fechaCorta($('progFechaFin').value)}`;
+      }
+    } else if ($('progFecha').value) {
+      cuando = `${fechaCorta($('progFecha').value)} ${$('progHora').value || '08:00'}`;
+    }
+    $('resCuando').textContent = cuando;
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // REPETIR: una vez o todos los días
+  // ══════════════════════════════════════════════════════════════════
+  function mostrarRepetir() {
+    const diaria = $('progRepetir').value === 'diaria';
+    document.querySelectorAll('.prog-una').forEach(el => { el.style.display = diaria ? 'none' : ''; });
+    document.querySelectorAll('.prog-diaria').forEach(el => { el.style.display = diaria ? '' : 'none'; });
+    actualizarDestino();
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // VALIDAR CONSULTA
+  // ══════════════════════════════════════════════════════════════════
+  async function validarConsulta() {
+    const query = $('progQuery').value.trim();
+    if (!query) {
+      showToast('⚠️ Escribe una consulta SQL primero.', 'warning');
+      return;
+    }
+
+    const status = $('validateStatusProg');
+    status.className = 'status-pill loading';
+    status.innerHTML = '<span class="spinner-sm" style="border-color:var(--primary-100);border-top-color:var(--primary-600);"></span> Validando...';
+
+    try {
+      try {
+        const colResp = await fetch('/auto-campaigns/validate-query-fields', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query })
+        });
+        const colData = await colResp.json();
+        if (colData.success) {
+          $('columnsInfoProg').style.display = 'block';
+          $('detectedColumnsProg').textContent = (colData.detected_columns || []).join(', ');
+        }
+      } catch (e) {
+        console.log('⚠️ Error validando columnas:', e);
+      }
+
+      const resp = await fetch('/api/wolkvox/validar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: query, excluir_duplicados: $('progDuplicados').checked })
+      });
+      const data = await resp.json();
+
+      if (data.success) {
+        status.className = 'status-pill ok';
+        status.innerHTML = `✅ ${fmt(data.a_enviar)} a cargar hoy`;
+        updateStats(data);
+        showToast(`✅ Validación completa: ${fmt(data.a_enviar)} a cargar hoy`, 'success');
+      } else {
+        status.className = 'status-pill err';
+        status.innerHTML = '❌ ' + (data.message || 'Error');
+        showToast('❌ ' + data.message, 'danger');
+      }
+    } catch (e) {
+      status.className = 'status-pill err';
+      status.innerHTML = '❌ Error';
+      showToast('❌ Error: ' + e.message, 'danger');
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // AL CARGAR: iniciar / detenida / play al terminar otra campaña
+  // ══════════════════════════════════════════════════════════════════
+  const AYUDA_INICIAR = {
+    '1': 'Al llegar la hora: detiene, limpia y carga la campaña; al terminar queda iniciada.',
+    '0': 'Se carga pero no marca; dale ▶ en Programaciones cuando la necesites.',
+    'terminar': 'Se carga detenida y la app le da ▶ sola cuando la campaña que esperas termina (llamados = total en el tablero de Wolkvox). Se revisa cada 2 min.'
+  };
+  function mostrarEsperar() {
+    const modo = $('progIniciar').value;
+    document.querySelectorAll('.prog-esperar').forEach(el => { el.style.display = modo === 'terminar' ? '' : 'none'; });
+    $('progIniciarAyuda').textContent = AYUDA_INICIAR[modo] || '';
+  }
+  $('progIniciar').addEventListener('change', mostrarEsperar);
+
+  function datosIniciar() {
+    const modo = $('progIniciar').value;
+    return {
+      iniciar_al_cargar: modo === '1',
+      esperar_campana: modo === 'terminar' ? $('progEsperarCampana').value.trim() : '',
+      esperar_servidor: modo === 'terminar' ? $('progEsperarServidor').value : ''
+    };
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // PROGRAMAR SIMPLE
+  // ══════════════════════════════════════════════════════════════════
+  async function programarSimple() {
+    const nombre = $('progNombre').value.trim();
+    const campaignId = $('progCampaignId').value.trim();
+    const serverName = $('progServerName').value;
+    const campaignType = $('progCampaignType').value;
+    const prefijo = $('progPrefijo').value;
+    const query = $('progQuery').value.trim();
+    const fecha = $('progFecha').value;
+    const hora = $('progHora').value || '08:00';
+    const horaTerminar = $('progHorater').value;
+
+    if (!nombre) { showToast('⚠️ El nombre es obligatorio', 'warning'); return; }
+    if (!campaignId) { showToast('⚠️ El Campaign ID es obligatorio', 'warning'); return; }
+    if (!serverName) { showToast('⚠️ El servidor es obligatorio', 'warning'); return; }
+    if (!prefijo) { showToast('⚠️ Elige el prefijo', 'warning'); $('progPrefijo').focus(); return; }
+    if (!query) { showToast('⚠️ La consulta SQL es obligatoria', 'warning'); return; }
+    if ($('progIniciar').value === 'terminar' && !/^\d+$/.test($('progEsperarCampana').value.trim())) {
+      showToast('⚠️ Escribe el ID de la campaña a esperar', 'warning'); $('progEsperarCampana').focus(); return;
+    }
+    if (!fecha) { showToast('⚠️ La fecha es obligatoria', 'warning'); return; }
+    if (!horaTerminar) { showToast('⚠️ La hora de terminación es obligatoria', 'warning'); return; }
+
+    const fechaCompleta = `${fecha}T${hora}`;
+    const btn = $('btnProgramar');
+
+    try {
+      setLoading(btn, true, 'Programando...');
+      const resp = await fetch('/auto-campaigns/programar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombre: nombre,
+          bigquery_query: query,
+          wolkvox_campaign_id: campaignId,
+          server_name: serverName,
+          campaign_type: campaignType,
+          prefijo: prefijo,
+          ...datosIniciar(),
+          excluir_duplicados: $('progDuplicados').checked,
+          saludo_id: $('progSaludo').value || null,
+          fecha_programada: fechaCompleta,
+          hora_fin: horaTerminar
+        })
+      });
+      const data = await resp.json();
+
+      if (data.success) {
+        showToast(`✅ Programado (ID: ${data.id})`, 'success');
+        showResult(true,
+          `✅ Programación simple creada<br>
+           <strong>ID:</strong> ${data.id}<br>
+           <strong>Fecha:</strong> ${data.fecha_programada || fechaCompleta}`);
+        limpiarFormulario();
+      } else {
+        showToast('❌ ' + data.message, 'danger');
+        showResult(false, '❌ ' + data.message);
+      }
+    } catch (e) {
+      showToast('❌ Error: ' + e.message, 'danger');
+      showResult(false, '❌ Error: ' + e.message);
+    } finally {
+      setLoading(btn, false);
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // PROGRAMAR RECURRENTE
+  // ══════════════════════════════════════════════════════════════════
+  async function programarRecurrente() {
+    const nombre = $('progNombre').value.trim();
+    const campaignId = $('progCampaignId').value.trim();
+    const serverName = $('progServerName').value;
+    const campaignType = $('progCampaignType').value;
+    const prefijo = $('progPrefijo').value;
+    const query = $('progQuery').value.trim();
+    const hora = $('progHoraRecurrente').value;
+    const fechaInicio = $('progFechaInicio').value;
+    const fechaFin = $('progFechaFin').value;
+
+    if (!nombre) { showToast('⚠️ El nombre es obligatorio', 'warning'); return; }
+    if (!campaignId) { showToast('⚠️ El Campaign ID es obligatorio', 'warning'); return; }
+    if (!serverName) { showToast('⚠️ El servidor es obligatorio', 'warning'); return; }
+    if (!prefijo) { showToast('⚠️ Elige el prefijo', 'warning'); $('progPrefijo').focus(); return; }
+    if (!query) { showToast('⚠️ La consulta SQL es obligatoria', 'warning'); return; }
+    if ($('progIniciar').value === 'terminar' && !/^\d+$/.test($('progEsperarCampana').value.trim())) {
+      showToast('⚠️ Escribe el ID de la campaña a esperar', 'warning'); $('progEsperarCampana').focus(); return;
+    }
+    if (!hora) { showToast('⚠️ La hora de envío es obligatoria', 'warning'); return; }
+
+    if (fechaInicio && fechaFin && fechaInicio > fechaFin) {
+      showToast('⚠️ La fecha de inicio no puede ser posterior a la fecha fin', 'warning');
+      return;
+    }
+    const errorIntervalo = intervalo.error();
+    if (errorIntervalo) { showToast('⚠️ ' + errorIntervalo, 'warning'); return; }
+
+    const btn = $('btnProgramar');
+
+    try {
+      setLoading(btn, true, 'Programando...');
+      const resp = await fetch('/auto-campaigns/programar-recurrente', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombre: nombre,
+          bigquery_query: query,
+          wolkvox_campaign_id: campaignId,
+          server_name: serverName,
+          campaign_type: campaignType,
+          prefijo: prefijo,
+          ...datosIniciar(),
+          excluir_duplicados: $('progDuplicados').checked,
+          saludo_id: $('progSaludo').value || null,
+          hora_inicio: hora,
+          fecha_inicio: fechaInicio || null,
+          fecha_fin: fechaFin || null,
+          ...intervalo.valores()
+        })
+      });
+      const data = await resp.json();
+
+      if (data.success) {
+        showToast(`✅ Recurrente creada (ID: ${data.id})`, 'success');
+        const cuandoTxt = data.intervalo ? data.intervalo.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])) : `Hora: ${hora}`;
+        showResult(true,
+          `✅ Programación recurrente creada<br>
+           <strong>ID:</strong> ${data.id}<br>
+           <strong>Inicio:</strong> ${fechaInicio || 'hoy'}<br>
+           ${cuandoTxt}`);
+        limpiarFormulario();
+      } else {
+        showToast('❌ ' + data.message, 'danger');
+        showResult(false, '❌ ' + data.message);
+      }
+    } catch (e) {
+      showToast('❌ Error: ' + e.message, 'danger');
+      showResult(false, '❌ Error: ' + e.message);
+    } finally {
+      setLoading(btn, false);
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // LIMPIAR FORMULARIO
+  // ══════════════════════════════════════════════════════════════════
+  function limpiarFormulario() {
+    $('progNombre').value = '';
+    $('progCampaignId').value = '';
+    $('progPrefijo').value = '';
+    $('progIniciar').value = '1';
+    $('progEsperarCampana').value = '';
+    $('progEsperarServidor').value = '';
+    mostrarEsperar();
+    $('progQuery').value = '';
+    $('progFecha').value = '';
+    $('progHora').value = '08:00';
+    $('progHorater').value = '';
+    $('progHoraRecurrente').value = '08:00';
+    $('progFechaInicio').value = '';
+    $('progFechaFin').value = '';
+    intervalo.limpiar();
+
+    $('progRepetir').value = 'una';
+    $('columnsInfoProg').style.display = 'none';
+    limpiarResumen();
+    mostrarRepetir();
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    $('btnProgValidar').addEventListener('click', validarConsulta);
+    $('btnProgramar').addEventListener('click', () =>
+      $('progRepetir').value === 'diaria' ? programarRecurrente() : programarSimple());
+    $('progRepetir').addEventListener('change', mostrarRepetir);
+
+    // Cambiar la consulta deja vencida la validación; el checkbox valida de nuevo.
+    $('progQuery').addEventListener('input', () => {
+      if ($('vkSummaryTime').textContent !== 'sin validar') limpiarResumen();
+    });
+    $('progDuplicados').addEventListener('change', () => {
+      if ($('vkSummaryTime').textContent !== 'sin validar') validarConsulta();
+    });
+
+    ['progServerName', 'progCampaignId', 'progPrefijo', 'progSaludo', 'progFecha', 'progHora',
+     'progHoraRecurrente', 'progFechaInicio', 'progFechaFin'].forEach(id => {
+      $(id).addEventListener('input', actualizarDestino);
+      $(id).addEventListener('change', actualizarDestino);
+    });
+    $('intervaloRobot').addEventListener('input', actualizarDestino);
+    $('intervaloRobot').addEventListener('change', actualizarDestino);
+
+    mostrarEsperar();
+    mostrarRepetir();
+  });
+
+})();
+</script>
+<script src="{{ url_for('static', filename='js/saludos_select.js') }}"></script>
+{% endblock %}

@@ -13,6 +13,7 @@ import logging
 import os
 import time
 import traceback
+import uuid
 import warnings
 from datetime import datetime
 from typing import Optional
@@ -21,6 +22,7 @@ import numpy as np
 import pandas as pd
 from google.cloud import bigquery
 from google.oauth2 import service_account
+import credenciales_google
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SUPRIMIR WARNING
@@ -62,6 +64,10 @@ RETRY_BASE_SEC = 5
 # ─────────────────────────────────────────────────────────────────────────────
 
 def obtener_credenciales():
+    creds = credenciales_google.credenciales_usuario()
+    if creds is not None:
+        logger.info(f"✅ Credenciales de usuario cargadas desde: {credenciales_google.ARCHIVO_USUARIO}")
+        return creds
     if os.path.exists(CREDENTIALS_PATH):
         try:
             creds = service_account.Credentials.from_service_account_file(
@@ -165,6 +171,9 @@ def leer_cdr_excel(fecha: str) -> pd.DataFrame:
         'TELEPHONE': 'TELEPHONE',
         'COD_ACT': 'COD_ACT',
         'CONN_ID': 'CONN_ID',
+        # Duración de la llamada en segundos: sum/60 da exacto los minutos de
+        # IVR que cobra Wolkvox (base del costo por llamada y por saludo).
+        'TIME_SEG': 'Duracion_Seg',
         'AGENT_ID': 'agent_id',
     }
     for old, new in mapeo.items():
@@ -177,7 +186,7 @@ def leer_cdr_excel(fecha: str) -> pd.DataFrame:
     columnas_a_eliminar = [
         'AGENT_NAME', 'COMMENT', 'COST',
         'DESCRIPTION_COD_ACT', 'DESCRIPTION_COD_ACT_2', 'DESTINY',
-        'SKILL_NAME', 'SKILL_ID', 'TIME_MIN', 'TIME_SEG',
+        'SKILL_NAME', 'SKILL_ID', 'TIME_MIN',
         'TYPE_INTERACTION', 'HANG_UP', 'COD_ACT_2',
     ]
     for col in columnas_a_eliminar:
@@ -361,6 +370,28 @@ def leer_campanas_excel(fecha: str) -> pd.DataFrame:
 # CONSULTA DE AUXILIARES DESDE BIGQUERY (SIN CAMBIOS)
 # ─────────────────────────────────────────────────────────────────────────────
 
+def sql_ventas(fecha: str) -> str:
+    """
+    Acuerdos de pago del día: una fila por contacto (antes se agrupaba también
+    por hora y un contacto con 2 acuerdos en horas distintas duplicaba sus
+    llamadas). Fecha_Venta es la hora exacta del último acuerdo del día: se
+    compara contra la hora exacta de la llamada (antes se truncaba a la hora en
+    punto y se perdían las ventas hechas en la misma hora de la llamada).
+    """
+    return f"""
+        SELECT
+            ID_ContactoSalesforce AS Contacto__c,
+            CAST(DATE(acu_FechaAcuerdoDePago) AS STRING) AS Fecha_dia,
+            MAX(acu_FechaAcuerdoDePago) AS Fecha_Venta,
+            1 AS Venta_Humano_aux,
+            CAST(SUM(acu_VrTotalAcuerdo) AS FLOAT64) AS Valor_Acuerdo_aux
+        FROM `{PROJECT_ID}.MySql.qnt_AcuerdoPago`
+        WHERE DATE(acu_FechaAcuerdoDePago) = '{fecha}'
+          AND ID_ContactoSalesforce IS NOT NULL
+        GROUP BY Contacto__c, Fecha_dia
+    """
+
+
 def consultar_auxiliares(fecha: str, mes_inicio: str, client) -> dict[str, pd.DataFrame]:
     consultas = {
         "intradia": f"""
@@ -400,26 +431,7 @@ def consultar_auxiliares(fecha: str, mes_inicio: str, client) -> dict[str, pd.Da
             WHERE Fecha_Gestion__c >= '{mes_inicio}'
               AND Contacto__c IS NOT NULL
         """,
-        "venta": f"""
-            SELECT 
-            ID_ContactoSalesforce AS Contacto__c,
-            DATE(acu_FechaAcuerdoDePago) AS Fecha_dia,
-            EXTRACT(HOUR FROM acu_FechaAcuerdoDePago) AS HORA_VENTA,  
-            1 AS Venta_Humano_aux, 
-            SUM(acu_VrCuota1) AS acu_VrCuota1,
-            SUM(acu_VrCuotaMensual) AS acu_VrCuotaMensual,
-            SUM(acu_ValorPagadoFiltrado) AS acu_ValorPagadoFiltrado
-                    
-
-            FROM MySql.qnt_AcuerdoPago
-
-            WHERE acu_FechaAcuerdoDePago >='{mes_inicio}'
-
-            GROUP BY 
-            Contacto__c, 
-            Fecha_dia,
-            HORA_VENTA;
-        """,
+        "venta": sql_ventas(fecha),
     }
 
     resultados = {}
@@ -455,8 +467,8 @@ def calcular_grupo_operador(operado_por) -> str:
         return "RBK"
     if op in ["QNT_RECAUDO", "QNT_PERSONA_JURIDICA", "QNT_JUD"]:
         return "MONTOS_ALTOS"
-    if op in ["GENNIALS_BPO_2", "GENNIALS_BPO", "HELLO_BPO",
-              "MAPNOVA", "ESTA_BIEN_GROUP", "QNT_COBRO"]:
+    from dashboard_marcador import es_satelite  # misma lista que el Tablero del marcador
+    if es_satelite(op):
         return "SATELITES"
     if "MANT" in op.upper():
         return "MANTENIMIENTO"
@@ -466,6 +478,51 @@ def calcular_grupo_operador(operado_por) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 # PROCESAMIENTO DE DATOS (SIN CAMBIOS)
 # ─────────────────────────────────────────────────────────────────────────────
+
+def marcar_ventas(df: pd.DataFrame, df_venta: pd.DataFrame) -> pd.DataFrame:
+    """
+    Agrega Venta_Humano_Identificado y Valor_Acuerdo a las llamadas del CDR
+    (necesita Contacto__c, Fecha_dia y DATE con la hora exacta de la llamada).
+    df_venta es el resultado de sql_ventas(). Lo usan procesar_datos y
+    reproceso_ventas_embudo.py, para que ambos marquen la venta igual.
+
+    Una llamada es venta si el contacto tiene acuerdo ese día y la llamada fue
+    antes del último acuerdo. Valor_Acuerdo (suma de acu_VrTotalAcuerdo del
+    día) va en UNA sola fila por contacto: la última llamada antes de la venta.
+    Así SUM(Valor_Acuerdo) sobre la tabla da el valor real sin multiplicarlo
+    por llamadas.
+    """
+    df = df.copy()
+    df["Fecha_Venta"] = pd.NaT
+    df["Valor_Acuerdo_aux"] = np.nan
+    df["Venta_Humano"] = 0
+    if not df_venta.empty:
+        df = df.drop(columns=["Fecha_Venta", "Valor_Acuerdo_aux", "Venta_Humano"]).merge(
+            df_venta[["Contacto__c", "Fecha_dia", "Venta_Humano_aux",
+                      "Fecha_Venta", "Valor_Acuerdo_aux"]],
+            on=["Contacto__c", "Fecha_dia"],
+            how="left",
+        )
+        df["Venta_Humano"] = pd.to_numeric(
+            df["Venta_Humano_aux"], errors="coerce"
+        ).fillna(0).astype("int64")
+        df["Fecha_Venta"] = pd.to_datetime(df["Fecha_Venta"], errors="coerce")
+        df["Valor_Acuerdo_aux"] = pd.to_numeric(df["Valor_Acuerdo_aux"], errors="coerce")
+        df.drop(columns=["Venta_Humano_aux"], inplace=True)
+
+    df["Venta_Humano_Identificado"] = np.where(
+        (df["Venta_Humano"] == 1) & (df["Fecha_Venta"] >= df["DATE"]),
+        1, 0
+    ).astype("int64")
+
+    df["Valor_Acuerdo"] = np.nan
+    filas_venta = df[df["Venta_Humano_Identificado"] == 1]
+    if not filas_venta.empty:
+        idx = filas_venta.sort_values("DATE").groupby("Contacto__c").tail(1).index
+        df.loc[idx, "Valor_Acuerdo"] = df.loc[idx, "Valor_Acuerdo_aux"]
+
+    return df.drop(columns=["Venta_Humano", "Fecha_Venta", "Valor_Acuerdo_aux"])
+
 
 def procesar_datos(
     df_cdr: pd.DataFrame,
@@ -481,9 +538,9 @@ def procesar_datos(
 
     # Normalizar tipos
     if "DATE" in df.columns:
-        if df["DATE"].dtype == "object":
+        if not pd.api.types.is_datetime64_any_dtype(df["DATE"]):
             df["DATE"] = pd.to_datetime(df["DATE"], errors="coerce")
-    
+
     if "Contacto__c" in df.columns:
 
         df["Contacto__c"] = df["Contacto__c"].astype(str).str.strip()
@@ -521,7 +578,6 @@ def procesar_datos(
     # Inicializar columnas de métricas
     df["Contacto_Identificado_Humano"] = 0
     df["Gestion_Humano"] = 0
-    df["Venta_Humano"] = 0
     df["campaign_id"] = None
     df["campaign_name"] = None
     df["Nombre_Campana"] = None
@@ -682,35 +738,13 @@ def procesar_datos(
         ).fillna(0).astype("int64")
         df.drop(columns=["Gestion_Humano_aux"], inplace=True)
 
-    # ── 8. Merge con ventas ──────────────────────────────────────────────
-    df_venta = auxiliares.get("venta", pd.DataFrame())
-    if not df_venta.empty:
-        if "HORA_VENTA" not in df_venta.columns:
-            df_venta["HORA_VENTA"] = 0
-
-
-        df = df.merge(
-            df_venta[["Contacto__c", "Fecha_dia", "Venta_Humano_aux","HORA_VENTA"]],
-            on=["Contacto__c", "Fecha_dia"],
-            how="left",
-        )
-        df["Venta_Humano"] = pd.to_numeric(
-            df["Venta_Humano_aux"], errors="coerce"
-        ).fillna(0).astype("int64")
-
-        df["Hora_Venta"] = pd.to_datetime(
-            df["Fecha_dia"] + " " + df["HORA_VENTA"].astype(str) + ":00:00",
-            errors= "coerce"
-        )
-
-
-        df.drop(columns=["Venta_Humano_aux"], inplace=True)
+    # ── 8. Ventas ────────────────────────────────────────────────────────
+    df = marcar_ventas(df, auxiliares.get("venta", pd.DataFrame()))
 
     logger.info(
         f"   📋 Auxiliares aplicados | "
         f"Contacto: {int(df['Contacto_Identificado_Humano'].sum()):,} | "
-        f"Gestion: {int(df['Gestion_Humano'].sum()):,} | "
-        f"Venta: {int(df['Venta_Humano'].sum()):,}"
+        f"Gestion: {int(df['Gestion_Humano'].sum()):,}"
     )
 
     # ── 9. Calcular flags ──────────────────────────────────────────────────
@@ -728,22 +762,13 @@ def procesar_datos(
         1, 0
     ).astype("int64")
 
-    df['Venta_Humano_Identificado'] = np.where(
-        (df['Venta_Humano'].fillna(0) == 1) &
-        (df["Hora_Venta"] >= df ["DATE"]), 
-        
-        1, 0
-    ).astype("int64")
-
-    if "Venta_Humano" in df.columns:
-        df.drop(columns=["Venta_Humano"], inplace=True)
-
     logger.info(
         f"   📊 Procesamiento: {len(df):,} registros | "
         f"Robot: {int(df['Contacto_Identificado_Robot'].sum()):,} | "
         f"Gestion: {int(df['Gestion_Humano'].sum()):,} | "
         f"Contacto: {int(df['Contacto_Identificado_Humano'].sum()):,} | "
-        f"Venta: {int(df['Venta_Humano_Identificado'].sum()):,}"
+        f"Venta: {int(df['Venta_Humano_Identificado'].sum()):,} | "
+        f"Valor: {df['Valor_Acuerdo'].sum():,.0f}"
     )
 
     return df
@@ -853,9 +878,13 @@ def convertir_tipos_bq(df: pd.DataFrame) -> pd.DataFrame:
     # INT64
     for col in ["Contacto_Identificado_Robot", "Gestion_Humano",
                 "Contacto_Identificado_Humano", "Venta_Humano_Identificado",
-                "Gestion_Marcador", "Hora", "Numero_Dia_Semana"]:
+                "Gestion_Marcador", "Hora", "Numero_Dia_Semana", "Duracion_Seg"]:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0).astype("int64")
+
+    # FLOAT64 (null donde no hay venta)
+    if "Valor_Acuerdo" in df.columns:
+        df["Valor_Acuerdo"] = pd.to_numeric(df["Valor_Acuerdo"], errors="coerce")
 
     if "TELEPHONE" in df.columns:
         df["TELEPHONE"] = pd.to_numeric(df["TELEPHONE"], errors="coerce").fillna(0).astype("int64")
@@ -868,7 +897,7 @@ def convertir_tipos_bq(df: pd.DataFrame) -> pd.DataFrame:
 
 def subir_a_embudos_robot(df_procesado: pd.DataFrame, fecha: str, client) -> bool:
     """
-    🔥 ÚNICA FUNCIÓN DE SUBIDA - SOLO A Embudos_Robot_Advanced
+     ÚNICA FUNCIÓN DE SUBIDA - SOLO A Embudos_Robot_Advanced
     """
     if df_procesado.empty:
         logger.warning("⚠️ DataFrame vacío, nada que subir")
@@ -903,7 +932,7 @@ def subir_a_embudos_robot(df_procesado: pd.DataFrame, fecha: str, client) -> boo
     # 🔥 4. AGREGAR COLUMNAS FALTANTES CON NULL
     columnas_faltantes = [col for col in columnas_destino if col not in df_subir.columns]
     if columnas_faltantes:
-        logger.info(f"   ➕ Agregando {len(columnas_faltantes)} columnas faltantes")
+        logger.info(f"   Agregando {len(columnas_faltantes)} columnas faltantes")
         for col in columnas_faltantes:
             df_subir[col] = None
 
@@ -913,26 +942,33 @@ def subir_a_embudos_robot(df_procesado: pd.DataFrame, fecha: str, client) -> boo
     # 🔥 6. ORDENAR SEGÚN ESQUEMA
     df_subir = df_subir[columnas_destino]
 
-    # 🔥 7. ELIMINAR DATOS EXISTENTES
-    try:
-        sql_delete = f"""
-            DELETE FROM `{TABLE_EMBUDOS_ROBOT}`
-            WHERE Fecha_dia = '{fecha}'
-        """
-        logger.info(f"   🗑️ Eliminando registros de {fecha}...")
-        _run_dml(client, sql_delete, "DELETE")
-    except Exception as exc:
-        logger.warning(f"   ⚠️ No se pudo eliminar: {exc}")
-
-    # 🔥 8. SUBIR DATOS
+    # 🔥 7. SUBIR A UNA TABLA TEMPORAL Y REEMPLAZAR EL DÍA EN UNA TRANSACCIÓN
+    # Antes se hacía DELETE y luego la carga como dos pasos sueltos: si dos
+    # corridas del mismo día coincidían (el 02/10/2026 a las 18:06, desde otra
+    # copia de la app), las dos borraban y las dos cargaban → día duplicado.
+    # Con BEGIN/COMMIT el borrado y la inserción son un solo paso: si otra
+    # corrida choca, BigQuery aborta una de las dos transacciones y el
+    # reintento la vuelve a aplicar sobre el día ya cargado, sin duplicar.
+    tabla_temporal = f"{TABLE_EMBUDOS_ROBOT}_carga_{fecha.replace('-', '')}_{uuid.uuid4().hex[:8]}"
     try:
         job_config = bigquery.LoadJobConfig(
-            write_disposition=bigquery.WriteDisposition.WRITE_APPEND,
+            schema=table.schema,
+            write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
         )
-
-        job = client.load_table_from_dataframe(df_subir, TABLE_EMBUDOS_ROBOT, job_config=job_config)
+        job = client.load_table_from_dataframe(df_subir, tabla_temporal, job_config=job_config)
         job.result()
-        
+
+        columnas = ", ".join(f"`{c}`" for c in columnas_destino)
+        sql_reemplazo = f"""
+            BEGIN TRANSACTION;
+            DELETE FROM `{TABLE_EMBUDOS_ROBOT}` WHERE Fecha_dia = '{fecha}';
+            INSERT INTO `{TABLE_EMBUDOS_ROBOT}` ({columnas})
+            SELECT {columnas} FROM `{tabla_temporal}`;
+            COMMIT TRANSACTION;
+        """
+        logger.info(f"   🔁 Reemplazando registros de {fecha} (transacción)...")
+        _retry_bq_operation(lambda: client.query(sql_reemplazo).result(), "REEMPLAZO")
+
         logger.info(f"   ✅ Upload OK. Filas: {len(df_subir):,}. Job ID: {job.job_id}")
         return True
 
@@ -941,15 +977,52 @@ def subir_a_embudos_robot(df_procesado: pd.DataFrame, fecha: str, client) -> boo
         traceback.print_exc()
         return False
 
+    finally:
+        try:
+            client.delete_table(tabla_temporal, not_found_ok=True)
+        except Exception as exc:
+            logger.warning(f"   ⚠️ No se pudo borrar la tabla temporal {tabla_temporal}: {exc}")
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # FUNCION PRINCIPAL
 # ─────────────────────────────────────────────────────────────────────────────
 
+TABLA_TABLERO = f"{PROJECT_ID}.Operacion_Analitica.Robot_Saludo_Dia"
+SQL_TABLERO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sql_tablero", "robot_saludo_dia.sql")
+
+
+def refrescar_tablero(client) -> None:
+    """
+    Regenera Robot_Saludo_Dia (resumen del tablero de robots en Looker Studio)
+    desde la vista v_robot_embudo. Si falla solo avisa: el embudo ya se subió.
+    """
+    try:
+        with open(SQL_TABLERO, encoding="utf-8") as f:
+            sql = f.read()
+        client.query(f"""
+            CREATE OR REPLACE TABLE `{TABLA_TABLERO}`
+            OPTIONS(description='Resumen diario del tablero de robots. Lo regenera bigquery_processor.py; fuente: sql_tablero/robot_saludo_dia.sql')
+            AS {sql}
+        """).result()
+        logger.info(f"   📊 Tablero actualizado: {TABLA_TABLERO}")
+    except Exception as exc:
+        logger.warning(f"⚠️ No se pudo actualizar {TABLA_TABLERO}: {exc}")
+
+
+# Código de salida del script cuando no hay CDR del día: es un aviso, no un
+# error (ejecutar_bigquery_processor en backend.py lo registra como WARNING).
+CODIGO_SALIDA_SIN_CDR = 2
+# Motivo de la última falla de procesar_y_actualizar_bigquery ("sin_cdr" o None)
+ultimo_motivo_fallo: Optional[str] = None
+
+
 def procesar_y_actualizar_bigquery(
     base_dir: Optional[str] = None,
     fecha: Optional[str] = None,
 ) -> bool:
+    global ultimo_motivo_fallo
+    ultimo_motivo_fallo = None
     try:
         if fecha is None:
             fecha = datetime.now().strftime("%Y-%m-%d")
@@ -971,6 +1044,7 @@ def procesar_y_actualizar_bigquery(
         df_cdr = leer_cdr_excel(fecha)
         if df_cdr.empty:
             logger.warning(f"⚠️ Sin CDR para {fecha}")
+            ultimo_motivo_fallo = "sin_cdr"
             return False
 
         # 2. Leer campañas
@@ -999,6 +1073,8 @@ def procesar_y_actualizar_bigquery(
             logger.error("❌ Falló la subida")
             return False
 
+        refrescar_tablero(client)
+
         logger.info(sep)
         logger.info(f"EXITO  |  fecha={fecha}")
         logger.info(sep)
@@ -1020,4 +1096,6 @@ if __name__ == "__main__":
     )
     fecha_arg = sys.argv[1] if len(sys.argv) > 1 else None
     exito = procesar_y_actualizar_bigquery(fecha=fecha_arg)
-    sys.exit(0 if exito else 1)
+    if exito:
+        sys.exit(0)
+    sys.exit(CODIGO_SALIDA_SIN_CDR if ultimo_motivo_fallo == "sin_cdr" else 1)

@@ -1,0 +1,1689 @@
+[
+ {
+  "nombre": "Todas · 4 No localizados",
+  "operacion": "TODAS",
+  "objetivo": "Encontrar al titular y sacar un teléfono (no se vende)",
+  "desde": "2026-12-07",
+  "hasta": "",
+  "notas": "Prioridad 4. Tres días de mudo; el asesor LOC confirma titular. Todos los teléfonos malos o 3 días sin contestar → sale a enriquecer datos.",
+  "pasos": [
+   {
+    "nombre": "IVR mudo al teléfono sin probar",
+    "canal": "IVR mudo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "Por saldo. El 10 % de control no se carga.",
+    "ramas": [
+     {
+      "resultados": [
+       "Efectiva Audio 1",
+       "Cola Opcion (Marco 1)",
+       "Predictivo - Contesto Agente",
+       "Ingreso Cola",
+       "Envia WhatsApp"
+      ],
+      "destino": 3
+     },
+     {
+      "resultados": [
+       "Marcado, no contestado",
+       "Ocupado",
+       "Contestada sin Procesar",
+       "Remarcar",
+       "Desconectado"
+      ],
+      "destino": 2
+     },
+     {
+      "resultados": [
+       "Maquina Contestadora"
+      ],
+      "destino": 4
+     }
+    ],
+    "codigo": "NOLOC-MUDO-1",
+    "hora": "08:00",
+    "lineas": 15,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": 10,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-NOLOC-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-NOLOC-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-NOLOC-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-NOLOC-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-NOLOC-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-NOLOC-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 7:00 · NOLOC — No localizados. Objetivo: encontrar al titular; quien contesta pasa por el puente al asesor, que confirma titular y no vende.\n-- Campaña: NOLOC-MUDO-1. UNA sola campaña IVR mudo (el mudo no tiene asesor ni skill): se puede dejar como programación «Una vez» a las 07:45. El Puente reparte a quien contesta al predictivo de su operación.\n--   IVR mudo 15 líneas, 08:00. Sin probar en BigQuery: validar con el prompt antes de cargar.\n-- Todas las consultas de las 7:00 comparten el bloque «base» (reparto por prioridad); solo cambia el WHERE final.\n-- Omnic pone además: filtro de cartera, tutelas, lista negra y duplicados.\nWITH i AS (\n  SELECT * FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n),\n-- Renuentes: no se llaman (rodri 06/12/2026). Mejor gestión RENUENTE este mes (intradía) o el mes pasado (cierre).\nren AS (\n  SELECT Contacto__c FROM i WHERE UPPER(IFNULL(Resultado_Detalle__c_mejor_gestion_mes, '')) LIKE '%RENUENTE%'\n  UNION DISTINCT\n  SELECT Contacto__c FROM `capable-arbor-209819.Tablas_Mensuales.Campanas_intradia_*`\n  WHERE _TABLE_SUFFIX = FORMAT_DATE('%Y_%m', DATE_SUB(DATE_TRUNC(CURRENT_DATE('America/Bogota'), MONTH), INTERVAL 1 MONTH))\n    AND UPPER(IFNULL(Resultado_Detalle__c_mejor_gestion_mes, '')) LIKE '%RENUENTE%'\n),\n-- Acuerdo (no anulado) o pago en los últimos 30 días: no entran a contacto/perdidos/no localizados.\nacu AS (\n  SELECT DISTINCT Contacto__c FROM `capable-arbor-209819.Temporal.Omnic_Acuerdos_Ultima`\n  WHERE NOT IFNULL(IsDeleted, FALSE) AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO')\n    AND UPPER(IFNULL(Estado__c, '')) != 'CANCELACION TDC'\n    AND Fecha_Acuerdo_de_Pago >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 30 DAY)\n),\npag AS (\n  SELECT DISTINCT Contacto__c FROM (\n    SELECT Contacto__c, Estado__c, Fecha_Pago__c, Valor_Pago__c, IsDeleted FROM `capable-arbor-209819.SalesForce.Registro_Pago__c`\n    QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)\n  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND SAFE_CAST(Valor_Pago__c AS FLOAT64) > 0\n    AND SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 30 DAY)\n),\n-- Caídos NUEVOS de los últimos 7 días (lógica oficial de consultas/catalogo/caidos.sql, sin días de gracia).\nult AS (\n  SELECT Id, Contacto__c, UPPER(IFNULL(Estado__c, '')) AS est\n  FROM `capable-arbor-209819.Temporal.Omnic_Acuerdos_Ultima`\n  WHERE NOT IFNULL(IsDeleted, FALSE) AND UPPER(IFNULL(Estado__c, '')) != 'CANCELACION TDC'\n    AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO PROPUESTA')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Fecha_Acuerdo_de_Pago DESC, CreatedDate DESC) = 1\n),\na AS (\n  SELECT s.Id, s.Contacto__c,\n    SAFE_CAST(SUBSTR(s.Fecha_Acuerdo_de_Pago__c, 1, 10) AS DATE) AS f_firma,\n    SAFE_CAST(SUBSTR(s.Fecha_Cuota_1__c, 1, 10) AS DATE) AS f_c1,\n    SAFE_CAST(SAFE_CAST(s.Dia_Pago_Cuota_Mensual__c AS FLOAT64) AS INT64) AS dia,\n    IFNULL(SAFE_CAST(s.Vr_Cuota_1__c AS FLOAT64), 0) AS v_c1,\n    IFNULL(SAFE_CAST(s.Vr_Cuota_Mensual__c AS FLOAT64), 0) AS v_mes,\n    IFNULL(SAFE_CAST(s.Vr_Total_Acuerdo__c AS FLOAT64), 0) AS v_total\n  FROM `capable-arbor-209819.SalesForce.Acuerdo_Pago__c` s\n  JOIN ult ON ult.Id = s.Id AND ult.est IN ('VIGENTE', 'PENDIENTE APROBACION', 'GENERADO')\n  WHERE s.Fecha_Acuerdo_de_Pago >= '2015-01-01'\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY s.Id ORDER BY s.SystemModstamp DESC, s.LastModifiedDate DESC) = 1\n),\npagos AS (\n  SELECT Contacto__c, SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) AS f, SAFE_CAST(Valor_Pago__c AS FLOAT64) AS v\n  FROM (SELECT * FROM `capable-arbor-209819.SalesForce.Registro_Pago__c` WHERE Contacto__c IN (SELECT Contacto__c FROM a)\n        QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)\n  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND SAFE_CAST(Valor_Pago__c AS FLOAT64) > 0\n),\npt AS (\n  SELECT a.Id, SUM(p.v) AS pagado FROM a JOIN pagos p ON p.Contacto__c = a.Contacto__c\n  WHERE p.f >= DATE_SUB(a.f_firma, INTERVAL 7 DAY) GROUP BY 1\n),\ncuotas AS (\n  SELECT a.Id, k,\n    IF(k = 0, a.f_c1, IF(a.dia IS NULL, DATE_ADD(a.f_c1, INTERVAL k MONTH),\n       DATE_ADD(DATE_TRUNC(DATE_ADD(a.f_c1, INTERVAL k MONTH), MONTH),\n                INTERVAL LEAST(a.dia, EXTRACT(DAY FROM LAST_DAY(DATE_ADD(a.f_c1, INTERVAL k MONTH)))) - 1 DAY))) AS f_k,\n    IF(k = 0, CASE WHEN a.v_c1 > 0 THEN a.v_c1 WHEN a.v_mes > 0 THEN a.v_mes ELSE a.v_total END, a.v_mes) AS v_k\n  FROM a, UNNEST(GENERATE_ARRAY(0, IF(a.v_mes > 0,\n      LEAST(120, CAST(CEIL(GREATEST(a.v_total - IF(a.v_c1 > 0, a.v_c1, a.v_mes), 0) / a.v_mes) AS INT64)), 0))) AS k\n  WHERE a.f_c1 IS NOT NULL\n),\ncum AS (SELECT Id, k, f_k, SUM(v_k) OVER (PARTITION BY Id ORDER BY k) AS esperado FROM cuotas),\ncai AS (\n  SELECT a.Contacto__c, MIN(cum.f_k) AS f_caida\n  FROM cum JOIN a USING (Id) LEFT JOIN pt USING (Id)\n  WHERE cum.f_k <= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 1 DAY) AND IFNULL(pt.pagado, 0) < cum.esperado - 1000\n  GROUP BY 1\n  HAVING MIN(cum.f_k) >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 7 DAY)\n),\n-- Un cliente, un flujo: caídos → contacto → perdidos → no localizados.\nbase AS (\n  SELECT i.Contacto__c, i.Operado_Por__c, IFNULL(i.Saldo_Capital_cliente, 0) AS saldo,\n    i.localizado_historico AS estado, DATE(i.Fecha_Ultimo_contacto) AS f_ult_contacto, cai.f_caida,\n    CASE\n      WHEN cai.Contacto__c IS NOT NULL THEN 'CAID'\n      WHEN acu.Contacto__c IS NOT NULL OR pag.Contacto__c IS NOT NULL THEN NULL\n      WHEN i.localizado_historico = 'LOCALIZADO' THEN 'CONT'\n      WHEN i.localizado_historico = 'PERDIDO'\n           AND DATE_DIFF(CURRENT_DATE('America/Bogota'), DATE(i.Fecha_Ultimo_contacto), MONTH) <= 12 THEN 'PERD-REC'\n      WHEN i.localizado_historico = 'PERDIDO' THEN 'PERD-ANT'\n      WHEN i.localizado_historico = 'NO_LOCALIZADO' THEN 'NOLOC'\n    END AS flujo\n  FROM i\n  LEFT JOIN cai USING (Contacto__c) LEFT JOIN acu USING (Contacto__c) LEFT JOIN pag USING (Contacto__c)\n  LEFT JOIN ren USING (Contacto__c)\n  WHERE ren.Contacto__c IS NULL\n    AND IFNULL(i.Saldo_Capital_cliente, 0) > 0\n    AND IFNULL(i.Altura_mora, 0) != -99\n    AND UPPER(IFNULL(i.Operado_Por__c, '')) NOT IN ('PAZ_SALVO', 'GRADUADOS', 'QNT_FALLECIDOS',\n        'QNT_OPERADOR_ESPECIAL', 'VENTAS_TERCEROSJUD', '')\n    AND NOT STARTS_WITH(UPPER(i.Operado_Por__c), 'MORACERO')\n    AND IFNULL(DATE(i.Fecha_Ultimo_contacto), DATE '1900-01-01') < CURRENT_DATE('America/Bogota')   -- contactados hoy fuera\n)\nSELECT b.Contacto__c,\n       t.h1 AS tel1,\n       b.Operado_Por__c,\n       b.saldo,\n       b.estado,\n       b.f_ult_contacto,\n       'NOLOC' AS flujo\nFROM base b\nJOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = b.Contacto__c\nWHERE b.flujo = 'NOLOC'\n  AND t.h1 IS NOT NULL\n  AND MOD(ABS(FARM_FINGERPRINT(CONCAT(b.Contacto__c, 'NOLOC'))), 100) >= 10   -- 10 % de control fuera (huella fija)\nQUALIFY ROW_NUMBER() OVER (ORDER BY b.saldo DESC) <= 10000\nORDER BY b.saldo DESC",
+    "fuente": "Consulta 7:00 · BigQuery (reparto por prioridad)"
+   },
+   {
+    "nombre": "IVR mudo otra franja / tel 2 y 3",
+    "canal": "IVR mudo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "Días 2 y 3 a otra hora.",
+    "ramas": [
+     {
+      "resultados": [
+       "Efectiva Audio 1",
+       "Cola Opcion (Marco 1)",
+       "Predictivo - Contesto Agente",
+       "Ingreso Cola",
+       "Envia WhatsApp"
+      ],
+      "destino": 3
+     },
+     {
+      "resultados": [
+       "Maquina Contestadora"
+      ],
+      "destino": 4
+     },
+     {
+      "resultados": [
+       "Desconectado"
+      ],
+      "destino": "parar"
+     }
+    ],
+    "codigo": "NOLOC-MUDO-2",
+    "hora": "14:30",
+    "lineas": 15,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": null,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-NOLOC-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-NOLOC-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-NOLOC-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-NOLOC-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-NOLOC-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-NOLOC-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 14:30 · NO LOCALIZADOS que no contestaron → IVR mudo otra franja (tel 2 si hay; si no, el mismo)\n-- Campaña: NOLOC-MUDO-2 (una sola campaña IVR mudo; programación «Una vez» 14:30). IVR mudo 15 líneas. Desconectado → teléfono 2 y 3.\n-- APAGAR «Excluir ya cargados hoy» en esta carga: los clientes ya estuvieron en la campaña de la mañana.\n-- Lee SalesForce.Campanas_Marcador de HOY (llega ~30 min tarde). Sin probar en BigQuery.\nWITH m AS (\n  SELECT TRIM(Info1) AS cli, resultado, UPPER(Nombre) AS campana,\n         RIGHT(REGEXP_REPLACE(IFNULL(Telefono1, ''), r'\\D', ''), 10) AS tel\n  FROM (SELECT DISTINCT * FROM `capable-arbor-209819.SalesForce.Campanas_Marcador` WHERE Fecha = CURRENT_DATE('America/Bogota'))\n  WHERE (UPPER(Nombre) LIKE '%NOLOC-MUDO-1%')\n    AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM(Info1)\n                             ORDER BY SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) DESC) = 1\n),\n-- Quien hoy ya habló con un asesor en CUALQUIER campaña no se vuelve a marcar (Ley 2300).\nhablo AS (\n  SELECT DISTINCT TRIM(Info1) AS cli FROM `capable-arbor-209819.SalesForce.Campanas_Marcador`\n  WHERE Fecha = CURRENT_DATE('America/Bogota') AND resultado = 'Predictivo - Contesto Agente'\n),\ni AS (\n  SELECT Contacto__c, Operado_Por__c, DATE(Fecha_Ultimo_contacto) AS f_ult FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n)\nSELECT m.cli AS Contacto__c,\n       IF(m.resultado = 'Desconectado', COALESCE(t.h2, t.h3), COALESCE(t.h2, m.tel)) AS tel1,\n       i.Operado_Por__c,\n       m.resultado AS resultado_manana\nFROM m\nJOIN i ON i.Contacto__c = m.cli\nLEFT JOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = m.cli\nLEFT JOIN hablo h ON h.cli = m.cli\nWHERE h.cli IS NULL\n  AND IFNULL(i.f_ult, DATE '1900-01-01') < CURRENT_DATE('America/Bogota')     -- contactados hoy (intradía) fuera\n  AND (m.resultado IN ('Marcado, no contestado', 'Ocupado', 'Contestada sin Procesar', 'Remarcar', 'Desconectado'))\n  AND IF(m.resultado = 'Desconectado', COALESCE(t.h2, t.h3), COALESCE(t.h2, m.tel)) IS NOT NULL",
+    "fuente": "Consulta 14:30 · resultados de hoy del paso 1 + teléfonos 2 y 3"
+   },
+   {
+    "nombre": "Predictivo LOC (puente)",
+    "canal": "Predictivo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "El asesor confirma titular y saca teléfono; no vende.",
+    "ramas": [
+     {
+      "resultados": [
+       "Predictivo - Contesto Agente"
+      ],
+      "destino": "parar"
+     }
+    ],
+    "codigo": "PUENTE-PRED",
+    "hora": "Puente cada 3 min",
+    "lineas": 3,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": null,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "fuente": "Puente en vivo cada 3 min: lee de EstaQ quién contestó el mudo y lo manda a su operación"
+   },
+   {
+    "nombre": "Predictivo por debajo a máquinas",
+    "canal": "Predictivo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "El número existe: vale la pena el asesor.",
+    "ramas": [
+     {
+      "resultados": [
+       "Predictivo - Contesto Agente"
+      ],
+      "destino": "parar"
+     }
+    ],
+    "codigo": "MAQ-PRED-4",
+    "hora": "17:00",
+    "lineas": 1,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": null,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 17:00 · MÁQUINAS de los mudos (perdidos, no localizados, caídos) → predictivo por debajo, 1 línea, mismo número\n-- Campaña: {OP}-MAQ-PRED-4 («Una campaña por operación»). Predictivo 1 línea. El número existe: la persona suele contestar después del trabajo.\n-- APAGAR «Excluir ya cargados hoy» en esta carga: los clientes ya estuvieron en la campaña de la mañana.\n-- Lee SalesForce.Campanas_Marcador de HOY (llega ~30 min tarde). Sin probar en BigQuery.\nWITH m AS (\n  SELECT TRIM(Info1) AS cli, resultado, UPPER(Nombre) AS campana,\n         RIGHT(REGEXP_REPLACE(IFNULL(Telefono1, ''), r'\\D', ''), 10) AS tel\n  FROM (SELECT DISTINCT * FROM `capable-arbor-209819.SalesForce.Campanas_Marcador` WHERE Fecha = CURRENT_DATE('America/Bogota'))\n  WHERE (UPPER(Nombre) LIKE '%PERD-REC-MUDO%' OR UPPER(Nombre) LIKE '%PERD-ANT-MUDO%' OR UPPER(Nombre) LIKE '%NOLOC-MUDO%' OR UPPER(Nombre) LIKE '%CAID-MUDO%')\n    AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM(Info1)\n                             ORDER BY SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) DESC) = 1\n),\n-- Quien hoy ya habló con un asesor en CUALQUIER campaña no se vuelve a marcar (Ley 2300).\nhablo AS (\n  SELECT DISTINCT TRIM(Info1) AS cli FROM `capable-arbor-209819.SalesForce.Campanas_Marcador`\n  WHERE Fecha = CURRENT_DATE('America/Bogota') AND resultado = 'Predictivo - Contesto Agente'\n),\ni AS (\n  SELECT Contacto__c, Operado_Por__c, DATE(Fecha_Ultimo_contacto) AS f_ult FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n)\nSELECT m.cli AS Contacto__c,\n       m.tel AS tel1,\n       i.Operado_Por__c,\n       m.resultado AS resultado_manana\nFROM m\nJOIN i ON i.Contacto__c = m.cli\nLEFT JOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = m.cli\nLEFT JOIN hablo h ON h.cli = m.cli\nWHERE h.cli IS NULL\n  AND IFNULL(i.f_ult, DATE '1900-01-01') < CURRENT_DATE('America/Bogota')     -- contactados hoy (intradía) fuera\n  AND (m.resultado = 'Maquina Contestadora')\n  AND LENGTH(m.tel) = 10",
+    "fuente": "Consulta 17:00 · máquinas de hoy en los IVR mudo"
+   }
+  ]
+ },
+ {
+  "nombre": "Todas · 3 Perdidos antiguos",
+  "operacion": "TODAS",
+  "objetivo": "Encontrar perdidos antiguos que contestan, sin gastar líneas",
+  "desde": "2026-12-07",
+  "hasta": "",
+  "notas": "Prioridad 3. Perdidos de más de 12 meses: IVR mudo 1 línea por debajo todo el día; quien contesta va por el puente; máquinas a las 17:00.",
+  "pasos": [
+   {
+    "nombre": "IVR mudo por debajo (1 línea)",
+    "canal": "IVR mudo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "Todo el día por debajo. El 10 % de control no se carga.",
+    "ramas": [
+     {
+      "resultados": [
+       "Efectiva Audio 1",
+       "Cola Opcion (Marco 1)",
+       "Predictivo - Contesto Agente",
+       "Ingreso Cola",
+       "Envia WhatsApp"
+      ],
+      "destino": 2
+     },
+     {
+      "resultados": [
+       "Maquina Contestadora"
+      ],
+      "destino": 3
+     },
+     {
+      "resultados": [
+       "Marcado, no contestado",
+       "Ocupado",
+       "Contestada sin Procesar",
+       "Remarcar",
+       "Desconectado"
+      ],
+      "destino": "parar"
+     }
+    ],
+    "codigo": "PERD-ANT-MUDO-1",
+    "hora": "08:00",
+    "lineas": 1,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": 10,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-PERD-ANT-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-PERD-ANT-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-PERD-ANT-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-PERD-ANT-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-PERD-ANT-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-PERD-ANT-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 7:00 · PERD-ANT — Perdidos de más de 12 meses. Una línea por debajo todo el día.\n-- Campaña: PERD-ANT-MUDO-1. UNA sola campaña IVR mudo (el mudo no tiene asesor ni skill): se puede dejar como programación «Una vez» a las 07:45. El Puente reparte a quien contesta al predictivo de su operación.\n--   IVR mudo 1 línea, por debajo 08:00–17:00. Sin probar en BigQuery: validar con el prompt antes de cargar.\n-- Todas las consultas de las 7:00 comparten el bloque «base» (reparto por prioridad); solo cambia el WHERE final.\n-- Omnic pone además: filtro de cartera, tutelas, lista negra y duplicados.\nWITH i AS (\n  SELECT * FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n),\n-- Renuentes: no se llaman (rodri 06/12/2026). Mejor gestión RENUENTE este mes (intradía) o el mes pasado (cierre).\nren AS (\n  SELECT Contacto__c FROM i WHERE UPPER(IFNULL(Resultado_Detalle__c_mejor_gestion_mes, '')) LIKE '%RENUENTE%'\n  UNION DISTINCT\n  SELECT Contacto__c FROM `capable-arbor-209819.Tablas_Mensuales.Campanas_intradia_*`\n  WHERE _TABLE_SUFFIX = FORMAT_DATE('%Y_%m', DATE_SUB(DATE_TRUNC(CURRENT_DATE('America/Bogota'), MONTH), INTERVAL 1 MONTH))\n    AND UPPER(IFNULL(Resultado_Detalle__c_mejor_gestion_mes, '')) LIKE '%RENUENTE%'\n),\n-- Acuerdo (no anulado) o pago en los últimos 30 días: no entran a contacto/perdidos/no localizados.\nacu AS (\n  SELECT DISTINCT Contacto__c FROM `capable-arbor-209819.Temporal.Omnic_Acuerdos_Ultima`\n  WHERE NOT IFNULL(IsDeleted, FALSE) AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO')\n    AND UPPER(IFNULL(Estado__c, '')) != 'CANCELACION TDC'\n    AND Fecha_Acuerdo_de_Pago >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 30 DAY)\n),\npag AS (\n  SELECT DISTINCT Contacto__c FROM (\n    SELECT Contacto__c, Estado__c, Fecha_Pago__c, Valor_Pago__c, IsDeleted FROM `capable-arbor-209819.SalesForce.Registro_Pago__c`\n    QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)\n  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND SAFE_CAST(Valor_Pago__c AS FLOAT64) > 0\n    AND SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 30 DAY)\n),\n-- Caídos NUEVOS de los últimos 7 días (lógica oficial de consultas/catalogo/caidos.sql, sin días de gracia).\nult AS (\n  SELECT Id, Contacto__c, UPPER(IFNULL(Estado__c, '')) AS est\n  FROM `capable-arbor-209819.Temporal.Omnic_Acuerdos_Ultima`\n  WHERE NOT IFNULL(IsDeleted, FALSE) AND UPPER(IFNULL(Estado__c, '')) != 'CANCELACION TDC'\n    AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO PROPUESTA')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Fecha_Acuerdo_de_Pago DESC, CreatedDate DESC) = 1\n),\na AS (\n  SELECT s.Id, s.Contacto__c,\n    SAFE_CAST(SUBSTR(s.Fecha_Acuerdo_de_Pago__c, 1, 10) AS DATE) AS f_firma,\n    SAFE_CAST(SUBSTR(s.Fecha_Cuota_1__c, 1, 10) AS DATE) AS f_c1,\n    SAFE_CAST(SAFE_CAST(s.Dia_Pago_Cuota_Mensual__c AS FLOAT64) AS INT64) AS dia,\n    IFNULL(SAFE_CAST(s.Vr_Cuota_1__c AS FLOAT64), 0) AS v_c1,\n    IFNULL(SAFE_CAST(s.Vr_Cuota_Mensual__c AS FLOAT64), 0) AS v_mes,\n    IFNULL(SAFE_CAST(s.Vr_Total_Acuerdo__c AS FLOAT64), 0) AS v_total\n  FROM `capable-arbor-209819.SalesForce.Acuerdo_Pago__c` s\n  JOIN ult ON ult.Id = s.Id AND ult.est IN ('VIGENTE', 'PENDIENTE APROBACION', 'GENERADO')\n  WHERE s.Fecha_Acuerdo_de_Pago >= '2015-01-01'\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY s.Id ORDER BY s.SystemModstamp DESC, s.LastModifiedDate DESC) = 1\n),\npagos AS (\n  SELECT Contacto__c, SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) AS f, SAFE_CAST(Valor_Pago__c AS FLOAT64) AS v\n  FROM (SELECT * FROM `capable-arbor-209819.SalesForce.Registro_Pago__c` WHERE Contacto__c IN (SELECT Contacto__c FROM a)\n        QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)\n  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND SAFE_CAST(Valor_Pago__c AS FLOAT64) > 0\n),\npt AS (\n  SELECT a.Id, SUM(p.v) AS pagado FROM a JOIN pagos p ON p.Contacto__c = a.Contacto__c\n  WHERE p.f >= DATE_SUB(a.f_firma, INTERVAL 7 DAY) GROUP BY 1\n),\ncuotas AS (\n  SELECT a.Id, k,\n    IF(k = 0, a.f_c1, IF(a.dia IS NULL, DATE_ADD(a.f_c1, INTERVAL k MONTH),\n       DATE_ADD(DATE_TRUNC(DATE_ADD(a.f_c1, INTERVAL k MONTH), MONTH),\n                INTERVAL LEAST(a.dia, EXTRACT(DAY FROM LAST_DAY(DATE_ADD(a.f_c1, INTERVAL k MONTH)))) - 1 DAY))) AS f_k,\n    IF(k = 0, CASE WHEN a.v_c1 > 0 THEN a.v_c1 WHEN a.v_mes > 0 THEN a.v_mes ELSE a.v_total END, a.v_mes) AS v_k\n  FROM a, UNNEST(GENERATE_ARRAY(0, IF(a.v_mes > 0,\n      LEAST(120, CAST(CEIL(GREATEST(a.v_total - IF(a.v_c1 > 0, a.v_c1, a.v_mes), 0) / a.v_mes) AS INT64)), 0))) AS k\n  WHERE a.f_c1 IS NOT NULL\n),\ncum AS (SELECT Id, k, f_k, SUM(v_k) OVER (PARTITION BY Id ORDER BY k) AS esperado FROM cuotas),\ncai AS (\n  SELECT a.Contacto__c, MIN(cum.f_k) AS f_caida\n  FROM cum JOIN a USING (Id) LEFT JOIN pt USING (Id)\n  WHERE cum.f_k <= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 1 DAY) AND IFNULL(pt.pagado, 0) < cum.esperado - 1000\n  GROUP BY 1\n  HAVING MIN(cum.f_k) >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 7 DAY)\n),\n-- Un cliente, un flujo: caídos → contacto → perdidos → no localizados.\nbase AS (\n  SELECT i.Contacto__c, i.Operado_Por__c, IFNULL(i.Saldo_Capital_cliente, 0) AS saldo,\n    i.localizado_historico AS estado, DATE(i.Fecha_Ultimo_contacto) AS f_ult_contacto, cai.f_caida,\n    CASE\n      WHEN cai.Contacto__c IS NOT NULL THEN 'CAID'\n      WHEN acu.Contacto__c IS NOT NULL OR pag.Contacto__c IS NOT NULL THEN NULL\n      WHEN i.localizado_historico = 'LOCALIZADO' THEN 'CONT'\n      WHEN i.localizado_historico = 'PERDIDO'\n           AND DATE_DIFF(CURRENT_DATE('America/Bogota'), DATE(i.Fecha_Ultimo_contacto), MONTH) <= 12 THEN 'PERD-REC'\n      WHEN i.localizado_historico = 'PERDIDO' THEN 'PERD-ANT'\n      WHEN i.localizado_historico = 'NO_LOCALIZADO' THEN 'NOLOC'\n    END AS flujo\n  FROM i\n  LEFT JOIN cai USING (Contacto__c) LEFT JOIN acu USING (Contacto__c) LEFT JOIN pag USING (Contacto__c)\n  LEFT JOIN ren USING (Contacto__c)\n  WHERE ren.Contacto__c IS NULL\n    AND IFNULL(i.Saldo_Capital_cliente, 0) > 0\n    AND IFNULL(i.Altura_mora, 0) != -99\n    AND UPPER(IFNULL(i.Operado_Por__c, '')) NOT IN ('PAZ_SALVO', 'GRADUADOS', 'QNT_FALLECIDOS',\n        'QNT_OPERADOR_ESPECIAL', 'VENTAS_TERCEROSJUD', '')\n    AND NOT STARTS_WITH(UPPER(i.Operado_Por__c), 'MORACERO')\n    AND IFNULL(DATE(i.Fecha_Ultimo_contacto), DATE '1900-01-01') < CURRENT_DATE('America/Bogota')   -- contactados hoy fuera\n)\nSELECT b.Contacto__c,\n       t.h1 AS tel1,\n       b.Operado_Por__c,\n       b.saldo,\n       b.estado,\n       b.f_ult_contacto,\n       'PERD-ANT' AS flujo\nFROM base b\nJOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = b.Contacto__c\nWHERE b.flujo = 'PERD-ANT'\n  AND t.h1 IS NOT NULL\n  AND MOD(ABS(FARM_FINGERPRINT(CONCAT(b.Contacto__c, 'PERD-ANT'))), 100) >= 10   -- 10 % de control fuera (huella fija)\nQUALIFY ROW_NUMBER() OVER (ORDER BY b.saldo DESC) <= 2000\nORDER BY b.saldo DESC",
+    "fuente": "Consulta 7:00 · BigQuery (reparto por prioridad)"
+   },
+   {
+    "nombre": "Predictivo (puente)",
+    "canal": "Predictivo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "El asesor confirma titular y ofrece.",
+    "ramas": [
+     {
+      "resultados": [
+       "Predictivo - Contesto Agente"
+      ],
+      "destino": "parar"
+     }
+    ],
+    "codigo": "PUENTE-PRED",
+    "hora": "Puente cada 3 min",
+    "lineas": 3,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": null,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "fuente": "Puente en vivo cada 3 min: lee de EstaQ quién contestó el mudo y lo manda a su operación"
+   },
+   {
+    "nombre": "Predictivo por debajo a máquinas",
+    "canal": "Predictivo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "Mismo teléfono.",
+    "ramas": [
+     {
+      "resultados": [
+       "Predictivo - Contesto Agente"
+      ],
+      "destino": "parar"
+     }
+    ],
+    "codigo": "MAQ-PRED-4",
+    "hora": "17:00",
+    "lineas": 1,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": null,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 17:00 · MÁQUINAS de los mudos (perdidos, no localizados, caídos) → predictivo por debajo, 1 línea, mismo número\n-- Campaña: {OP}-MAQ-PRED-4 («Una campaña por operación»). Predictivo 1 línea. El número existe: la persona suele contestar después del trabajo.\n-- APAGAR «Excluir ya cargados hoy» en esta carga: los clientes ya estuvieron en la campaña de la mañana.\n-- Lee SalesForce.Campanas_Marcador de HOY (llega ~30 min tarde). Sin probar en BigQuery.\nWITH m AS (\n  SELECT TRIM(Info1) AS cli, resultado, UPPER(Nombre) AS campana,\n         RIGHT(REGEXP_REPLACE(IFNULL(Telefono1, ''), r'\\D', ''), 10) AS tel\n  FROM (SELECT DISTINCT * FROM `capable-arbor-209819.SalesForce.Campanas_Marcador` WHERE Fecha = CURRENT_DATE('America/Bogota'))\n  WHERE (UPPER(Nombre) LIKE '%PERD-REC-MUDO%' OR UPPER(Nombre) LIKE '%PERD-ANT-MUDO%' OR UPPER(Nombre) LIKE '%NOLOC-MUDO%' OR UPPER(Nombre) LIKE '%CAID-MUDO%')\n    AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM(Info1)\n                             ORDER BY SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) DESC) = 1\n),\n-- Quien hoy ya habló con un asesor en CUALQUIER campaña no se vuelve a marcar (Ley 2300).\nhablo AS (\n  SELECT DISTINCT TRIM(Info1) AS cli FROM `capable-arbor-209819.SalesForce.Campanas_Marcador`\n  WHERE Fecha = CURRENT_DATE('America/Bogota') AND resultado = 'Predictivo - Contesto Agente'\n),\ni AS (\n  SELECT Contacto__c, Operado_Por__c, DATE(Fecha_Ultimo_contacto) AS f_ult FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n)\nSELECT m.cli AS Contacto__c,\n       m.tel AS tel1,\n       i.Operado_Por__c,\n       m.resultado AS resultado_manana\nFROM m\nJOIN i ON i.Contacto__c = m.cli\nLEFT JOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = m.cli\nLEFT JOIN hablo h ON h.cli = m.cli\nWHERE h.cli IS NULL\n  AND IFNULL(i.f_ult, DATE '1900-01-01') < CURRENT_DATE('America/Bogota')     -- contactados hoy (intradía) fuera\n  AND (m.resultado = 'Maquina Contestadora')\n  AND LENGTH(m.tel) = 10",
+    "fuente": "Consulta 17:00 · máquinas de hoy en los IVR mudo"
+   }
+  ]
+ },
+ {
+  "nombre": "Todas · 3 Perdidos recientes",
+  "operacion": "TODAS",
+  "objetivo": "Encontrar perdidos que contestan y pasarlos al asesor el mismo día",
+  "desde": "2026-12-07",
+  "hasta": "",
+  "notas": "Prioridad 3. Perdidos con último contacto hace 12 meses o menos, 2 líneas. Mañana mudo al mejor teléfono, 14:30 tel 2 y 3, puente al predictivo de su operación, 17:00 máquinas.",
+  "pasos": [
+   {
+    "nombre": "IVR mudo al mejor teléfono",
+    "canal": "IVR mudo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "Hasta la segunda ola. El 10 % de control no se carga.",
+    "ramas": [
+     {
+      "resultados": [
+       "Efectiva Audio 1",
+       "Cola Opcion (Marco 1)",
+       "Predictivo - Contesto Agente",
+       "Ingreso Cola",
+       "Envia WhatsApp"
+      ],
+      "destino": 3
+     },
+     {
+      "resultados": [
+       "Marcado, no contestado",
+       "Ocupado",
+       "Contestada sin Procesar",
+       "Remarcar",
+       "Desconectado"
+      ],
+      "destino": 2
+     },
+     {
+      "resultados": [
+       "Maquina Contestadora"
+      ],
+      "destino": 4
+     }
+    ],
+    "codigo": "PERD-REC-MUDO-1",
+    "hora": "08:00",
+    "lineas": 2,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": 10,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-PERD-REC-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-PERD-REC-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-PERD-REC-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-PERD-REC-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-PERD-REC-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-PERD-REC-MUDO-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 7:00 · PERD-REC — Perdidos con último contacto hace 12 meses o menos. Al mejor teléfono; el 2 y 3 quedan para las 14:30.\n-- Campaña: PERD-REC-MUDO-1. UNA sola campaña IVR mudo (el mudo no tiene asesor ni skill): se puede dejar como programación «Una vez» a las 07:45. El Puente reparte a quien contesta al predictivo de su operación.\n--   IVR mudo 2 líneas, 08:00. Sin probar en BigQuery: validar con el prompt antes de cargar.\n-- Todas las consultas de las 7:00 comparten el bloque «base» (reparto por prioridad); solo cambia el WHERE final.\n-- Omnic pone además: filtro de cartera, tutelas, lista negra y duplicados.\nWITH i AS (\n  SELECT * FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n),\n-- Renuentes: no se llaman (rodri 06/12/2026). Mejor gestión RENUENTE este mes (intradía) o el mes pasado (cierre).\nren AS (\n  SELECT Contacto__c FROM i WHERE UPPER(IFNULL(Resultado_Detalle__c_mejor_gestion_mes, '')) LIKE '%RENUENTE%'\n  UNION DISTINCT\n  SELECT Contacto__c FROM `capable-arbor-209819.Tablas_Mensuales.Campanas_intradia_*`\n  WHERE _TABLE_SUFFIX = FORMAT_DATE('%Y_%m', DATE_SUB(DATE_TRUNC(CURRENT_DATE('America/Bogota'), MONTH), INTERVAL 1 MONTH))\n    AND UPPER(IFNULL(Resultado_Detalle__c_mejor_gestion_mes, '')) LIKE '%RENUENTE%'\n),\n-- Acuerdo (no anulado) o pago en los últimos 30 días: no entran a contacto/perdidos/no localizados.\nacu AS (\n  SELECT DISTINCT Contacto__c FROM `capable-arbor-209819.Temporal.Omnic_Acuerdos_Ultima`\n  WHERE NOT IFNULL(IsDeleted, FALSE) AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO')\n    AND UPPER(IFNULL(Estado__c, '')) != 'CANCELACION TDC'\n    AND Fecha_Acuerdo_de_Pago >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 30 DAY)\n),\npag AS (\n  SELECT DISTINCT Contacto__c FROM (\n    SELECT Contacto__c, Estado__c, Fecha_Pago__c, Valor_Pago__c, IsDeleted FROM `capable-arbor-209819.SalesForce.Registro_Pago__c`\n    QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)\n  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND SAFE_CAST(Valor_Pago__c AS FLOAT64) > 0\n    AND SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 30 DAY)\n),\n-- Caídos NUEVOS de los últimos 7 días (lógica oficial de consultas/catalogo/caidos.sql, sin días de gracia).\nult AS (\n  SELECT Id, Contacto__c, UPPER(IFNULL(Estado__c, '')) AS est\n  FROM `capable-arbor-209819.Temporal.Omnic_Acuerdos_Ultima`\n  WHERE NOT IFNULL(IsDeleted, FALSE) AND UPPER(IFNULL(Estado__c, '')) != 'CANCELACION TDC'\n    AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO PROPUESTA')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Fecha_Acuerdo_de_Pago DESC, CreatedDate DESC) = 1\n),\na AS (\n  SELECT s.Id, s.Contacto__c,\n    SAFE_CAST(SUBSTR(s.Fecha_Acuerdo_de_Pago__c, 1, 10) AS DATE) AS f_firma,\n    SAFE_CAST(SUBSTR(s.Fecha_Cuota_1__c, 1, 10) AS DATE) AS f_c1,\n    SAFE_CAST(SAFE_CAST(s.Dia_Pago_Cuota_Mensual__c AS FLOAT64) AS INT64) AS dia,\n    IFNULL(SAFE_CAST(s.Vr_Cuota_1__c AS FLOAT64), 0) AS v_c1,\n    IFNULL(SAFE_CAST(s.Vr_Cuota_Mensual__c AS FLOAT64), 0) AS v_mes,\n    IFNULL(SAFE_CAST(s.Vr_Total_Acuerdo__c AS FLOAT64), 0) AS v_total\n  FROM `capable-arbor-209819.SalesForce.Acuerdo_Pago__c` s\n  JOIN ult ON ult.Id = s.Id AND ult.est IN ('VIGENTE', 'PENDIENTE APROBACION', 'GENERADO')\n  WHERE s.Fecha_Acuerdo_de_Pago >= '2015-01-01'\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY s.Id ORDER BY s.SystemModstamp DESC, s.LastModifiedDate DESC) = 1\n),\npagos AS (\n  SELECT Contacto__c, SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) AS f, SAFE_CAST(Valor_Pago__c AS FLOAT64) AS v\n  FROM (SELECT * FROM `capable-arbor-209819.SalesForce.Registro_Pago__c` WHERE Contacto__c IN (SELECT Contacto__c FROM a)\n        QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)\n  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND SAFE_CAST(Valor_Pago__c AS FLOAT64) > 0\n),\npt AS (\n  SELECT a.Id, SUM(p.v) AS pagado FROM a JOIN pagos p ON p.Contacto__c = a.Contacto__c\n  WHERE p.f >= DATE_SUB(a.f_firma, INTERVAL 7 DAY) GROUP BY 1\n),\ncuotas AS (\n  SELECT a.Id, k,\n    IF(k = 0, a.f_c1, IF(a.dia IS NULL, DATE_ADD(a.f_c1, INTERVAL k MONTH),\n       DATE_ADD(DATE_TRUNC(DATE_ADD(a.f_c1, INTERVAL k MONTH), MONTH),\n                INTERVAL LEAST(a.dia, EXTRACT(DAY FROM LAST_DAY(DATE_ADD(a.f_c1, INTERVAL k MONTH)))) - 1 DAY))) AS f_k,\n    IF(k = 0, CASE WHEN a.v_c1 > 0 THEN a.v_c1 WHEN a.v_mes > 0 THEN a.v_mes ELSE a.v_total END, a.v_mes) AS v_k\n  FROM a, UNNEST(GENERATE_ARRAY(0, IF(a.v_mes > 0,\n      LEAST(120, CAST(CEIL(GREATEST(a.v_total - IF(a.v_c1 > 0, a.v_c1, a.v_mes), 0) / a.v_mes) AS INT64)), 0))) AS k\n  WHERE a.f_c1 IS NOT NULL\n),\ncum AS (SELECT Id, k, f_k, SUM(v_k) OVER (PARTITION BY Id ORDER BY k) AS esperado FROM cuotas),\ncai AS (\n  SELECT a.Contacto__c, MIN(cum.f_k) AS f_caida\n  FROM cum JOIN a USING (Id) LEFT JOIN pt USING (Id)\n  WHERE cum.f_k <= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 1 DAY) AND IFNULL(pt.pagado, 0) < cum.esperado - 1000\n  GROUP BY 1\n  HAVING MIN(cum.f_k) >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 7 DAY)\n),\n-- Un cliente, un flujo: caídos → contacto → perdidos → no localizados.\nbase AS (\n  SELECT i.Contacto__c, i.Operado_Por__c, IFNULL(i.Saldo_Capital_cliente, 0) AS saldo,\n    i.localizado_historico AS estado, DATE(i.Fecha_Ultimo_contacto) AS f_ult_contacto, cai.f_caida,\n    CASE\n      WHEN cai.Contacto__c IS NOT NULL THEN 'CAID'\n      WHEN acu.Contacto__c IS NOT NULL OR pag.Contacto__c IS NOT NULL THEN NULL\n      WHEN i.localizado_historico = 'LOCALIZADO' THEN 'CONT'\n      WHEN i.localizado_historico = 'PERDIDO'\n           AND DATE_DIFF(CURRENT_DATE('America/Bogota'), DATE(i.Fecha_Ultimo_contacto), MONTH) <= 12 THEN 'PERD-REC'\n      WHEN i.localizado_historico = 'PERDIDO' THEN 'PERD-ANT'\n      WHEN i.localizado_historico = 'NO_LOCALIZADO' THEN 'NOLOC'\n    END AS flujo\n  FROM i\n  LEFT JOIN cai USING (Contacto__c) LEFT JOIN acu USING (Contacto__c) LEFT JOIN pag USING (Contacto__c)\n  LEFT JOIN ren USING (Contacto__c)\n  WHERE ren.Contacto__c IS NULL\n    AND IFNULL(i.Saldo_Capital_cliente, 0) > 0\n    AND IFNULL(i.Altura_mora, 0) != -99\n    AND UPPER(IFNULL(i.Operado_Por__c, '')) NOT IN ('PAZ_SALVO', 'GRADUADOS', 'QNT_FALLECIDOS',\n        'QNT_OPERADOR_ESPECIAL', 'VENTAS_TERCEROSJUD', '')\n    AND NOT STARTS_WITH(UPPER(i.Operado_Por__c), 'MORACERO')\n    AND IFNULL(DATE(i.Fecha_Ultimo_contacto), DATE '1900-01-01') < CURRENT_DATE('America/Bogota')   -- contactados hoy fuera\n)\nSELECT b.Contacto__c,\n       t.h1 AS tel1,\n       b.Operado_Por__c,\n       b.saldo,\n       b.estado,\n       b.f_ult_contacto,\n       'PERD-REC' AS flujo\nFROM base b\nJOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = b.Contacto__c\nWHERE b.flujo = 'PERD-REC'\n  AND t.h1 IS NOT NULL\n  AND MOD(ABS(FARM_FINGERPRINT(CONCAT(b.Contacto__c, 'PERD-REC'))), 100) >= 10   -- 10 % de control fuera (huella fija)\nQUALIFY ROW_NUMBER() OVER (ORDER BY b.saldo DESC) <= 4000\nORDER BY b.saldo DESC",
+    "fuente": "Consulta 7:00 · BigQuery (reparto por prioridad)"
+   },
+   {
+    "nombre": "IVR mudo al teléfono 2 y 3",
+    "canal": "IVR mudo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "Los que no contestaron o tenían el número malo, a sus otros teléfonos.",
+    "ramas": [
+     {
+      "resultados": [
+       "Efectiva Audio 1",
+       "Cola Opcion (Marco 1)",
+       "Predictivo - Contesto Agente",
+       "Ingreso Cola",
+       "Envia WhatsApp"
+      ],
+      "destino": 3
+     },
+     {
+      "resultados": [
+       "Maquina Contestadora"
+      ],
+      "destino": 4
+     },
+     {
+      "resultados": [
+       "Desconectado"
+      ],
+      "destino": "parar"
+     }
+    ],
+    "codigo": "PERD-REC-MUDO-2",
+    "hora": "14:30",
+    "lineas": 2,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": null,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-PERD-REC-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-PERD-REC-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-PERD-REC-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-PERD-REC-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-PERD-REC-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-PERD-REC-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 14:30 · PERDIDOS RECIENTES que no contestaron o número malo → IVR mudo teléfono 2 y 3\n-- Campaña: PERD-REC-MUDO-2 (una sola campaña IVR mudo; programación «Una vez» 14:30). IVR mudo 2 líneas. Quien contesta, puente al predictivo de su operación.\n-- APAGAR «Excluir ya cargados hoy» en esta carga: los clientes ya estuvieron en la campaña de la mañana.\n-- Lee SalesForce.Campanas_Marcador de HOY (llega ~30 min tarde). Sin probar en BigQuery.\nWITH m AS (\n  SELECT TRIM(Info1) AS cli, resultado, UPPER(Nombre) AS campana,\n         RIGHT(REGEXP_REPLACE(IFNULL(Telefono1, ''), r'\\D', ''), 10) AS tel\n  FROM (SELECT DISTINCT * FROM `capable-arbor-209819.SalesForce.Campanas_Marcador` WHERE Fecha = CURRENT_DATE('America/Bogota'))\n  WHERE (UPPER(Nombre) LIKE '%PERD-REC-MUDO-1%')\n    AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM(Info1)\n                             ORDER BY SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) DESC) = 1\n),\n-- Quien hoy ya habló con un asesor en CUALQUIER campaña no se vuelve a marcar (Ley 2300).\nhablo AS (\n  SELECT DISTINCT TRIM(Info1) AS cli FROM `capable-arbor-209819.SalesForce.Campanas_Marcador`\n  WHERE Fecha = CURRENT_DATE('America/Bogota') AND resultado = 'Predictivo - Contesto Agente'\n),\ni AS (\n  SELECT Contacto__c, Operado_Por__c, DATE(Fecha_Ultimo_contacto) AS f_ult FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n)\nSELECT m.cli AS Contacto__c,\n       COALESCE(t.h2, t.h3) AS tel1,\n       IF(t.h2 IS NOT NULL, t.h3, NULL) AS tel2,\n       i.Operado_Por__c,\n       m.resultado AS resultado_manana\nFROM m\nJOIN i ON i.Contacto__c = m.cli\nLEFT JOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = m.cli\nLEFT JOIN hablo h ON h.cli = m.cli\nWHERE h.cli IS NULL\n  AND IFNULL(i.f_ult, DATE '1900-01-01') < CURRENT_DATE('America/Bogota')     -- contactados hoy (intradía) fuera\n  AND (m.resultado IN ('Marcado, no contestado', 'Ocupado', 'Contestada sin Procesar', 'Remarcar', 'Desconectado'))\n  AND COALESCE(t.h2, t.h3) IS NOT NULL",
+    "fuente": "Consulta 14:30 · resultados de hoy del paso 1 + teléfonos 2 y 3"
+   },
+   {
+    "nombre": "Predictivo a los que contestaron",
+    "canal": "Predictivo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "El asesor confirma que es el titular y saca el teléfono.",
+    "ramas": [
+     {
+      "resultados": [
+       "Predictivo - Contesto Agente"
+      ],
+      "destino": "parar"
+     }
+    ],
+    "codigo": "PUENTE-PRED",
+    "hora": "Puente cada 3 min",
+    "lineas": 2,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": null,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-PUENTE-PRED",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 2,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "fuente": "Puente en vivo cada 3 min: lee de EstaQ quién contestó el mudo y lo manda a su operación"
+   },
+   {
+    "nombre": "Predictivo por debajo a máquinas",
+    "canal": "Predictivo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "Una línea por debajo, mismo teléfono.",
+    "ramas": [
+     {
+      "resultados": [
+       "Predictivo - Contesto Agente"
+      ],
+      "destino": "parar"
+     }
+    ],
+    "codigo": "MAQ-PRED-4",
+    "hora": "17:00",
+    "lineas": 1,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": null,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-MAQ-PRED-4",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 1,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 17:00 · MÁQUINAS de los mudos (perdidos, no localizados, caídos) → predictivo por debajo, 1 línea, mismo número\n-- Campaña: {OP}-MAQ-PRED-4 («Una campaña por operación»). Predictivo 1 línea. El número existe: la persona suele contestar después del trabajo.\n-- APAGAR «Excluir ya cargados hoy» en esta carga: los clientes ya estuvieron en la campaña de la mañana.\n-- Lee SalesForce.Campanas_Marcador de HOY (llega ~30 min tarde). Sin probar en BigQuery.\nWITH m AS (\n  SELECT TRIM(Info1) AS cli, resultado, UPPER(Nombre) AS campana,\n         RIGHT(REGEXP_REPLACE(IFNULL(Telefono1, ''), r'\\D', ''), 10) AS tel\n  FROM (SELECT DISTINCT * FROM `capable-arbor-209819.SalesForce.Campanas_Marcador` WHERE Fecha = CURRENT_DATE('America/Bogota'))\n  WHERE (UPPER(Nombre) LIKE '%PERD-REC-MUDO%' OR UPPER(Nombre) LIKE '%PERD-ANT-MUDO%' OR UPPER(Nombre) LIKE '%NOLOC-MUDO%' OR UPPER(Nombre) LIKE '%CAID-MUDO%')\n    AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM(Info1)\n                             ORDER BY SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) DESC) = 1\n),\n-- Quien hoy ya habló con un asesor en CUALQUIER campaña no se vuelve a marcar (Ley 2300).\nhablo AS (\n  SELECT DISTINCT TRIM(Info1) AS cli FROM `capable-arbor-209819.SalesForce.Campanas_Marcador`\n  WHERE Fecha = CURRENT_DATE('America/Bogota') AND resultado = 'Predictivo - Contesto Agente'\n),\ni AS (\n  SELECT Contacto__c, Operado_Por__c, DATE(Fecha_Ultimo_contacto) AS f_ult FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n)\nSELECT m.cli AS Contacto__c,\n       m.tel AS tel1,\n       i.Operado_Por__c,\n       m.resultado AS resultado_manana\nFROM m\nJOIN i ON i.Contacto__c = m.cli\nLEFT JOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = m.cli\nLEFT JOIN hablo h ON h.cli = m.cli\nWHERE h.cli IS NULL\n  AND IFNULL(i.f_ult, DATE '1900-01-01') < CURRENT_DATE('America/Bogota')     -- contactados hoy (intradía) fuera\n  AND (m.resultado = 'Maquina Contestadora')\n  AND LENGTH(m.tel) = 10",
+    "fuente": "Consulta 17:00 · máquinas de hoy en los IVR mudo"
+   }
+  ],
+  "faltan": [
+   "Falta en Ajustes la skill de RBK.",
+   "Falta en Ajustes la campaña predictivo destino de RBK (para el puente).",
+   "Falta en Ajustes la skill de Mantenimiento.",
+   "Falta en Ajustes la campaña predictivo destino de Mantenimiento (para el puente).",
+   "Falta en Ajustes la skill de Jurídico.",
+   "Falta en Ajustes la campaña predictivo destino de Jurídico (para el puente).",
+   "Falta en Ajustes la skill de Digital.",
+   "Falta en Ajustes la campaña predictivo destino de Digital (para el puente).",
+   "Falta en Ajustes la skill de Satélites.",
+   "Falta en Ajustes la campaña predictivo destino de Satélites (para el puente)."
+  ],
+  "rutas_puente": []
+ },
+ {
+  "nombre": "Todas · 2 Contacto",
+  "operacion": "TODAS",
+  "objetivo": "Acuerdo con localizados sin acuerdo este mes",
+  "desde": "2026-12-07",
+  "hasta": "",
+  "notas": "Prioridad 2. Más reciente primero; A (saldo alto) → CIERRE. Voluntad de pago → mañana skill CIERRE. Dos veces sin contacto → mañana a IVR mudo.",
+  "pasos": [
+   {
+    "nombre": "Predictivo mañana",
+    "canal": "Predictivo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "Más reciente primero. Renuente sale; tercero → siguiente teléfono.",
+    "ramas": [
+     {
+      "resultados": [
+       "Predictivo - Contesto Agente"
+      ],
+      "destino": "parar"
+     },
+     {
+      "resultados": [
+       "Marcado, no contestado",
+       "Ocupado",
+       "Contestada sin Procesar",
+       "Remarcar",
+       "Maquina Contestadora",
+       "Desconectado"
+      ],
+      "destino": 2
+     }
+    ],
+    "codigo": "CONT-PRED-1",
+    "hora": "08:00",
+    "lineas": 3,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": 10,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-CONT-PRED-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-CONT-PRED-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-CONT-PRED-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-CONT-PRED-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-CONT-PRED-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-CONT-PRED-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 7:00 · CONT — Localizados sin acuerdo ni pago en 30 días, el contacto más reciente primero. Máx. 3.000 por operador.\n-- Campaña: {OP}-CONT-PRED-1. Marcador › Enviar › «Una campaña por operación» (solo Predictivo): el {OP} lo cambia Omnic por DIG, RBK, JUD, REC, MAN o el operador en Satélites.\n--   Predictivo 3 líneas, 08:00. Sin probar en BigQuery: validar con el prompt antes de cargar.\n-- Todas las consultas de las 7:00 comparten el bloque «base» (reparto por prioridad); solo cambia el WHERE final.\n-- Omnic pone además: filtro de cartera, tutelas, lista negra y duplicados.\nWITH i AS (\n  SELECT * FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n),\n-- Renuentes: no se llaman (rodri 06/12/2026). Mejor gestión RENUENTE este mes (intradía) o el mes pasado (cierre).\nren AS (\n  SELECT Contacto__c FROM i WHERE UPPER(IFNULL(Resultado_Detalle__c_mejor_gestion_mes, '')) LIKE '%RENUENTE%'\n  UNION DISTINCT\n  SELECT Contacto__c FROM `capable-arbor-209819.Tablas_Mensuales.Campanas_intradia_*`\n  WHERE _TABLE_SUFFIX = FORMAT_DATE('%Y_%m', DATE_SUB(DATE_TRUNC(CURRENT_DATE('America/Bogota'), MONTH), INTERVAL 1 MONTH))\n    AND UPPER(IFNULL(Resultado_Detalle__c_mejor_gestion_mes, '')) LIKE '%RENUENTE%'\n),\n-- Acuerdo (no anulado) o pago en los últimos 30 días: no entran a contacto/perdidos/no localizados.\nacu AS (\n  SELECT DISTINCT Contacto__c FROM `capable-arbor-209819.Temporal.Omnic_Acuerdos_Ultima`\n  WHERE NOT IFNULL(IsDeleted, FALSE) AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO')\n    AND UPPER(IFNULL(Estado__c, '')) != 'CANCELACION TDC'\n    AND Fecha_Acuerdo_de_Pago >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 30 DAY)\n),\npag AS (\n  SELECT DISTINCT Contacto__c FROM (\n    SELECT Contacto__c, Estado__c, Fecha_Pago__c, Valor_Pago__c, IsDeleted FROM `capable-arbor-209819.SalesForce.Registro_Pago__c`\n    QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)\n  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND SAFE_CAST(Valor_Pago__c AS FLOAT64) > 0\n    AND SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 30 DAY)\n),\n-- Caídos NUEVOS de los últimos 7 días (lógica oficial de consultas/catalogo/caidos.sql, sin días de gracia).\nult AS (\n  SELECT Id, Contacto__c, UPPER(IFNULL(Estado__c, '')) AS est\n  FROM `capable-arbor-209819.Temporal.Omnic_Acuerdos_Ultima`\n  WHERE NOT IFNULL(IsDeleted, FALSE) AND UPPER(IFNULL(Estado__c, '')) != 'CANCELACION TDC'\n    AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO PROPUESTA')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Fecha_Acuerdo_de_Pago DESC, CreatedDate DESC) = 1\n),\na AS (\n  SELECT s.Id, s.Contacto__c,\n    SAFE_CAST(SUBSTR(s.Fecha_Acuerdo_de_Pago__c, 1, 10) AS DATE) AS f_firma,\n    SAFE_CAST(SUBSTR(s.Fecha_Cuota_1__c, 1, 10) AS DATE) AS f_c1,\n    SAFE_CAST(SAFE_CAST(s.Dia_Pago_Cuota_Mensual__c AS FLOAT64) AS INT64) AS dia,\n    IFNULL(SAFE_CAST(s.Vr_Cuota_1__c AS FLOAT64), 0) AS v_c1,\n    IFNULL(SAFE_CAST(s.Vr_Cuota_Mensual__c AS FLOAT64), 0) AS v_mes,\n    IFNULL(SAFE_CAST(s.Vr_Total_Acuerdo__c AS FLOAT64), 0) AS v_total\n  FROM `capable-arbor-209819.SalesForce.Acuerdo_Pago__c` s\n  JOIN ult ON ult.Id = s.Id AND ult.est IN ('VIGENTE', 'PENDIENTE APROBACION', 'GENERADO')\n  WHERE s.Fecha_Acuerdo_de_Pago >= '2015-01-01'\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY s.Id ORDER BY s.SystemModstamp DESC, s.LastModifiedDate DESC) = 1\n),\npagos AS (\n  SELECT Contacto__c, SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) AS f, SAFE_CAST(Valor_Pago__c AS FLOAT64) AS v\n  FROM (SELECT * FROM `capable-arbor-209819.SalesForce.Registro_Pago__c` WHERE Contacto__c IN (SELECT Contacto__c FROM a)\n        QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)\n  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND SAFE_CAST(Valor_Pago__c AS FLOAT64) > 0\n),\npt AS (\n  SELECT a.Id, SUM(p.v) AS pagado FROM a JOIN pagos p ON p.Contacto__c = a.Contacto__c\n  WHERE p.f >= DATE_SUB(a.f_firma, INTERVAL 7 DAY) GROUP BY 1\n),\ncuotas AS (\n  SELECT a.Id, k,\n    IF(k = 0, a.f_c1, IF(a.dia IS NULL, DATE_ADD(a.f_c1, INTERVAL k MONTH),\n       DATE_ADD(DATE_TRUNC(DATE_ADD(a.f_c1, INTERVAL k MONTH), MONTH),\n                INTERVAL LEAST(a.dia, EXTRACT(DAY FROM LAST_DAY(DATE_ADD(a.f_c1, INTERVAL k MONTH)))) - 1 DAY))) AS f_k,\n    IF(k = 0, CASE WHEN a.v_c1 > 0 THEN a.v_c1 WHEN a.v_mes > 0 THEN a.v_mes ELSE a.v_total END, a.v_mes) AS v_k\n  FROM a, UNNEST(GENERATE_ARRAY(0, IF(a.v_mes > 0,\n      LEAST(120, CAST(CEIL(GREATEST(a.v_total - IF(a.v_c1 > 0, a.v_c1, a.v_mes), 0) / a.v_mes) AS INT64)), 0))) AS k\n  WHERE a.f_c1 IS NOT NULL\n),\ncum AS (SELECT Id, k, f_k, SUM(v_k) OVER (PARTITION BY Id ORDER BY k) AS esperado FROM cuotas),\ncai AS (\n  SELECT a.Contacto__c, MIN(cum.f_k) AS f_caida\n  FROM cum JOIN a USING (Id) LEFT JOIN pt USING (Id)\n  WHERE cum.f_k <= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 1 DAY) AND IFNULL(pt.pagado, 0) < cum.esperado - 1000\n  GROUP BY 1\n  HAVING MIN(cum.f_k) >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 7 DAY)\n),\n-- Un cliente, un flujo: caídos → contacto → perdidos → no localizados.\nbase AS (\n  SELECT i.Contacto__c, i.Operado_Por__c, IFNULL(i.Saldo_Capital_cliente, 0) AS saldo,\n    i.localizado_historico AS estado, DATE(i.Fecha_Ultimo_contacto) AS f_ult_contacto, cai.f_caida,\n    CASE\n      WHEN cai.Contacto__c IS NOT NULL THEN 'CAID'\n      WHEN acu.Contacto__c IS NOT NULL OR pag.Contacto__c IS NOT NULL THEN NULL\n      WHEN i.localizado_historico = 'LOCALIZADO' THEN 'CONT'\n      WHEN i.localizado_historico = 'PERDIDO'\n           AND DATE_DIFF(CURRENT_DATE('America/Bogota'), DATE(i.Fecha_Ultimo_contacto), MONTH) <= 12 THEN 'PERD-REC'\n      WHEN i.localizado_historico = 'PERDIDO' THEN 'PERD-ANT'\n      WHEN i.localizado_historico = 'NO_LOCALIZADO' THEN 'NOLOC'\n    END AS flujo\n  FROM i\n  LEFT JOIN cai USING (Contacto__c) LEFT JOIN acu USING (Contacto__c) LEFT JOIN pag USING (Contacto__c)\n  LEFT JOIN ren USING (Contacto__c)\n  WHERE ren.Contacto__c IS NULL\n    AND IFNULL(i.Saldo_Capital_cliente, 0) > 0\n    AND IFNULL(i.Altura_mora, 0) != -99\n    AND UPPER(IFNULL(i.Operado_Por__c, '')) NOT IN ('PAZ_SALVO', 'GRADUADOS', 'QNT_FALLECIDOS',\n        'QNT_OPERADOR_ESPECIAL', 'VENTAS_TERCEROSJUD', '')\n    AND NOT STARTS_WITH(UPPER(i.Operado_Por__c), 'MORACERO')\n    AND IFNULL(DATE(i.Fecha_Ultimo_contacto), DATE '1900-01-01') < CURRENT_DATE('America/Bogota')   -- contactados hoy fuera\n)\nSELECT b.Contacto__c,\n       t.h1 AS tel1,\n       t.h2 AS tel2,\n       b.Operado_Por__c,\n       b.saldo,\n       b.estado,\n       b.f_ult_contacto,\n       'CONT' AS flujo\nFROM base b\nJOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = b.Contacto__c\nWHERE b.flujo = 'CONT'\n  AND t.h1 IS NOT NULL\n  AND MOD(ABS(FARM_FINGERPRINT(CONCAT(b.Contacto__c, 'CONT'))), 100) >= 10   -- 10 % de control fuera (huella fija)\nQUALIFY ROW_NUMBER() OVER (PARTITION BY b.Operado_Por__c ORDER BY b.f_ult_contacto DESC, b.saldo DESC) <= 3000\nORDER BY b.f_ult_contacto DESC, b.saldo DESC",
+    "fuente": "Consulta 7:00 · BigQuery (reparto por prioridad)"
+   },
+   {
+    "nombre": "Predictivo segunda ola",
+    "canal": "Predictivo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "Misma base. Quien no contesta otra vez pasa mañana a IVR mudo.",
+    "ramas": [
+     {
+      "resultados": [
+       "Predictivo - Contesto Agente"
+      ],
+      "destino": "parar"
+     }
+    ],
+    "codigo": "CONT-PRED-2",
+    "hora": "14:00",
+    "lineas": 3,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": null,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-CONT-PRED-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-CONT-PRED-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-CONT-PRED-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-CONT-PRED-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-CONT-PRED-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-CONT-PRED-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 14:00 · CONTACTO segunda ola (misma base, sin los que hablaron)\n-- Campaña: {OP}-CONT-PRED-2 («Una campaña por operación»). Predictivo 3 líneas. Si mañana sigue sin contacto, pasa a IVR mudo (no otro predictivo).\n-- APAGAR «Excluir ya cargados hoy» en esta carga: los clientes ya estuvieron en la campaña de la mañana.\n-- Lee SalesForce.Campanas_Marcador de HOY (llega ~30 min tarde). Sin probar en BigQuery.\nWITH m AS (\n  SELECT TRIM(Info1) AS cli, resultado, UPPER(Nombre) AS campana,\n         RIGHT(REGEXP_REPLACE(IFNULL(Telefono1, ''), r'\\D', ''), 10) AS tel\n  FROM (SELECT DISTINCT * FROM `capable-arbor-209819.SalesForce.Campanas_Marcador` WHERE Fecha = CURRENT_DATE('America/Bogota'))\n  WHERE (UPPER(Nombre) LIKE '%CONT-PRED-1%')\n    AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM(Info1)\n                             ORDER BY SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) DESC) = 1\n),\n-- Quien hoy ya habló con un asesor en CUALQUIER campaña no se vuelve a marcar (Ley 2300).\nhablo AS (\n  SELECT DISTINCT TRIM(Info1) AS cli FROM `capable-arbor-209819.SalesForce.Campanas_Marcador`\n  WHERE Fecha = CURRENT_DATE('America/Bogota') AND resultado = 'Predictivo - Contesto Agente'\n),\ni AS (\n  SELECT Contacto__c, Operado_Por__c, DATE(Fecha_Ultimo_contacto) AS f_ult FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n)\nSELECT m.cli AS Contacto__c,\n       IF(m.resultado = 'Desconectado', t.h2, m.tel) AS tel1,\n       IF(m.resultado = 'Desconectado', t.h3, t.h2) AS tel2,\n       i.Operado_Por__c,\n       m.resultado AS resultado_manana\nFROM m\nJOIN i ON i.Contacto__c = m.cli\nLEFT JOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = m.cli\nLEFT JOIN hablo h ON h.cli = m.cli\nWHERE h.cli IS NULL\n  AND IFNULL(i.f_ult, DATE '1900-01-01') < CURRENT_DATE('America/Bogota')     -- contactados hoy (intradía) fuera\n  AND (TRUE)\n  AND IF(m.resultado = 'Desconectado', t.h2, m.tel) IS NOT NULL",
+    "fuente": "Consulta 14:00 · resultados de hoy del paso 1"
+   }
+  ]
+ },
+ {
+  "nombre": "Todas · 1 Caídos nuevos",
+  "operacion": "TODAS",
+  "objetivo": "Nuevo acuerdo el día después de la cuota que no pagó",
+  "desde": "2026-12-07",
+  "hasta": "",
+  "notas": "Prioridad 1. Predictivo directo (cliente caliente); saldo alto → skill CIERRE. El asesor cambia UNA cosa: fecha, monto o 2–3 pagos.",
+  "pasos": [
+   {
+    "nombre": "Predictivo a los caídos",
+    "canal": "Predictivo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "Día después de la cuota. Renuente sale: no se le vuelve a llamar.",
+    "ramas": [
+     {
+      "resultados": [
+       "Predictivo - Contesto Agente"
+      ],
+      "destino": "parar"
+     },
+     {
+      "resultados": [
+       "Marcado, no contestado",
+       "Ocupado",
+       "Contestada sin Procesar",
+       "Remarcar"
+      ],
+      "destino": 2
+     },
+     {
+      "resultados": [
+       "Maquina Contestadora",
+       "Desconectado"
+      ],
+      "destino": 3
+     }
+    ],
+    "codigo": "CAID-PRED-1",
+    "hora": "08:00",
+    "lineas": 3,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": 10,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-CAID-PRED-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-CAID-PRED-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-CAID-PRED-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-CAID-PRED-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-CAID-PRED-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-CAID-PRED-1",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 7:00 · CAID — Caídos nuevos de los últimos 7 días (cuota sin pagar completa, sin gracia). Saldo alto → CIERRE si la operación la tiene.\n-- Campaña: {OP}-CAID-PRED-1. Marcador › Enviar › «Una campaña por operación» (solo Predictivo): el {OP} lo cambia Omnic por DIG, RBK, JUD, REC, MAN o el operador en Satélites.\n--   Predictivo 3 líneas, 08:00. Sin probar en BigQuery: validar con el prompt antes de cargar.\n-- Todas las consultas de las 7:00 comparten el bloque «base» (reparto por prioridad); solo cambia el WHERE final.\n-- Omnic pone además: filtro de cartera, tutelas, lista negra y duplicados.\nWITH i AS (\n  SELECT * FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n),\n-- Renuentes: no se llaman (rodri 06/12/2026). Mejor gestión RENUENTE este mes (intradía) o el mes pasado (cierre).\nren AS (\n  SELECT Contacto__c FROM i WHERE UPPER(IFNULL(Resultado_Detalle__c_mejor_gestion_mes, '')) LIKE '%RENUENTE%'\n  UNION DISTINCT\n  SELECT Contacto__c FROM `capable-arbor-209819.Tablas_Mensuales.Campanas_intradia_*`\n  WHERE _TABLE_SUFFIX = FORMAT_DATE('%Y_%m', DATE_SUB(DATE_TRUNC(CURRENT_DATE('America/Bogota'), MONTH), INTERVAL 1 MONTH))\n    AND UPPER(IFNULL(Resultado_Detalle__c_mejor_gestion_mes, '')) LIKE '%RENUENTE%'\n),\n-- Acuerdo (no anulado) o pago en los últimos 30 días: no entran a contacto/perdidos/no localizados.\nacu AS (\n  SELECT DISTINCT Contacto__c FROM `capable-arbor-209819.Temporal.Omnic_Acuerdos_Ultima`\n  WHERE NOT IFNULL(IsDeleted, FALSE) AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO')\n    AND UPPER(IFNULL(Estado__c, '')) != 'CANCELACION TDC'\n    AND Fecha_Acuerdo_de_Pago >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 30 DAY)\n),\npag AS (\n  SELECT DISTINCT Contacto__c FROM (\n    SELECT Contacto__c, Estado__c, Fecha_Pago__c, Valor_Pago__c, IsDeleted FROM `capable-arbor-209819.SalesForce.Registro_Pago__c`\n    QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)\n  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND SAFE_CAST(Valor_Pago__c AS FLOAT64) > 0\n    AND SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 30 DAY)\n),\n-- Caídos NUEVOS de los últimos 7 días (lógica oficial de consultas/catalogo/caidos.sql, sin días de gracia).\nult AS (\n  SELECT Id, Contacto__c, UPPER(IFNULL(Estado__c, '')) AS est\n  FROM `capable-arbor-209819.Temporal.Omnic_Acuerdos_Ultima`\n  WHERE NOT IFNULL(IsDeleted, FALSE) AND UPPER(IFNULL(Estado__c, '')) != 'CANCELACION TDC'\n    AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO PROPUESTA')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Fecha_Acuerdo_de_Pago DESC, CreatedDate DESC) = 1\n),\na AS (\n  SELECT s.Id, s.Contacto__c,\n    SAFE_CAST(SUBSTR(s.Fecha_Acuerdo_de_Pago__c, 1, 10) AS DATE) AS f_firma,\n    SAFE_CAST(SUBSTR(s.Fecha_Cuota_1__c, 1, 10) AS DATE) AS f_c1,\n    SAFE_CAST(SAFE_CAST(s.Dia_Pago_Cuota_Mensual__c AS FLOAT64) AS INT64) AS dia,\n    IFNULL(SAFE_CAST(s.Vr_Cuota_1__c AS FLOAT64), 0) AS v_c1,\n    IFNULL(SAFE_CAST(s.Vr_Cuota_Mensual__c AS FLOAT64), 0) AS v_mes,\n    IFNULL(SAFE_CAST(s.Vr_Total_Acuerdo__c AS FLOAT64), 0) AS v_total\n  FROM `capable-arbor-209819.SalesForce.Acuerdo_Pago__c` s\n  JOIN ult ON ult.Id = s.Id AND ult.est IN ('VIGENTE', 'PENDIENTE APROBACION', 'GENERADO')\n  WHERE s.Fecha_Acuerdo_de_Pago >= '2015-01-01'\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY s.Id ORDER BY s.SystemModstamp DESC, s.LastModifiedDate DESC) = 1\n),\npagos AS (\n  SELECT Contacto__c, SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) AS f, SAFE_CAST(Valor_Pago__c AS FLOAT64) AS v\n  FROM (SELECT * FROM `capable-arbor-209819.SalesForce.Registro_Pago__c` WHERE Contacto__c IN (SELECT Contacto__c FROM a)\n        QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)\n  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND SAFE_CAST(Valor_Pago__c AS FLOAT64) > 0\n),\npt AS (\n  SELECT a.Id, SUM(p.v) AS pagado FROM a JOIN pagos p ON p.Contacto__c = a.Contacto__c\n  WHERE p.f >= DATE_SUB(a.f_firma, INTERVAL 7 DAY) GROUP BY 1\n),\ncuotas AS (\n  SELECT a.Id, k,\n    IF(k = 0, a.f_c1, IF(a.dia IS NULL, DATE_ADD(a.f_c1, INTERVAL k MONTH),\n       DATE_ADD(DATE_TRUNC(DATE_ADD(a.f_c1, INTERVAL k MONTH), MONTH),\n                INTERVAL LEAST(a.dia, EXTRACT(DAY FROM LAST_DAY(DATE_ADD(a.f_c1, INTERVAL k MONTH)))) - 1 DAY))) AS f_k,\n    IF(k = 0, CASE WHEN a.v_c1 > 0 THEN a.v_c1 WHEN a.v_mes > 0 THEN a.v_mes ELSE a.v_total END, a.v_mes) AS v_k\n  FROM a, UNNEST(GENERATE_ARRAY(0, IF(a.v_mes > 0,\n      LEAST(120, CAST(CEIL(GREATEST(a.v_total - IF(a.v_c1 > 0, a.v_c1, a.v_mes), 0) / a.v_mes) AS INT64)), 0))) AS k\n  WHERE a.f_c1 IS NOT NULL\n),\ncum AS (SELECT Id, k, f_k, SUM(v_k) OVER (PARTITION BY Id ORDER BY k) AS esperado FROM cuotas),\ncai AS (\n  SELECT a.Contacto__c, MIN(cum.f_k) AS f_caida\n  FROM cum JOIN a USING (Id) LEFT JOIN pt USING (Id)\n  WHERE cum.f_k <= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 1 DAY) AND IFNULL(pt.pagado, 0) < cum.esperado - 1000\n  GROUP BY 1\n  HAVING MIN(cum.f_k) >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 7 DAY)\n),\n-- Un cliente, un flujo: caídos → contacto → perdidos → no localizados.\nbase AS (\n  SELECT i.Contacto__c, i.Operado_Por__c, IFNULL(i.Saldo_Capital_cliente, 0) AS saldo,\n    i.localizado_historico AS estado, DATE(i.Fecha_Ultimo_contacto) AS f_ult_contacto, cai.f_caida,\n    CASE\n      WHEN cai.Contacto__c IS NOT NULL THEN 'CAID'\n      WHEN acu.Contacto__c IS NOT NULL OR pag.Contacto__c IS NOT NULL THEN NULL\n      WHEN i.localizado_historico = 'LOCALIZADO' THEN 'CONT'\n      WHEN i.localizado_historico = 'PERDIDO'\n           AND DATE_DIFF(CURRENT_DATE('America/Bogota'), DATE(i.Fecha_Ultimo_contacto), MONTH) <= 12 THEN 'PERD-REC'\n      WHEN i.localizado_historico = 'PERDIDO' THEN 'PERD-ANT'\n      WHEN i.localizado_historico = 'NO_LOCALIZADO' THEN 'NOLOC'\n    END AS flujo\n  FROM i\n  LEFT JOIN cai USING (Contacto__c) LEFT JOIN acu USING (Contacto__c) LEFT JOIN pag USING (Contacto__c)\n  LEFT JOIN ren USING (Contacto__c)\n  WHERE ren.Contacto__c IS NULL\n    AND IFNULL(i.Saldo_Capital_cliente, 0) > 0\n    AND IFNULL(i.Altura_mora, 0) != -99\n    AND UPPER(IFNULL(i.Operado_Por__c, '')) NOT IN ('PAZ_SALVO', 'GRADUADOS', 'QNT_FALLECIDOS',\n        'QNT_OPERADOR_ESPECIAL', 'VENTAS_TERCEROSJUD', '')\n    AND NOT STARTS_WITH(UPPER(i.Operado_Por__c), 'MORACERO')\n    AND IFNULL(DATE(i.Fecha_Ultimo_contacto), DATE '1900-01-01') < CURRENT_DATE('America/Bogota')   -- contactados hoy fuera\n)\nSELECT b.Contacto__c,\n       t.h1 AS tel1,\n       t.h2 AS tel2,\n       b.Operado_Por__c,\n       b.saldo,\n       b.estado,\n       b.f_ult_contacto,\n       'CAID' AS flujo\nFROM base b\nJOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = b.Contacto__c\nWHERE b.flujo = 'CAID'\n  AND t.h1 IS NOT NULL\n  AND MOD(ABS(FARM_FINGERPRINT(CONCAT(b.Contacto__c, 'CAID'))), 100) >= 10   -- 10 % de control fuera (huella fija)\nORDER BY b.f_caida DESC, b.saldo DESC",
+    "fuente": "Consulta 7:00 · BigQuery (reparto por prioridad)"
+   },
+   {
+    "nombre": "IVR mudo a los que no contestaron",
+    "canal": "IVR mudo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "Si contesta, el puente lo devuelve al asesor ya.",
+    "ramas": [
+     {
+      "resultados": [
+       "Efectiva Audio 1",
+       "Cola Opcion (Marco 1)",
+       "Predictivo - Contesto Agente",
+       "Ingreso Cola",
+       "Envia WhatsApp"
+      ],
+      "destino": 3
+     },
+     {
+      "resultados": [
+       "Marcado, no contestado",
+       "Ocupado",
+       "Contestada sin Procesar",
+       "Remarcar",
+       "Maquina Contestadora"
+      ],
+      "destino": 3
+     },
+     {
+      "resultados": [
+       "Desconectado"
+      ],
+      "destino": "parar"
+     }
+    ],
+    "codigo": "CAID-MUDO-2",
+    "hora": "11:00",
+    "lineas": 15,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": null,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-CAID-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-CAID-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-CAID-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-CAID-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-CAID-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-CAID-MUDO-2",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 15,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 11:00 · CAÍDOS que no contestaron el predictivo → IVR mudo al mismo número\n-- Campaña: CAID-MUDO-2 (una sola campaña IVR mudo; programación «Una vez» 11:00). IVR mudo 15 líneas. Quien contesta, el puente lo lleva al predictivo de su operación ya.\n-- APAGAR «Excluir ya cargados hoy» en esta carga: los clientes ya estuvieron en la campaña de la mañana.\n-- Lee SalesForce.Campanas_Marcador de HOY (llega ~30 min tarde). Sin probar en BigQuery.\nWITH m AS (\n  SELECT TRIM(Info1) AS cli, resultado, UPPER(Nombre) AS campana,\n         RIGHT(REGEXP_REPLACE(IFNULL(Telefono1, ''), r'\\D', ''), 10) AS tel\n  FROM (SELECT DISTINCT * FROM `capable-arbor-209819.SalesForce.Campanas_Marcador` WHERE Fecha = CURRENT_DATE('America/Bogota'))\n  WHERE (UPPER(Nombre) LIKE '%CAID-PRED-1%')\n    AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM(Info1)\n                             ORDER BY SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) DESC) = 1\n),\n-- Quien hoy ya habló con un asesor en CUALQUIER campaña no se vuelve a marcar (Ley 2300).\nhablo AS (\n  SELECT DISTINCT TRIM(Info1) AS cli FROM `capable-arbor-209819.SalesForce.Campanas_Marcador`\n  WHERE Fecha = CURRENT_DATE('America/Bogota') AND resultado = 'Predictivo - Contesto Agente'\n),\ni AS (\n  SELECT Contacto__c, Operado_Por__c, DATE(Fecha_Ultimo_contacto) AS f_ult FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n)\nSELECT m.cli AS Contacto__c,\n       m.tel AS tel1,\n       i.Operado_Por__c,\n       m.resultado AS resultado_manana\nFROM m\nJOIN i ON i.Contacto__c = m.cli\nLEFT JOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = m.cli\nLEFT JOIN hablo h ON h.cli = m.cli\nWHERE h.cli IS NULL\n  AND IFNULL(i.f_ult, DATE '1900-01-01') < CURRENT_DATE('America/Bogota')     -- contactados hoy (intradía) fuera\n  AND (m.resultado IN ('Marcado, no contestado', 'Ocupado', 'Contestada sin Procesar', 'Remarcar'))\n  AND LENGTH(m.tel) = 10",
+    "fuente": "Consulta 11:00 · resultados de hoy del paso 1 (Campanas_Marcador)"
+   },
+   {
+    "nombre": "Predictivo otra franja",
+    "canal": "Predictivo",
+    "campanas": [],
+    "buscar": "",
+    "crear": true,
+    "que_hacer": "Recibe los del puente y los de máquina/teléfono 2. Mañana: teléfono 2 y 3.",
+    "ramas": [
+     {
+      "resultados": [
+       "Predictivo - Contesto Agente"
+      ],
+      "destino": "parar"
+     }
+    ],
+    "codigo": "CAID-PRED-3",
+    "hora": "14:00",
+    "lineas": 3,
+    "skill": "",
+    "reintentos": null,
+    "remarcado_min": null,
+    "control_pct": null,
+    "por_operacion": [
+     {
+      "clave": "DIGITAL",
+      "operacion": "DIGITAL",
+      "codigo": "DIG-CAID-PRED-3",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RBK",
+      "operacion": "RBK",
+      "codigo": "RBK-CAID-PRED-3",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "JURIDICO",
+      "operacion": "JURIDICO",
+      "codigo": "JUD-CAID-PRED-3",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "RECAUDO",
+      "operacion": "RECAUDO",
+      "codigo": "REC-CAID-PRED-3",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "MANTENIMIENTO",
+      "operacion": "MANTENIMIENTO",
+      "codigo": "MAN-CAID-PRED-3",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     },
+     {
+      "clave": "SATELITES",
+      "operacion": "SATELITES",
+      "codigo": "SAT-CAID-PRED-3",
+      "skill": "",
+      "campanas": [],
+      "crear": true,
+      "lineas": 3,
+      "reintentos": 4,
+      "remarcado_min": 5
+     }
+    ],
+    "consulta": "-- FLUJOS GENERALES · 14:00 · CAÍDOS sin hablar con asesor → predictivo otra franja\n-- Campaña: {OP}-CAID-PRED-3 («Una campaña por operación»). Predictivo 3 líneas. Desconectado → teléfono 2; el resto, mismo número.\n-- APAGAR «Excluir ya cargados hoy» en esta carga: los clientes ya estuvieron en la campaña de la mañana.\n-- Lee SalesForce.Campanas_Marcador de HOY (llega ~30 min tarde). Sin probar en BigQuery.\nWITH m AS (\n  SELECT TRIM(Info1) AS cli, resultado, UPPER(Nombre) AS campana,\n         RIGHT(REGEXP_REPLACE(IFNULL(Telefono1, ''), r'\\D', ''), 10) AS tel\n  FROM (SELECT DISTINCT * FROM `capable-arbor-209819.SalesForce.Campanas_Marcador` WHERE Fecha = CURRENT_DATE('America/Bogota'))\n  WHERE (UPPER(Nombre) LIKE '%CAID-PRED-1%' OR UPPER(Nombre) LIKE '%CAID-MUDO-2%')\n    AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM(Info1)\n                             ORDER BY SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) DESC) = 1\n),\n-- Quien hoy ya habló con un asesor en CUALQUIER campaña no se vuelve a marcar (Ley 2300).\nhablo AS (\n  SELECT DISTINCT TRIM(Info1) AS cli FROM `capable-arbor-209819.SalesForce.Campanas_Marcador`\n  WHERE Fecha = CURRENT_DATE('America/Bogota') AND resultado = 'Predictivo - Contesto Agente'\n),\ni AS (\n  SELECT Contacto__c, Operado_Por__c, DATE(Fecha_Ultimo_contacto) AS f_ult FROM `capable-arbor-209819.Campanas.Campanas_intradia`\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1\n)\nSELECT m.cli AS Contacto__c,\n       IF(m.resultado = 'Desconectado', t.h2, m.tel) AS tel1,\n       IF(m.resultado = 'Desconectado', t.h3, t.h2) AS tel2,\n       i.Operado_Por__c,\n       m.resultado AS resultado_manana\nFROM m\nJOIN i ON i.Contacto__c = m.cli\nLEFT JOIN `capable-arbor-209819.Temporal.Omnic_Telefonos_Cliente` t ON t.cli = m.cli\nLEFT JOIN hablo h ON h.cli = m.cli\nWHERE h.cli IS NULL\n  AND IFNULL(i.f_ult, DATE '1900-01-01') < CURRENT_DATE('America/Bogota')     -- contactados hoy (intradía) fuera\n  AND (TRUE)\n  AND IF(m.resultado = 'Desconectado', t.h2, m.tel) IS NOT NULL",
+    "fuente": "Consulta 14:00 · resultados de hoy de los pasos 1 y 2"
+   }
+  ]
+ }
+]

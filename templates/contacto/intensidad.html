@@ -1,0 +1,148 @@
+{% extends "contacto/base.html" %}
+{% block title %}Performance · Intensidad a la venta{% endblock %}
+{% block page_title %}Intensidad a la venta{% endblock %}
+{% block page_subtitle %}Con cuántos barridos los clientes contactados llegan al acuerdo, y a quién de este mes le falta intensidad{% endblock %}
+
+{% block filtros %}
+<div class="filter"><label for="f-ref">Aprender de</label><select id="f-ref"></select></div>
+<div class="filter"><label for="f-grupo">Operación</label><select id="f-grupo"></select></div>
+<div class="filter"><label>Operador</label>
+  <details id="f-op" class="multi-op" style="position:relative">
+    <summary class="form-select form-select-sm" style="min-width:12rem;cursor:pointer;list-style:none">Todos</summary>
+    <div class="lista" style="position:absolute;z-index:20;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.4rem .6rem;max-height:20rem;overflow:auto;min-width:16rem"></div>
+  </details></div>
+{% endblock %}
+{% block acciones %}
+<button type="button" class="btn btn-outline-secondary btn-sm" id="btn-excel-todos"><i class="fas fa-file-excel"></i> Excel (todos)</button>
+{% endblock %}
+
+{% block contacto_js %}
+<script>
+(() => {
+const { nf, pct, esc, nombreMes } = CT;
+const $ref = document.getElementById('f-ref'), $g = document.getElementById('f-grupo'), $o = document.getElementById('f-op');
+let D = null;
+
+let opsSel = [];
+const params = () => ({ ref: $ref.value, grupo: $g.value, operador: opsSel.join(',') });
+
+function pintarOperadores(lista) {
+  opsSel = opsSel.filter(o => lista.includes(o));
+  $o.querySelector('summary').textContent = !opsSel.length ? 'Todos' : opsSel.length === 1 ? opsSel[0] : `${opsSel.length} operadores`;
+  $o.querySelector('.lista').innerHTML =
+    `<label style="display:block;white-space:nowrap"><input type="checkbox" data-todos ${opsSel.length ? '' : 'checked'}> Todos</label>` +
+    lista.map(o => `<label style="display:block;white-space:nowrap"><input type="checkbox" value="${esc(o)}" ${opsSel.includes(o) ? 'checked' : ''}> ${esc(o)}</label>`).join('') +
+    `<button type="button" class="btn btn-primary btn-sm mt-2" data-aplicar>Aplicar</button>`;
+}
+
+async function cargar(refrescar = false) {
+  const btn = document.getElementById('btn-refrescar');
+  btn.disabled = true;
+  document.getElementById('app').innerHTML = '<p class="estado">Cargando datos de BigQuery…</p>';
+  try {
+    D = await CT.cargar('/api/contacto/intensidad', params(), refrescar);
+    CT.opciones($ref, D.refs.map(m => [m, nombreMes(m)]).reverse(), D.ref, null);
+    const grupos = [...new Set(D.operadores.map(x => x.grupo))].sort();
+    CT.opciones($g, grupos, D.grupo, 'Todas');
+    opsSel = (D.operador || '').split(',').filter(Boolean);
+    pintarOperadores(D.operadores.filter(x => !D.grupo || x.grupo === D.grupo).map(x => x.operador));
+    pintar();
+    CT.actualizado(D.actualizado, 'consultado');
+  } catch (e) { CT.error(e); }
+  btn.disabled = false;
+}
+
+function descargar(q) {
+  const p = new URLSearchParams(Object.entries({ ...params(), q: q || '' }).filter(([, v]) => v));
+  window.location = '/api/contacto/intensidad/clientes.xlsx?' + p;
+}
+
+function pintar() {
+  const R = D.resumen, filtro = (D.operador || '').split(',').join(', ') || D.grupo || 'todas las operaciones';
+  if (!R.cuartiles.length) {
+    document.getElementById('app').innerHTML = `<div class="page"><p class="estado">Sin acuerdos en ${nombreMes(D.ref)} para ${esc(filtro)}.</p></div>`;
+    return;
+  }
+  const tarjeta = (lbl, val, pie, hero) => `<div class="panel kpi ${hero ? 'hero' : ''}"><div class="lbl">${lbl}</div><div class="val num">${val}</div><div class="foot">${pie}</div></div>`;
+  let h = `<div class="page"><div class="kpis">`;
+  h += tarjeta('Barridos meta', R.meta ?? '–', `la mitad de los acuerdos de ${nombreMes(D.ref)} se hizo con ${R.meta ?? '–'} barridos o más`, true);
+  h += tarjeta('Contactados sin acuerdo', nf(R.actual.sin_acuerdo), `${nombreMes(D.mes)} · ${nf(R.actual.acuerdos)} ya con acuerdo (${pct(R.actual.tasa)})`);
+  h += tarjeta('Por debajo de la meta', nf(R.debajo_meta), `contactados sin acuerdo con menos de ${R.meta ?? '–'} barridos`);
+  h += tarjeta('Acuerdos esperados', nf(R.esperados), `si se llevan a la meta y cierran como en ${nombreMes(D.ref)}`);
+  h += `</div>`;
+
+  // Cuartiles: referencia y mes en curso lado a lado.
+  const act = Object.fromEntries(R.actual_cuartiles.map(x => [x.q, x]));
+  const maxT = Math.max(...R.cuartiles.map(x => x.tasa || 0));
+  h += `<div class="panel"><div class="panel-head"><h3><i class="fas fa-fire"></i> Cuartiles de barridos al acuerdo · ${esc(filtro)}</h3>
+    <p class="sub">Cada cuartil ≈ 25 % de los acuerdos de ${nombreMes(D.ref)}. "% cierre" = acuerdos del tramo / contactados que llegaron a ese tramo sin acuerdo.
+    ${R.techo ? `Desde <b>${R.techo}</b> barridos insistir rinde menos de la mitad: ahí ya no conviene seguir.` : ''}</p></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Cuartil</th><th>Barridos</th><th>Acuerdos ${nombreMes(D.ref)}</th><th>En juego al entrar</th>
+      <th class="izq">% cierre en el tramo</th><th>Contactados sin acuerdo hoy</th><th>Faltan (prom.)</th><th>Acuerdos esperados</th><th>Descargar</th></tr></thead><tbody>`;
+  for (const x of R.cuartiles) {
+    const a = act[x.q] || {};
+    h += `<tr${a.por_debajo ? ' style="background:var(--warning-bg)"' : ''}><td><b>Q${x.q}</b>${a.por_debajo ? ' <span class="note">· subir</span>' : ''}</td>
+      <td>${x.desde === x.hasta ? x.desde : x.desde + '–' + x.hasta}</td><td>${nf(x.acuerdos)}</td><td>${nf(x.en_juego)}</td>
+      <td class="izq"><span ${CT.barra(x.tasa, maxT)}>${pct(x.tasa, 2)}</span></td>
+      <td>${nf(a.sin_acuerdo)}</td><td>${a.por_debajo ? nf(a.faltan_prom, 1) : '–'}</td><td>${a.por_debajo ? nf(a.esperados, 1) : '–'}</td>
+      <td><button type="button" class="btn btn-outline-secondary btn-sm" data-q="${x.q}"><i class="fas fa-file-excel"></i> Q${x.q}</button></td></tr>`;
+  }
+  h += `</tbody></table></div>
+    <p class="sub">Resaltados: los cuartiles por debajo de la meta (${R.meta ?? '–'} barridos). Llevarlos a la meta es la acción sugerida; el Excel trae a cada cliente con sus barridos y cuántos le faltan (sin teléfonos ni fallecidos).</p></div>`;
+
+  // Curva por tramo.
+  const maxC = Math.max(...R.curva_ref.map(t => t.tasa));
+  const curAct = Object.fromEntries(R.curva_act.map(t => [t.tramo, t]));
+  h += `<div class="panel"><div class="panel-head"><h3><i class="fas fa-chart-bar"></i> % de cierre por tramo de barridos</h3>
+    <p class="sub">${nombreMes(D.ref)} (referencia) y lo que va de ${nombreMes(D.mes)}</p></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Barridos</th><th>En juego ${nombreMes(D.ref)}</th><th>Acuerdos</th><th class="izq">% cierre ${nombreMes(D.ref)}</th>
+      <th>En juego ${nombreMes(D.mes)}</th><th>Acuerdos</th><th class="izq">% cierre ${nombreMes(D.mes)}</th></tr></thead><tbody>`;
+  for (const t of R.curva_ref) {
+    const a = curAct[t.tramo];
+    h += `<tr><td>${esc(t.tramo)}</td><td>${nf(t.en_juego)}</td><td>${nf(t.acuerdos)}</td><td class="izq"><span ${CT.barra(t.tasa, maxC)}>${pct(t.tasa, 2)}</span></td>
+      <td>${a ? nf(a.en_juego) : '–'}</td><td>${a ? nf(a.acuerdos) : '–'}</td><td class="izq">${a ? `<span ${CT.barra(a.tasa, maxC, CT.C.s2)}>${pct(a.tasa, 2)}</span>` : '–'}</td></tr>`;
+  }
+  h += `</tbody></table></div></div>`;
+
+  // Por operador.
+  const elegidos = (D.operador || '').split(',').filter(Boolean);
+  const filasOp = D.por_operador.filter(o => !elegidos.length || elegidos.includes(o.operador));
+  if (elegidos.length !== 1 && filasOp.length) {
+    h += `<div class="panel"><div class="panel-head"><h3><i class="fas fa-users"></i> Por operador${D.grupo ? ' · ' + esc(D.grupo) : ''}</h3>
+      <p class="sub">Cada operador con su propia meta · ordenado por acuerdos esperados · clic para filtrar</p></div>
+      <div class="tbl-wrap"><table><thead><tr><th>Operador</th><th>Operación</th><th>Contactados ${nombreMes(D.ref)}</th><th>% acuerdo ${nombreMes(D.ref)}</th>
+        <th>Meta</th><th>Contactados ${nombreMes(D.mes)}</th><th>% acuerdo ${nombreMes(D.mes)}</th><th>Por debajo de la meta</th><th>Acuerdos esperados</th></tr></thead><tbody>`;
+    for (const o of filasOp) {
+      h += `<tr class="oper" data-op="${esc(o.operador)}" data-g="${esc(o.grupo)}" style="cursor:pointer"><td>${esc(o.operador)}</td><td>${esc(o.grupo)}</td>
+        <td>${nf(o.ref_contactados)}</td><td>${pct(o.ref_tasa)}</td><td>${o.meta ?? '–'}</td>
+        <td>${nf(o.act_contactados)}</td><td>${pct(o.act_tasa)}</td><td>${nf(o.debajo_meta)}</td><td>${nf(o.esperados, 1)}</td></tr>`;
+    }
+    h += `</tbody></table></div></div>`;
+  }
+  h += `<p class="note">Contactado = último contacto dentro del mes. Barridos al acuerdo = los de la foto diaria del día del acuerdo; sin acuerdo = los de fin de mes (o de hoy).
+    Es lo que pasó en ${nombreMes(D.ref)}, no una garantía.</p></div>`;
+  document.getElementById('app').innerHTML = h;
+  document.querySelectorAll('[data-q]').forEach(b => b.addEventListener('click', () => descargar(b.dataset.q)));
+  document.querySelectorAll('tr[data-op]').forEach(tr => tr.addEventListener('click', () => {
+    $g.value = tr.dataset.g; opsSel = [tr.dataset.op]; cargar();
+  }));
+}
+
+$ref.addEventListener('change', () => cargar());
+$g.addEventListener('change', () => { opsSel = []; cargar(); });
+$o.addEventListener('change', e => {
+  const t = e.target;
+  if (t.matches('[data-todos]')) { $o.querySelectorAll('input[value]').forEach(c => c.checked = false); t.checked = true; }
+  else { const algun = [...$o.querySelectorAll('input[value]')].some(c => c.checked); $o.querySelector('[data-todos]').checked = !algun; }
+});
+$o.addEventListener('click', e => {
+  if (!e.target.matches('[data-aplicar]')) return;
+  opsSel = [...$o.querySelectorAll('input[value]:checked')].map(c => c.value);
+  $o.open = false; cargar();
+});
+document.getElementById('btn-refrescar').addEventListener('click', () => cargar(true));
+document.getElementById('btn-excel-todos').addEventListener('click', () => descargar(''));
+cargar();
+})();
+</script>
+{% endblock %}
