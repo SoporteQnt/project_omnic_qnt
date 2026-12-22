@@ -71,6 +71,7 @@ BLOQUEADAS_LECTORES = (
     "/ivr/censo", "/api/ivr/censo",  # censo de Mantenimiento: lee EstaQ (una sola sesión), como En vivo
     "/ivr/seguimiento", "/api/ivr/seguimiento",  # seguimiento de procesos: lee el listado de EstaQ, como el Censo
     "/ivr/puente", "/api/ivr/puente",  # puente en vivo: manda positivos del IVR a otra campaña
+    "/programaciones/centro", "/api/programaciones/centro",  # centro de control: muestra los puentes y los corre
     "/agente-marcador", "/api/agente-marcador",  # agente del marcador: carga y mueve líneas solo
     "/transcripcion", "/api/transcripcion",  # lanzar la transcripción de llamadas (entra a EstaQ)
     "/licuadora", "/api/licuadora",  # licuadora: ofertas del mes, carga a BigQuery y al BPM

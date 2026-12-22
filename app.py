@@ -16763,6 +16763,61 @@ def programaciones_horarios_pagina():
     return render_template("programaciones_general.html", pestana="horarios")
 
 
+@app.route("/programaciones/centro")
+def programaciones_centro_pagina():
+    """Programaciones › Centro de control: lo de hoy de programaciones y puentes por operación y operador."""
+    return render_template("programaciones_centro.html")
+
+
+def _centro_json(respuesta):
+    """El JSON de lo que devuelve una vista (Response o (Response, código))."""
+    if isinstance(respuesta, tuple):
+        respuesta = respuesta[0]
+    return respuesta.get_json(silent=True) or {}
+
+
+@app.route("/api/programaciones/centro", methods=["GET"])
+def programaciones_centro_datos():
+    """
+    Centro de control (centro_control.py): lo mismo de /api/programaciones/general (programaciones
+    de todos los PCs con sus turnos de hoy) y de /api/ivr/puente (puentes de todos los PCs), con la
+    operación y los operadores de cada uno y los totales por operación. No lee nada nuevo: llama
+    a esas dos vistas (?dias= como en General, 7 por defecto: aquí solo importa hoy).
+    """
+    import centro_control as cc
+    import informe_marcador as im
+    from database import FlujoSeguimiento
+    avisos = []
+    try:
+        general = _centro_json(app.view_functions["programaciones_general_datos"]())
+    except Exception as exc:
+        logging.getLogger("centro_control").exception("Centro de control: no se pudieron leer las programaciones")
+        general, avisos = {}, [f"No se pudieron leer las programaciones: {exc}"]
+    try:
+        puentes = _centro_json(app.view_functions["ivr_puente_lista"]())
+    except Exception as exc:
+        logging.getLogger("centro_control").exception("Centro de control: no se pudieron leer los puentes")
+        puentes = {}
+        avisos.append(f"No se pudieron leer los puentes: {exc}")
+    flujos = []
+    for f in FlujoSeguimiento.query.all():
+        ids = []
+        try:
+            ids = (json.loads(f.activado or "{}") or {}).get("puentes") or []
+        except (ValueError, TypeError, AttributeError):
+            pass
+        flujos.append({"id": f.id, "operacion": f.operacion, "puentes": ids})
+    progs = [cc.anotar_programacion(p, im.operacion, flujos) for p in general.get("programaciones") or []]
+    pts = [cc.anotar_puente(p, im.operacion, flujos) for p in puentes.get("puentes") or []]
+    for p in pts:
+        p.pop("consulta_sql", None)   # la página no la muestra; el detalle está en Puente en vivo
+    return jsonify({"programaciones": progs, "puentes": pts, "operaciones": list(cc.OPERACIONES), "hoy": general.get("hoy") or {},
+                    "copias": general.get("copias") or [], "pcs": puentes.get("pcs") or [],
+                    "copia": puentes.get("copia") or "",
+                    "avisos": avisos + (general.get("avisos") or []) + (puentes.get("avisos") or []),
+                    "ahora": datetime.now(COLOMBIA_TZ).strftime("%H:%M:%S")})
+
+
 _PG_EMAIL_UNA_VEZ = {"cuando": 0.0, "filas": []}
 # Estados en que una programación sigue viva (le pueden tocar días). pausado: solo el Marcador.
 _PG_VIVAS = ("pendiente", "pausado", "en_curso", "ejecutando", "enviando")
