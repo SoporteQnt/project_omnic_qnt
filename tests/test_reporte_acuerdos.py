@@ -76,16 +76,17 @@ class TestReglas(unittest.TestCase):
 
     def test_toca_ahora(self):
         cfg = ra.leer_config(CFG)
-        siete = datetime(2026, 12, 10, 7, 0)
-        self.assertTrue(ra.toca_ahora(cfg, siete, {}))
-        self.assertFalse(ra.toca_ahora(cfg, datetime(2026, 12, 10, 6, 50), {}))
-        self.assertFalse(ra.toca_ahora(cfg, datetime(2026, 12, 10, 11, 0), {}))
-        self.assertFalse(ra.toca_ahora(cfg, siete, {"dia": "2026-12-10", "enviado": True}))
-        self.assertFalse(ra.toca_ahora(cfg, siete, {"dia": "2026-12-10", "intentos": ra.INTENTOS_DIA}))
-        self.assertTrue(ra.toca_ahora(cfg, siete, {"dia": "2026-12-09", "enviado": True}))
-        self.assertFalse(ra.toca_ahora(ra.leer_config({"reporte_acuerdos": {"activo": False}}), siete, {}))
+        t715 = datetime(2026, 12, 10, 7, 15)
+        self.assertTrue(ra.toca_ahora(cfg, t715, {}))
+        self.assertFalse(ra.toca_ahora(cfg, datetime(2026, 12, 10, 7, 10), {}))   # antes de y 15
+        self.assertTrue(ra.toca_ahora(cfg, datetime(2026, 12, 10, 18, 20), {}))
+        self.assertFalse(ra.toca_ahora(cfg, datetime(2026, 12, 10, 19, 20), {}))
+        self.assertFalse(ra.toca_ahora(cfg, t715, {"turno": "2026-12-10 07", "enviado": True}))
+        self.assertFalse(ra.toca_ahora(cfg, t715, {"turno": "2026-12-10 07", "intentos": ra.INTENTOS_DIA}))
+        self.assertTrue(ra.toca_ahora(cfg, datetime(2026, 12, 10, 8, 15), {"turno": "2026-12-10 07", "enviado": True}))
+        self.assertFalse(ra.toca_ahora(ra.leer_config({"reporte_acuerdos": {"activo": False}}), t715, {}))
         self.assertFalse(ra.toca_ahora(ra.leer_config({"reporte_acuerdos": {**CFG["reporte_acuerdos"], "dias": [0]}}),
-                                       siete, {}))   # 10/12/2026 es jueves
+                                       t715, {}))   # 10/12/2026 es jueves
 
     def test_clave_sin_espacios_y_respaldo_de_gmail(self):
         cfg = ra.leer_config({"reporte_acuerdos": {"activo": True}, "gmail": {"usuario": "g@x", "clave_app": "a b"}})
@@ -131,12 +132,16 @@ class TestCorrida(unittest.TestCase):
     def test_envia_una_vez_al_dia(self):
         enviados = []
         with mock.patch("informe_marcador._enviar", side_effect=lambda *a, **k: enviados.append(a)):
-            ahora = datetime(2026, 12, 10, 7, 0)
+            ahora = datetime(2026, 12, 10, 7, 15)
             msg = ra.corrida_programada(lambda: FakeCliente(acuerdos()), CFG, ahora, self.estado)
             self.assertIn("2026-12-09", msg)
             self.assertIsNone(ra.corrida_programada(lambda: FakeCliente(acuerdos()), CFG,
-                                                    datetime(2026, 12, 10, 7, 10), self.estado))
-        self.assertEqual(len(enviados), 1)
+                                                    datetime(2026, 12, 10, 7, 25), self.estado))
+            msg = ra.corrida_programada(lambda: FakeCliente(acuerdos()), CFG,
+                                        datetime(2026, 12, 10, 8, 15), self.estado)
+            self.assertIn("2026-12-10", msg)   # 8:15 = hoy hasta esa hora
+        self.assertEqual(len(enviados), 2)
+        self.assertIn("hasta las 08:15", enviados[1][2])
         cfg_envio, para, asunto = enviados[0][:3]
         self.assertEqual(para, ["a@qnt.com.co"])
         self.assertIn("09/12/2026", asunto)
@@ -144,10 +149,10 @@ class TestCorrida(unittest.TestCase):
 
     def test_fallas_cuentan_intentos_y_paran(self):
         cliente = mock.Mock(side_effect=RuntimeError("sin BigQuery"))
-        for minuto in (0, 10, 20):
+        for minuto in (15, 25, 35):
             with self.assertRaises(RuntimeError):
                 ra.corrida_programada(cliente, CFG, datetime(2026, 12, 10, 7, minuto), self.estado)
-        self.assertIsNone(ra.corrida_programada(cliente, CFG, datetime(2026, 12, 10, 7, 30), self.estado))
+        self.assertIsNone(ra.corrida_programada(cliente, CFG, datetime(2026, 12, 10, 7, 45), self.estado))
         e = ra.leer_estado(self.estado)
         self.assertEqual((e["intentos"], e["enviado"]), (3, False))
         self.assertIn("sin BigQuery", e["ultimo_error"])

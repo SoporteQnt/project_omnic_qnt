@@ -36,6 +36,7 @@ class EnvioSms(unittest.TestCase):
             mock.patch.object(s, "verificar_duplicados", return_value=set()),
             mock.patch.object(s, "_guardar_bulkids_txt"),
             mock.patch.object(s, "guardar_sms_log", side_effect=self._log),
+            mock.patch("senuelos.leer_config", return_value={}),  # no leer el config.json real
         ]
         for p in parches:
             p.start()
@@ -43,6 +44,7 @@ class EnvioSms(unittest.TestCase):
 
     def _log(self, client, items, **kw):
         self.log.extend(items)
+        self.log_kw = kw
         return {"total": len(items), "guardados": len(items), "errores": []}
 
     def enviar(self, rechazar=(), fallar_lote=None, **kw):
@@ -61,6 +63,16 @@ class EnvioSms(unittest.TestCase):
         self.assertEqual(list(datos)[:2], ["Id Campaña", "Id Mensaje"])
         self.assertEqual(datos["Id Mensaje"], "MSG7")  # reemplaza el de la consulta
         self.assertEqual(m["campaignReferenceId"], "CAMP9")
+
+    def test_flash_va_a_infobip_y_a_smslog(self):
+        self.enviar(flash=True)
+        self.assertTrue(all(m.get("flash") is True for lote in self.lotes for m in lote))
+        self.assertIs(self.log_kw.get("flash"), True)
+
+    def test_normal_no_lleva_flash(self):
+        self.enviar()
+        self.assertNotIn("flash", self.lotes[0][0])
+        self.assertIs(self.log_kw.get("flash"), False)
 
     def test_sin_id_campana_no_va_campaign_reference(self):
         self.enviar()

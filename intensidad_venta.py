@@ -103,8 +103,11 @@ def sql_detalle(intradia: str, rebanca, mes: str, hasta_excl: date, grupo="", op
     filtros = ["NOT acuerdo", filtro_cartera.sql_no_fallecido("Contacto__c")]
     if grupo:
         filtros.append(f"grupo = {_txt(grupo)}")
-    if operador:
-        filtros.append(f"operador = {_txt(operador)}")
+    ops = operadores_de(operador)
+    if len(ops) == 1:
+        filtros.append(f"operador = {_txt(ops[0])}")
+    elif ops:
+        filtros.append(f"operador IN ({', '.join(_txt(o) for o in ops)})")
     if desde_b is not None:
         filtros.append(f"barridos >= {int(desde_b)}")
     if hasta_b is not None:
@@ -136,8 +139,17 @@ def agregado(client, mes: str, hoy: date, refrescar=False) -> list:
 # Cálculo (puro)
 # ─────────────────────────────────────────────────────────────────────────────
 
+def operadores_de(operador) -> list:
+    """Operador(es) pedidos: texto 'A,B' o lista → lista sin vacíos (vacía = todos)."""
+    if not operador:
+        return []
+    vals = operador.split(",") if isinstance(operador, str) else operador
+    return [v.strip() for v in vals if v and v.strip()]
+
+
 def filtrar(filas, grupo="", operador="") -> list:
-    return [f for f in filas if (not grupo or f["g"] == grupo) and (not operador or f["o"] == operador)]
+    ops = set(operadores_de(operador))
+    return [f for f in filas if (not grupo or f["g"] == grupo) and (not ops or f["o"] in ops)]
 
 
 def _por_barridos(filas) -> dict:

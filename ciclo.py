@@ -184,6 +184,7 @@ MIN_AUDIO_VENTA = 1000       # lo que el predictivo AM no alcanza: con menos no 
 MIN_AUDIO_ETAPA = {"recuperacion": 100}   # Recuperación va por todos los canales aunque sean pocos
 MIN_LOC_FINAL = 300          # predictivo final de Localización: con menos no se propone
 DOBLE_VIA_CAMPANA = 1500     # IVR doble vía: hasta 1.500 por campaña (máximo 2.000)
+DOBLE_VIA_MAX = 2000         # Cargar: una tarea de doble vía hasta este tope sale en UNA campaña (un botón; bcrodriguez 21/12/2026)
 
 # Reglas del journey (jcdelgadillo 28/10/2026): qué canal recibe cada etapa. El predictivo del grupo
 # siempre se llena en ORDEN_PRED; lo demás sale de aquí. El SMS no es una llamada: puede ir a
@@ -1926,6 +1927,7 @@ def descripcion_tarea(t: dict) -> dict:
 CODIGO_NOMBRE = {"DIGITAL": "DIGITAL", "RBK": "RBK", "MANTENIMIENTO": "MANTO", "JURIDICO": "JUD", "RECAUDO": "RECAUDO"}
 ETIQUETA_NOMBRE = {"calentar": "CALENTAR", "perdidos": "PERD", "localizacion": "MUDO", "localizacion_final": "LOCFINAL", "venta_audio": "VENTA",
                    "sin_contacto_audio": "SINCONT", "sin_contacto_sms": "SINCONT", "perdidos_sms": "PERD",
+                   "sin_contacto_doble": "SINCONT", "perdidos_doble": "PERD",
                    "recaudo_doble": "RECORDATORIO", "recaudo_pred": "RECAUDO", "recuperacion_audio": "RECUP",
                    "recuperacion_sms": "RECUP",
                    "recaudo": "RECAUDO", "recuperacion": "RECUP"}
@@ -1957,7 +1959,7 @@ def plan_carga(t: dict) -> dict:
     if tipo.startswith("manual"):   # Nueva tarea: la etiqueta sale de su etapa
         tipo = "pred" if t["canal"] == "Predictivo" else ("calentar" if "Renuente" in (t["estrategia"] or "") else etapa)
     etiqueta = (f"{t['franja']} {CODIGO_ETAPA[etapa]}" if etapa else t["franja"]) if tipo.startswith(("pred", "tarde"))         else ETIQUETA_NOMBRE.get(tipo, tipo.upper())
-    tam = {"Audio": AUDIO_CAMPANA, "Doble vía": DOBLE_VIA_CAMPANA}.get(t["canal"], max(1, t["registros"]))
+    tam = {"Audio": AUDIO_CAMPANA, "Doble vía": DOBLE_VIA_MAX}.get(t["canal"], max(1, t["registros"]))
     n = max(1, -(-t["registros"] // tam))
     codigo = _codigo_nombre(t["archivo"])
     # Nombre completo pedido para EstaQ (pedido JSON «nombre_estaq», p. ej. tareas de Terminator;

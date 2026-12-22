@@ -846,10 +846,27 @@
     return payload;
   }
 
-  function estimarSegmentos(len) {
-    if (len === 0) return 0;
-    if (len <= 160) return 1;
-    return Math.ceil(len / 153);
+  // Partes de un SMS: con solo caracteres GSM-7 son 160 (153 por parte si son varias); con uno
+  // que no está en GSM-7 (á, í, ó, ú, emojis…) todo el SMS va en Unicode: 70 (67 por parte).
+  // Infobip no translitera, así que una tilde sí cambia el conteo.
+  const GSM7 = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡' +
+               'ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
+  const GSM7_EXT = '^{}\\[~]|€';   // cuentan doble
+  function infoSegmentos(texto) {
+    const chars = Array.from(texto || '');
+    if (!chars.length) return { partes: 0, unicode: false, raros: [] };
+    const raros = [...new Set(chars.filter(c => !GSM7.includes(c) && !GSM7_EXT.includes(c)))];
+    if (raros.length) {
+      return { partes: chars.length <= 70 ? 1 : Math.ceil(chars.length / 67), unicode: true, raros };
+    }
+    const largo = chars.reduce((n, c) => n + (GSM7_EXT.includes(c) ? 2 : 1), 0);
+    return { partes: largo <= 160 ? 1 : Math.ceil(largo / 153), unicode: false, raros: [] };
+  }
+  function estimarSegmentos(texto) { return infoSegmentos(texto).partes; }
+  // ¿El SMS lleva link? (texto con http/www, {{Link}} o link del constructor)
+  function llevaLink(texto) {
+    return /https?:\/\/|www\.|\{\{\s*link\s*\}\}/i.test(texto || '') ||
+           !!document.getElementById('linkMensaje').value.trim();
   }
 
   function actualizarMockup() {
@@ -858,7 +875,7 @@
     const conExcel = origen === 'excel' && excelInfo && plantilla.trim();
     const texto = conExcel ? mensajeDelEjemplo(plantilla) : plantilla;
     const len = texto.length;
-    const segs = estimarSegmentos(len);
+    const segs = estimarSegmentos(texto);
     if (!texto.trim()) {
       phoneBubble.textContent = 'Escribe tu plantilla para ver una vista previa aquí…';
       phoneBubble.classList.add('is-placeholder');
@@ -873,6 +890,7 @@
     charCounter.textContent = `${len} caracteres · ${segs || 1} segmento(s) aprox.${quien}`;
     revisarPlantilla();
     pintarIdMensaje();
+    pintarTipoRaptor();
   }
 
   function showToast(message, type = 'info', duration = 6000) {
@@ -1061,9 +1079,29 @@
     true: '⚡ <strong>Flash</strong>: el celular lo muestra de inmediato en pantalla y, en la mayoría de equipos, ' +
           '<strong>no se guarda</strong> en la bandeja. Úsalo para avisos cortos; en algunos celulares el link no se puede abrir.'
   };
+  // Avisos de un flash con este texto: más de 1 parte (en muchos celulares llega cortado o como SMS
+  // normal) y link (el flash no queda en la bandeja: si el cliente lo cierra, pierde el link).
+  function avisosFlash() {
+    if (!flash) return [];
+    const plantilla = plantillaEl.value;
+    const conExcel = origen === 'excel' && excelInfo && plantilla.trim();
+    const texto = conExcel ? mensajeDelEjemplo(plantilla) : plantilla;
+    const avisos = [];
+    const info = infoSegmentos(texto);
+    if (info.partes > 1) {
+      avisos.push(`Ocupa ${info.partes} partes: un flash de varias partes en muchos celulares llega cortado o como SMS normal. ` +
+        (info.unicode ? `Lleva ${info.raros.slice(0, 5).join(' ')} (no GSM): el límite baja a 70 caracteres; quita las tildes de á, í, ó, ú para tener 160.`
+                      : 'Déjalo en 160 caracteres o menos.'));
+    }
+    if (llevaLink(texto)) {
+      avisos.push('Lleva link: el flash casi nunca se guarda en la bandeja; si el cliente lo cierra, pierde el link.');
+    }
+    return avisos;
+  }
   function pintarTipoRaptor() {
     const nota = document.getElementById('notaTipoRaptor');
-    nota.innerHTML = NOTAS_FLASH[flash];
+    const avisos = avisosFlash();
+    nota.innerHTML = NOTAS_FLASH[flash] + avisos.map(a => `<br>⚠️ <strong>${escapeHtml(a)}</strong>`).join('');
     document.querySelectorAll('#smsTipoRaptor button').forEach(b =>
       b.classList.toggle('active', (b.dataset.flash === '1') === flash));
   }
@@ -1155,9 +1193,10 @@
     if (totalAEnviar === 0) { showToast('⚠️ No hay destinatarios', 'warning'); return; }
     const porRaptor = proveedor === 'raptor';
     const minutos = Math.max(0, Math.ceil(totalAEnviar / 8000) - 1) * 5;
-    if (!confirm(porRaptor
+    const avisosF = avisosFlash().map(a => `\n⚠️ ${a}`).join('');
+    if (!confirm((porRaptor
         ? `📤 ¿Enviar ${totalAEnviar} SMS ${flash ? 'FLASH ⚡ ' : ''}por RAPTOR?` + (minutos ? `\nVa en bloques de 8.000 cada 5 minutos (mínimo ~${minutos} min).` : '')
-        : `📤 ¿Enviar SMS ${flash ? 'FLASH ⚡ ' : ''}a ${totalAEnviar} destinatarios por COCOM (Infobip)?`)) return;
+        : `📤 ¿Enviar SMS ${flash ? 'FLASH ⚡ ' : ''}a ${totalAEnviar} destinatarios por COCOM (Infobip)?`) + avisosF)) return;
     try {
       setLoading(sendBtn, true);
       const data = await callAPI('/api/sms/enviar', getPayload());

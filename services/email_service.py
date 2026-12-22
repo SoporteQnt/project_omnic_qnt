@@ -311,15 +311,20 @@ def _emails_en_tabla(client_bq, sql: str, emails: List[str], extra_params=None) 
     return {str(r["email"]).strip().lower() for r in client_bq.query(sql, job_config=config).result()}
 
 
-def senuelos_email(email_config: Dict) -> List[Dict]:
+def senuelos_email(email_config: Dict, config_completo: Optional[Dict] = None) -> List[Dict]:
     """
-    Señuelos de email de config.json, sección email:
-    "senuelos": [{"email": "...", "nombre": "..."}]. Reciben cada envío de email
-    para comprobar que sale bien, como los señuelos de SMS. Van en config.json
-    (no en git) porque son datos personales.
+    Señuelos de email: reciben cada envío de email para comprobar que sale bien,
+    como los de SMS y EstaQ. Salen de la lista general "senuelos" de config.json
+    (senuelos.py; config_completo=None la lee del archivo), los que tengan email;
+    si no hay, de email.senuelos: [{"email": "...", "nombre": "..."}] (email_config
+    = sección email). Van en config.json (no en git) porque son datos personales.
     """
+    import senuelos
+    general = senuelos.lista_general(config_completo)
+    origen = senuelos.para_canal("email", {"senuelos": general}) if general \
+        else ((email_config or {}).get("senuelos") or [])
     lista, vistos = [], set()
-    for s in (email_config or {}).get("senuelos") or []:
+    for s in origen:
         if not isinstance(s, dict):
             continue
         correo = str(s.get("email") or "").strip().lower()

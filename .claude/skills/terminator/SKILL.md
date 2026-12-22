@@ -59,7 +59,7 @@ Venta 3.334 (1.390 calentar), Contacto 169.701 (35.299 localizados, 134.402 perd
 | Recaudo | Doble vía (recordatorio, marca 1 → asesor) ≤ 1.500 por campaña · SMS · Predictivo si llega a 1.500 | doble vía + SMS el día antes de la cuota |
 | Caídos | Predictivo · Audio · SMS | predictivo por operación (aunque sea chico) + audio y SMS para el resto |
 | Venta | Predictivo AM/PM (sin calentar) · Audio · SMS (calentar) | predictivo primero; lo que no alcanza, audio |
-| Contacto | Predictivo · Audio · SMS | predictivo a localizados; perdidos por audio (30.000/día) + SMS |
+| Contacto | Predictivo · Audio · Doble vía · SMS | predictivo a localizados; perdidos por audio (30.000/día) + SMS |
 | Localización | Audio (barrido) · Predictivo (al que contestó) | día 1 audio de barrido, día 2 predictivo con el número que contestó |
 
 **Las restricciones del Ciclo de clientes no aplican a Terminator** (jcdelgadillo 11/11/2026: «dejemos los

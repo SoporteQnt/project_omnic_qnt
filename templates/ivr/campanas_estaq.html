@@ -277,6 +277,18 @@
   .fch-nota { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.5; margin: 12px 0 0; }
   .fch-pie { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
   @media (max-width: 480px) { .fch-grid { grid-template-columns: 1fr; } }
+  /* Remarcar: reciclar por estado y transferidos cortos (remarcar_marcador.py) */
+  .rmc-modal .modal-box { max-width: 560px; }
+  .rmc-sec { border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px 14px; margin-top: 12px; }
+  .rmc-sec:first-child { margin-top: 0; }
+  .rmc-sec h4 { font-size: var(--fs-sm); font-weight: 700; margin: 0 0 4px; }
+  .rmc-estados { display: grid; gap: 6px; margin: 8px 0; }
+  .rmc-estados label { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); margin: 0; cursor: pointer; }
+  .rmc-estados .num { margin-left: auto; color: var(--text-2); }
+  .rmc-fila { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--text-2); }
+  .rmc-fila input { width: 70px; }
+  .rmc-res { font-size: var(--fs-sm); margin: 8px 0; line-height: 1.5; }
+  .rmc-res b { font-size: var(--fs-md, 15px); }
   .acu-modal .tipc td.cli { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: var(--fs-xs); }
   .acu-modal .tipc .buscar-acu { font: inherit; font-size: 16px; height: 34px; padding: 0 var(--sp-2); width: min(320px, 100%);
     border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); color: var(--text); }
@@ -859,6 +871,7 @@
         <button type="button" data-a="positivos" title="Descargar positivos (Excel)"><i class="fas fa-file-arrow-down"></i></button>
         <button type="button" data-a="cambiar" title="Cambiar registros (borra la base y carga una nueva)"><i class="fas fa-right-left"></i></button>
         <button type="button" data-a="editar" title="Cambiar fechas y horario (lo demás, en EstaQ)"><i class="fas fa-pen-to-square"></i></button>
+        ${!diaPasado() && !['Terminada', 'Terminada por fecha'].includes(c.estado) ? `<button type="button" data-a="remarcar" title="Remarcar: reciclar un estado (p. ej. Contestada sin Procesar) o volver a marcar los transferidos de 10 s o menos"><i class="fas fa-recycle"></i></button>` : ''}
         ${c.acciones.borrar ? `<span class="div"></span><button type="button" data-a="borrar" class="peligro" title="Borrar la campaña"><i class="fas fa-trash-can"></i></button>` : ''}
       </div></td></tr>`;
   }
@@ -1275,6 +1288,141 @@
     if (listo) { cerrar(); cargar(false); }   // con ocupado en 0: si no, cargar() no relee
   }
 
+  /* ---------- ventana: remarcar (reciclar un estado o los transferidos de ≤ 10 s) ---------- */
+  // bcrodriguez 17/12/2026: «campañas que quedan mucho con contestado sin procesar, la idea es
+  // remarcarlo» y «remarcar todo lo que tenga menos de 10 seg» (no todo «Contesto Agente»).
+  // Reciclar = Solati_MarcadorReciclar (vuelven a «No Marcado» en la misma campaña); los de ≤ 10 s se
+  // vuelven a subir con Solati_MarcadorAdd tras el filtro de cartera y tutelas (remarcar_marcador.py).
+  // Los códigos deben coincidir con remarcar_marcador.ESTADOS_RECICLAR.
+  const RMC_ESTADOS = [[1, 'Contestada sin Procesar'], [11, 'Marcado, no contestado'], [80, 'Maquina Contestadora'],
+                       [17, 'Ocupado'], [94, 'Ingreso Cola'], [2, 'No Efectiva'], [4, 'Otro Horario']];
+  const clEstado = s => normaliza(s).replace(/[^A-Z0-9]/g, '');
+  let modalRmc = null, campanaRmc = null, cortosRmc = null;
+  function crearVentanaRemarcar() {
+    modalRmc = document.createElement('div');
+    modalRmc.className = 'modal-overlay rmc-modal';
+    modalRmc.setAttribute('role', 'dialog');
+    modalRmc.setAttribute('aria-modal', 'true');
+    modalRmc.setAttribute('aria-labelledby', 'rmcTitulo');
+    modalRmc.innerHTML = `<div class="modal-box"><div class="modal-header"><div><h3 id="rmcTitulo">Remarcar</h3><div class="tipc-sub" id="rmcSub"></div></div>
+      <button type="button" class="modal-close" aria-label="Cerrar">&times;</button></div>
+      <div class="modal-body">
+        <div class="rmc-sec"><h4>Reciclar un estado</h4>
+          <div class="rmc-fila">Los registros en ese estado vuelven a «No Marcado» en esta misma campaña y el marcador los vuelve a llamar.</div>
+          <div class="rmc-estados" id="rmcEstados"></div>
+          <div class="rmc-fila"><label class="rmc-fila" style="margin:0">Solo los de menos de
+            <input type="number" id="rmcVeces" min="1" max="50" placeholder="—" class="form-control form-control-sm num"> marcaciones</label>
+            <span>(vacío = todos)</span></div>
+          <div class="fch-pie"><button type="button" class="btn btn-primary btn-sm" id="rmcReciclar"><i class="fas fa-recycle"></i> Reciclar</button></div>
+        </div>
+        <div class="rmc-sec"><h4>Transferidos de 10 s o menos</h4>
+          <div class="rmc-fila">Los que pasaron a asesor («Contesto Agente») y hablaron 10 s o menos hoy se vuelven a subir a esta campaña.
+            Se quitan los que ya tuvieron contacto efectivo hoy, tienen acuerdo este mes, caen en el filtro de cartera o tienen el teléfono en tutela.
+            El tiempo hablado sale de BigQuery (~30 min de retraso).</div>
+          <div class="rmc-res" id="rmcRes"></div>
+          <div class="fch-pie"><button type="button" class="btn btn-outline-secondary btn-sm" id="rmcCalcular"><i class="fas fa-calculator"></i> Calcular</button>
+            <button type="button" class="btn btn-primary btn-sm" id="rmcCortos" disabled><i class="fas fa-phone-volume"></i> Remarcar</button></div>
+        </div>
+      </div></div>`;
+    document.body.appendChild(modalRmc);
+    const cerrar = () => { modalRmc.classList.remove('active'); document.body.style.overflow = ''; };
+    modalRmc.querySelector('.modal-close').addEventListener('click', cerrar);
+    modalRmc.addEventListener('click', e => { if (e.target === modalRmc) cerrar(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && modalRmc.classList.contains('active')) cerrar(); });
+    el('rmcReciclar').addEventListener('click', () => reciclarEstado(cerrar));
+    el('rmcCalcular').addEventListener('click', calcularCortos);
+    el('rmcCortos').addEventListener('click', () => remarcarCortos(cerrar));
+  }
+  function abrirRemarcar(c) {
+    if (!modalRmc) crearVentanaRemarcar();
+    campanaRmc = c;
+    cortosRmc = null;
+    el('rmcSub').textContent = `#${c.id} · ${c.nombre} · ${c.estado || ''}`;
+    // Cuántos hay en cada estado: el desglose en vivo de EstaQ, si ya se leyó (campañas en ejecución).
+    const z = RZ[c.id], cuenta = {};
+    ((z && z.r && z.r.estados) || []).forEach(e => { cuenta[clEstado(e.estado)] = (cuenta[clEstado(e.estado)] || 0) + (e.total || 0); });
+    const hay = Object.keys(cuenta).length > 0;
+    el('rmcEstados').innerHTML = RMC_ESTADOS.map(([cod, txt], i) => `<label><input type="radio" name="rmcEstado" value="${cod}" ${i === 0 ? 'checked' : ''}>
+      ${esc(txt)}<span class="num">${hay ? nf(cuenta[clEstado(txt)] || 0) : ''}</span></label>`).join('');
+    el('rmcVeces').value = '';
+    el('rmcRes').textContent = 'Pulsa «Calcular» para ver cuántos son antes de subir nada.';
+    el('rmcCortos').disabled = true;
+    el('rmcCortos').innerHTML = '<i class="fas fa-phone-volume"></i> Remarcar';
+    modalRmc.classList.add('active');
+    document.body.style.overflow = 'hidden';
+  }
+  async function reciclarEstado(cerrar) {
+    const c = campanaRmc;
+    const r = modalRmc.querySelector('input[name="rmcEstado"]:checked');
+    if (!r) { showToast('Elige un estado.', 'warning'); return; }
+    const estado = Number(r.value), txt = (RMC_ESTADOS.find(x => x[0] === estado) || [0, ''])[1];
+    const veces = el('rmcVeces').value.trim();
+    if (veces && !(Number(veces) >= 1 && Number(veces) <= 50)) { showToast('Las marcaciones van de 1 a 50.', 'warning'); return; }
+    if (!confirm(`¿Reciclar los registros en «${txt}» de la campaña #${c.id} "${c.nombre}"${veces ? ` (solo los de menos de ${veces} marcaciones)` : ''}? Vuelven a marcarse.`)) return;
+    const btn = el('rmcReciclar');
+    btn.disabled = true;
+    ocupado++;
+    let listo = false;
+    try {
+      const data = await leerJson(await fetch(`/api/ivr/estaq/campanas/${c.id}/reciclar`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ estado, nro_veces: veces || null }) }));
+      showToast(data.message || (data.success ? 'Hecho' : 'No se pudo'), data.success ? (/pausada/i.test(data.message || '') ? 'warning' : 'success') : 'danger');
+      listo = !!data.success;
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      btn.disabled = false;
+      ocupado--;
+    }
+    if (listo) { cerrar(); cargar(false); }
+  }
+  const textoQuitados = q => Object.entries(q || {}).filter(([, n]) => n).map(([m, n]) => `${esc(m)}: ${nf(n)}`).join(' · ') || 'ninguno';
+  async function calcularCortos() {
+    const c = campanaRmc, btn = el('rmcCalcular');
+    btn.disabled = true;
+    el('rmcCortos').disabled = true;
+    el('rmcRes').textContent = 'Calculando (EstaQ + BigQuery)…';
+    try {
+      const data = await leerJson(await fetch(`/api/ivr/estaq/campanas/${c.id}/remarcar-cortos`));
+      if (c !== campanaRmc) return;
+      if (!data.success) { el('rmcRes').textContent = data.message || 'No se pudo calcular.'; return; }
+      cortosRmc = data;
+      el('rmcRes').innerHTML = `<b class="num">${nf(data.a_remarcar)}</b> por remarcar de ${nf(data.transferidos)} transferido(s) de ${data.segundos} s o menos.<br>
+        Quitados: ${textoQuitados(data.quitados)}.${data.sin_tiempo ? `<br>${nf(data.sin_tiempo)} transferido(s) sin tiempo hablado en BigQuery (no se remarcan).` : ''}`;
+      el('rmcCortos').disabled = !data.a_remarcar;
+      el('rmcCortos').innerHTML = `<i class="fas fa-phone-volume"></i> Remarcar ${nf(data.a_remarcar)}`;
+    } catch (err) {
+      el('rmcRes').textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  async function remarcarCortos(cerrar) {
+    const c = campanaRmc;
+    if (!cortosRmc || !cortosRmc.a_remarcar) return;
+    if (!confirm(`¿Volver a subir ${nf(cortosRmc.a_remarcar)} transferido(s) de ${cortosRmc.segundos} s o menos a la campaña #${c.id} "${c.nombre}"? Son llamadas nuevas del marcador.`)) return;
+    const btn = el('rmcCortos');
+    btn.disabled = true;
+    el('rmcCalcular').disabled = true;
+    ocupado++;
+    let listo = false;
+    try {
+      const data = await leerJson(await fetch(`/api/ivr/estaq/campanas/${c.id}/remarcar-cortos`, { method: 'POST' }));
+      showToast(data.message || (data.success ? 'Hecho' : 'No se pudo'), data.success ? 'success' : (data.enviados ? 'warning' : 'danger'));
+      listo = !!data.success;
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      el('rmcCalcular').disabled = false;
+      ocupado--;
+    }
+    cortosRmc = null;   // tras subir (o fallar a medias) hay que volver a calcular
+    el('rmcRes').textContent = 'Pulsa «Calcular» para ver cuántos quedan.';
+    btn.innerHTML = '<i class="fas fa-phone-volume"></i> Remarcar';
+    if (listo) { cerrar(); cargar(false); }
+  }
+
   /* ---------- ventana: cada acuerdo con su valor ---------- */
   // Los acuerdos salen de /api/ivr/resultados (por_campana[id].lista_acuerdos): los mismos que cuenta
   // el chip y la tarjeta (reglas del comité, valor = cuota 1, a la campaña del último contacto del
@@ -1366,6 +1514,7 @@
       return;
     }
     if (tipo === 'editar') { abrirFechas(c); return; }
+    if (tipo === 'remarcar') { abrirRemarcar(c); return; }
     if (tipo === 'cambiar') {
       if (!confirm(`Vas a cambiar los registros de la campaña #${c.id} "${c.nombre}".\n\nSe abre el formulario de cargue con la campaña elegida y "Reemplazar la base" marcado: la base actual se borra solo cuando confirmes el cargue de la nueva.\n\nPara cambiar la hora de inicio usa "Editar en EstaQ".`)) return;
       location.href = `/ivr/campanas?existente=${encodeURIComponent(c.id)}&reemplazar=1`;

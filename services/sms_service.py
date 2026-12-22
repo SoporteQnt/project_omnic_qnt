@@ -451,16 +451,25 @@ def preview_sms(rows: List[Dict], plantilla: str, limit: int = 3) -> Dict:
 COLUMNAS_NOMBRE = ("nombre cliente", "nombre_cliente", "nombre", "name")
 
 
-def numeros_control(config: Dict) -> List[Dict]:
+def numeros_control(config: Dict, config_completo: Optional[Dict] = None) -> List[Dict]:
     """
-    infobip.numeros_control de config.json: [{"telefono": "...", "nombre": "..."}].
-    Personas del equipo que reciben una copia de cada envío para verlo
-    como lo ve el cliente. Vacío = no se agrega ninguno.
+    Señuelos de SMS (Infobip y Raptor): personas del equipo que reciben una copia
+    de cada envío para verlo como lo ve el cliente. Salen de la lista general
+    "senuelos" de config.json (senuelos.py; config_completo=None la lee del
+    archivo); si no hay, de infobip.numeros_control (config = sección infobip).
+    Vacío = no se agrega ninguno. Sin repetir teléfono.
     """
-    salida = []
-    for item in (config or {}).get("numeros_control") or []:
-        telefono = limpiar_numero((item or {}).get("telefono"))
-        if telefono:
+    import senuelos
+    general = senuelos.lista_general(config_completo)
+    lista = senuelos.para_canal("sms", {"senuelos": general}) if general \
+        else ((config or {}).get("numeros_control") or [])
+    salida, vistos = [], set()
+    for item in lista:
+        if not isinstance(item, dict):
+            continue
+        telefono = limpiar_numero(item.get("telefono"))
+        if telefono and telefono not in vistos:
+            vistos.add(telefono)
             salida.append({"telefono": telefono, "nombre": str(item.get("nombre") or "").strip()})
     return salida
 
@@ -688,7 +697,8 @@ def enviar_sms_desde_filas(
                 bulk_ids=bulk_ids,
                 reenvios=set(),
                 status="PENDIENTE",
-                plantilla=plantilla
+                plantilla=plantilla,
+                flash=flash
             )
         except Exception as e:
             logger.error(f"❌ Error guardando SmsLog: {e}")
@@ -836,12 +846,15 @@ def guardar_sms_log(
     bulk_ids: List[str], 
     reenvios: set, 
     status: str, 
-    plantilla: str = ""
+    plantilla: str = "",
+    flash: bool = False
 ) -> Dict:
     """
     Guarda los SMS en SmsLog (INSERT por query job, no streaming insert), en
     partes de SMS_LOG_FILAS_POR_INSERT filas. Si una parte falla sigue con
     las demás y lo devuelve: {"total", "guardados", "errores": [...]}.
+    flash: columna flash de SmsLog (BOOL, desde el 21/12/2026; antes quedó NULL), para
+    separar después los resultados de los SMS flash de los normales (COCOM y Raptor).
     """
     from google.cloud import bigquery
 
@@ -855,7 +868,7 @@ def guardar_sms_log(
         for i in range(0, len(mensajes), SMS_LOG_FILAS_POR_INSERT):
             parte = guardar_sms_log(client, mensajes[i:i + SMS_LOG_FILAS_POR_INSERT], campaign=campaign,
                                     usuario=usuario, bulk_ids=bulk_ids, reenvios=reenvios,
-                                    status=status, plantilla=plantilla)
+                                    status=status, plantilla=plantilla, flash=flash)
             resumen["guardados"] += parte["guardados"]
             resumen["errores"] += parte["errores"]
         return resumen
@@ -864,7 +877,7 @@ def guardar_sms_log(
         INSERT INTO `{SMS_LOG_TABLE}` (
             telefono, mensaje, plantilla, consulta_sql, fecha_envio,
             resultado, bulk_id, message_id, error, campana, usuario, es_reenvio,
-            fecha_creacion, fecha_actualizacion
+            fecha_creacion, fecha_actualizacion, flash
         )
         VALUES
     """
@@ -875,7 +888,7 @@ def guardar_sms_log(
         value_rows.append(
             f"(@telefono_{i}, @mensaje_{i}, @plantilla_{i}, @consulta_sql_{i}, @fecha_envio_{i}, "
             f"@resultado_{i}, @bulk_id_{i}, @message_id_{i}, @error_{i}, @campana_{i}, @usuario_{i}, @es_reenvio_{i}, "
-            f"@fecha_creacion_{i}, @fecha_actualizacion_{i})"
+            f"@fecha_creacion_{i}, @fecha_actualizacion_{i}, @flash_{i})"
         )
         parameters.extend([
             bigquery.ScalarQueryParameter(f"telefono_{i}", "STRING", item["phone"]),
@@ -892,6 +905,7 @@ def guardar_sms_log(
             bigquery.ScalarQueryParameter(f"es_reenvio_{i}", "BOOL", item["phone"] in reenvios),
             bigquery.ScalarQueryParameter(f"fecha_creacion_{i}", "TIMESTAMP", now),
             bigquery.ScalarQueryParameter(f"fecha_actualizacion_{i}", "TIMESTAMP", now),
+            bigquery.ScalarQueryParameter(f"flash_{i}", "BOOL", bool(flash)),
         ])
 
     insert_sql += ", ".join(value_rows)

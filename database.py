@@ -913,6 +913,20 @@ class PuenteIvrEnviado(db.Model):
     __table_args__ = (db.UniqueConstraint('puente_id', 'dia', 'clave', name='uq_puente_dia_clave'),)
 
 
+class RemarcadoCorto(db.Model):
+    """Transferido de ≤ 10 s que Omnic ya volvió a subir a su campaña ese día (remarcar_marcador;
+    clave = hash de campaña + cliente + teléfono, nunca el dato). Una vez por día y campaña."""
+    __tablename__ = 'remarcados_cortos'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    campana = db.Column(db.String(20), nullable=False, index=True)
+    dia = db.Column(db.Date, nullable=False, index=True)
+    clave = db.Column(db.String(32), nullable=False)
+    usuario = db.Column(db.String(80), nullable=True)
+    momento = db.Column(db.DateTime, default=_ahora_colombia)
+    __table_args__ = (db.UniqueConstraint('campana', 'dia', 'clave', name='uq_remarcado_corto'),)
+
+
 class AgenteCampana(db.Model):
     """
     Campaña que el agente del marcador cargó en EstaQ (agente_marcador.py). Es su perímetro:

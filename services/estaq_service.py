@@ -1027,17 +1027,26 @@ def telefono_estaq(valor) -> str:
 CONTACTO_SENUELO = "SENUELO"
 
 
-def senuelos_estaq(config: dict) -> list:
+def senuelos_estaq(config: dict, operaciones=(), nombre_campana: str = "") -> list:
     """
-    Señuelos de las campañas del Marcador: [{"telefono", "nombre"}]. Los mismos de
-    mensajería (infobip.numeros_control de config.json; en copias que vienen de
-    Valoro, infobip.senuelos), salvo que estaq.senuelos traiga otros. Sin repetir
-    teléfono y solo los de 10 dígitos (EstaQ marca sin el 57).
+    Señuelos de las campañas del Marcador: [{"telefono", "nombre", "contacto"}].
+    Salen de la lista general "senuelos" de config.json (senuelos.py, la misma de
+    SMS y email): los que tienen el canal estaq y, si traen "operaciones", solo
+    cuando la campaña es de una de ellas (operaciones = las de los clientes de la
+    base; si no vienen, las palabras de nombre_campana). "contacto" = su
+    Contacto__c para Info 1 (vacío = CONTACTO_SENUELO).
+    Si no hay, de las claves viejas: estaq.senuelos, si no infobip.numeros_control
+    (en copias que vienen de Valoro, infobip.senuelos). Sin repetir teléfono y
+    solo los de 10 dígitos (EstaQ marca sin el 57).
     """
+    import senuelos
     config = config or {}
-    lista = ((config.get("estaq") or {}).get("senuelos")
-             or (config.get("infobip") or {}).get("numeros_control")
-             or (config.get("infobip") or {}).get("senuelos") or [])
+    if senuelos.hay_lista_general(config):
+        lista = senuelos.para_canal("estaq", config, operaciones, nombre_campana)
+    else:
+        lista = ((config.get("estaq") or {}).get("senuelos")
+                 or (config.get("infobip") or {}).get("numeros_control")
+                 or (config.get("infobip") or {}).get("senuelos") or [])
     salida, vistos = [], set()
     for item in lista:
         if not isinstance(item, dict):
@@ -1045,7 +1054,8 @@ def senuelos_estaq(config: dict) -> list:
         telefono = telefono_estaq(item.get("telefono"))
         if len(telefono) == 10 and telefono not in vistos:
             vistos.add(telefono)
-            salida.append({"telefono": telefono, "nombre": str(item.get("nombre") or "").strip() or "SEÑUELO"})
+            salida.append({"telefono": telefono, "nombre": str(item.get("nombre") or "").strip() or "SEÑUELO",
+                           "contacto": str(item.get("contacto") or "").strip()})
     return salida
 
 
@@ -1053,7 +1063,7 @@ def agregar_senuelos(filas: list, destinos: list, senuelos: list) -> tuple:
     """
     (filas, cuántos señuelos se agregaron): una fila al final por señuelo, con el
     consecutivo siguiente, su teléfono en "Telefono 1", su nombre en "Nombre del
-    Cliente", CONTACTO_SENUELO en Info 1 y lo demás vacío. Sin registros no se
+    Cliente", su Contacto__c (o CONTACTO_SENUELO) en Info 1 y lo demás vacío. Sin registros no se
     agrega ninguno (como en SMS) y un teléfono que ya viene en la base no se repite.
     """
     if not filas or not senuelos or "Telefono 1" not in destinos:
@@ -1067,7 +1077,7 @@ def agregar_senuelos(filas: list, destinos: list, senuelos: list) -> tuple:
         fila = [str(len(filas) + len(nuevas) + 1)]
         for destino in destinos:
             fila.append(s["telefono"] if destino == "Telefono 1" else s["nombre"] if destino == "Nombre del Cliente"
-                        else CONTACTO_SENUELO if destino == DESTINO_CONTACTO else "")
+                        else (s.get("contacto") or CONTACTO_SENUELO) if destino == DESTINO_CONTACTO else "")
         nuevas.append(fila)
     return filas + nuevas, len(nuevas)
 

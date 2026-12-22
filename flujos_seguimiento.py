@@ -440,6 +440,43 @@ RECETAS = {
         ),
     },
 }
+# Teléfonos nuevos QNT-1140 (bcrodriguez 14/12/2026): el proveedor de localización entregó teléfonos
+# nuevos (ENV-002 entregas parciales 1 y 2). Mismo flujo que Perdidos; solo cambia de dónde salen los
+# datos: los teléfonos de esos Excel que todavía no se han marcado (tabla TABLA_TELEFONOS_NUEVOS, una
+# fila por cliente con hasta 3 teléfonos nuevos). Paso 1 al teléfono nuevo 1; paso 2 a los nuevos 2 y 3.
+TABLA_TELEFONOS_NUEVOS = "capable-arbor-209819.Temporal.Omnic_Telefonos_Nuevos_QNT1140"
+CONSULTA_TELEFONOS_NUEVOS = f"""-- Teléfonos nuevos QNT-1140 (Excel ENV-002) que aún no se han marcado
+SELECT t.Contacto__c, t.Telefono_1, t.Telefono_2, t.Telefono_3
+FROM `{TABLA_TELEFONOS_NUEVOS}` t
+WHERE t.Telefono_1 IS NOT NULL
+  AND t.Contacto__c NOT IN (   -- quien ya volvió a tener contacto efectivo este mes sale
+    SELECT Contacto__c FROM `capable-arbor-209819.Campanas.Campanas_intradia`
+    WHERE DATE(Fecha_Ultimo_contacto) >= DATE_TRUNC(CURRENT_DATE('America/Bogota'), MONTH))"""
+RECETAS["telefonos_nuevos"] = {
+    **RECETAS["perdidos"],
+    "nombre": "Teléfonos nuevos (QNT-1140)", "codigo": "TELN",
+    "objetivo": "Encontrar a los no localizados y perdidos en los teléfonos nuevos del proveedor",
+    "descripcion": "Igual que Perdidos, pero con los teléfonos nuevos de los Excel QNT-1140 que no han "
+                   "tenido gestión: IVR mudo al teléfono nuevo 1; quien contesta pasa al predictivo con el "
+                   "puente; en la segunda ola los nuevos 2 y 3; las máquinas al final por debajo.",
+    "segmentos": (("NL", "No localizados", "nunca localizados, teléfonos nuevos QNT-1140"),
+                  ("PER", "Perdidos", "perdidos, teléfonos nuevos QNT-1140"),
+                  ("TOD", "No localizados y perdidos", "teléfonos nuevos QNT-1140")),
+    "fuente": "Teléfonos nuevos QNT-1140 sin gestión",
+    "consulta_por_segmento": {
+        "NL": CONSULTA_TELEFONOS_NUEVOS + "\n  AND t.localizado_historico = 'NO_LOCALIZADO'",
+        "PER": CONSULTA_TELEFONOS_NUEVOS + "\n  AND t.localizado_historico = 'PERDIDO'",
+        "TOD": CONSULTA_TELEFONOS_NUEVOS,
+    },
+}
+
+
+def _fuente_paso1(receta: dict, seg: tuple, i: int) -> dict:
+    """De dónde salen los datos del paso 1 si la receta lo trae (Teléfonos nuevos)."""
+    consultas = receta.get("consulta_por_segmento")
+    if i != 1 or not consultas:
+        return {}
+    return {"fuente": receta.get("fuente", ""), "consulta": consultas.get(seg[0], "")}
 
 
 def _hora_paso(clave: str, general: dict) -> str:
@@ -779,6 +816,7 @@ def armar_receta(clave: str, operacion: str, segmento: str, lineas, desde: date,
             "control_pct": general["control_pct"] if i == 1 else None,
             "que_hacer": p["que_hacer"].format(control=general["control_pct"], puente=general["puente_min"]),
             "ramas": [{"resultados": [r for c in cajas for r in _CAJA[c]], "destino": d} for cajas, d in p["ramas"]],
+            **_fuente_paso1(receta, seg, i),
         })
     return {"nombre": f"{NOMBRE_OPERACION[operacion]} · {receta['nombre']} {seg[1].lower()}",
             "operacion": operacion, "objetivo": receta["objetivo"], "desde": desde.isoformat(), "hasta": "",
@@ -818,6 +856,7 @@ def _armar_todas(receta: dict, seg: tuple, lineas, desde: date, ajustes: dict) -
             "que_hacer": p["que_hacer"].format(control=general["control_pct"], puente=general["puente_min"]),
             "ramas": [{"resultados": [r for c in cajas for r in _CAJA[c]], "destino": d} for cajas, d in p["ramas"]],
             "por_operacion": por_op,
+            **_fuente_paso1(receta, seg, i),
         })
     return {"nombre": f"Todas · {receta['nombre']} {seg[1].lower()}", "operacion": TODAS,
             "objetivo": receta["objetivo"], "desde": desde.isoformat(), "hasta": "",

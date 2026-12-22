@@ -2,6 +2,7 @@
   "secret_key": "",
   "usuario_admin_clave": "",
   "tema_temporada": "auto",
+  "senuelos": [],
   "general_parameters": {
     "campaign_check_interval_seconds": 60,
     "console_message_interval_seconds": 60,
@@ -26,12 +27,14 @@
     "from_alias": "QNT",
     "nombre_cuenta": "QNT",
     "cuentas_gastos": [{"nombre": "Valoro", "api_key": ""}],
-    "max_workers": 5,
-    "senuelos": []
+    "max_workers": 5
   },
   "canales_estaq": {
     "activo": false,
     "umbral": 430
+  },
+  "reciclaje_auto": {
+    "activo": false
   },
   "bitacora_sheets": {
     "activo": false,
@@ -68,7 +71,8 @@
     "cc": [],
     "dias": [0, 1, 2, 3, 4, 5, 6],
     "hora": 7,
-    "hora_limite": 11,
+    "hora_limite": 19,
+    "minuto": 15,
     "usuario": "",
     "clave_app": ""
   },
@@ -373,7 +377,6 @@
     "usuario": "",
     "clave": "",
     "codigo_2fa": "",
-    "senuelos": [],
     "api": {
       "base_url": "https://estaqueue.udpsa.com",
       "cliente": "",
@@ -447,5 +450,33 @@
   },
   "campanas_destacadas": {
     "activo": false
+  },
+  "recaudo_rebancarizacion": {
+    "activo": false,
+    "para": [],
+    "cc": [],
+    "dias": [0, 1, 2, 3, 4, 5, 6],
+    "hora": 7,
+    "minuto": 30,
+    "hora_limite": 12,
+    "usuario": "",
+    "clave_app": ""
+  },
+  "seguimiento_diario": {
+    "activo": false,
+    "para": [],
+    "cc": [],
+    "dias": [0, 1, 2, 3, 4, 5],
+    "hora": 7,
+    "minuto": 30,
+    "hora_limite": 12,
+    "usuario": "",
+    "clave_app": ""
+  },
+  "google_chat": {
+    "activo": false,
+    "espacios": {
+      "tmo": ""
+    }
   }
 }

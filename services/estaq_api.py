@@ -388,3 +388,37 @@ def agregar_registros(idcamp: str, data: list, config: dict = None) -> dict:
     texto = (r.text or "").strip()[:1000]
     logger.info("EstaQ API: campaña %s, %s registros → HTTP %s: %s", idcamp, len(data), r.status_code, texto[:200])
     return {"status": r.status_code, "texto": texto}
+
+
+def reciclar(idcamp, estado: int, nro_veces: int = None, config: dict = None) -> int:
+    """
+    Vuelve a «No Marcado» (status 0) los registros de la campaña que están en ese estado
+    (Solati_MarcadorReciclar; bcrodriguez 17/12/2026: remarcar los «Contestada sin Procesar» que
+    quedan). nro_veces: solo los que llevan menos marcaciones que eso. Devuelve registros_afectados.
+    No reintenta (salvo el 429 de _post): reciclar dos veces sí devolvería a la cola lo que ya se
+    volvió a marcar. Lanza EstaqApiError si EstaQ no confirma.
+    """
+    cfg = config or get_api_config()
+    cid = re.sub(r"\D", "", str(idcamp or ""))
+    if not cfg.get("cliente") or not cfg.get("token"):
+        raise EstaqApiError("Falta la API de EstaQ en config.json (estaq → api → cliente y token).")
+    if not cid:
+        raise EstaqApiError("Falta el ID de la campaña.")
+    params = {"idcamp": cid, "estaqueue": 1, "estado": int(estado)}
+    if nro_veces:
+        params["nroVeces"] = int(nro_veces)
+    try:
+        r = _post(f"{cfg['base_url']}/Solati_MarcadorReciclar.php", params, cfg,
+                  headers={"Accept": "application/json"}, timeout=TIMEOUT)
+    except requests.RequestException as exc:
+        raise EstaqApiError(f"No se pudo llamar a la API de EstaQ: {type(exc).__name__}") from None
+    try:
+        datos = r.json()
+    except ValueError:
+        raise EstaqApiError(f"La API de EstaQ respondió HTTP {r.status_code} sin JSON al reciclar.") from None
+    logger.info("EstaQ API: reciclar campaña %s estado %s → HTTP %s: %s", cid, estado, r.status_code,
+                str(datos)[:200])
+    if not 200 <= r.status_code < 300 or not isinstance(datos, dict) or str(datos.get("status")) != "1":
+        msg = datos.get("msg") if isinstance(datos, dict) else None
+        raise EstaqApiError(f"EstaQ no recicló la campaña #{cid}: {msg or f'HTTP {r.status_code}'}")
+    return _entero(datos.get("registros_afectados")) or 0

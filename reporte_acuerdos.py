@@ -14,9 +14,10 @@ de ayer) y enviarla por correo a las 7:00.
   «Datos» = la consulta completa del mes con la cuota ya corregida (origen de la tabla).
 - El cuerpo del correo trae la misma tabla (operador, acuerdos, suma de la cuota inicial).
 
-Job reporte_acuerdos en app.py: revisa cada 10 min y envía desde la hora configurada (7:00) hasta
-hora_limite si hoy aún no salió, así sale aunque Omnic se prenda después de las 7; máximo
-INTENTOS_DIA intentos por día (estado en cache/reporte_acuerdos/estado.json). Solo corre donde
+Job reporte_acuerdos en app.py (cambio 14/12/2026): cada hora a las y «minuto» (15) desde «hora»
+(7:15) hasta la última antes de hora_limite (18:15). El de las 7:15 trae el cierre de AYER; los
+demás, los acuerdos de HOY hasta esa hora (corte). Revisa cada 10 min: cada turno sale una vez
+dentro de su hora; máximo INTENTOS_DIA intentos por turno (estado en cache/reporte_acuerdos/estado.json). Solo corre donde
 config.json tiene "reporte_acuerdos" con activo = true; nunca en la copia de prueba. Solo lee
 BigQuery (~0,5 GB por corrida: la consulta filtra por la partición del mes).
 
@@ -49,6 +50,7 @@ COL_CUOTA = "Vr_Cuota_Inicial"
 COL_TOTAL = "Vr_Total_Acuerdo__c"
 COLS_PESOS = ("Capital", "Vr_Total_Acuerdo__c", "Vr_Cuota_Inicial", "Vr_Cuota_Mensual__c", "Recaudo")
 SIN_OPERADOR = "(en blanco)"   # lo que muestra Excel para el operador vacío
+OPERADORES_EXCLUIDOS = {"QNT_INSOLVENCIA"}   # no van en el reporte (bcrodriguez 17/12/2026)
 TITULO_CUENTA = f"Cuenta de {COL_CUOTA}"
 TITULO_SUMA = f"Suma de {COL_CUOTA}"
 
@@ -66,7 +68,8 @@ def leer_config(config: dict) -> dict:
     r["cc"] = [x.strip() for x in r.get("cc") or [] if str(x).strip()]
     r["dias"] = r.get("dias") if r.get("dias") is not None else [0, 1, 2, 3, 4, 5, 6]
     r["hora"] = int(r.get("hora") if r.get("hora") is not None else 7)
-    r["hora_limite"] = int(r.get("hora_limite") if r.get("hora_limite") is not None else 11)
+    r["hora_limite"] = int(r.get("hora_limite") if r.get("hora_limite") is not None else 19)
+    r["minuto"] = int(r.get("minuto") if r.get("minuto") is not None else 15)
     r["usuario"] = (r.get("usuario") or g.get("usuario") or "").strip()
     r["clave_app"] = (r.get("clave_app") or g.get("clave_app") or "").replace(" ", "")
     return r
@@ -90,13 +93,19 @@ def guardar_estado(estado: dict, ruta: str = ESTADO) -> None:
         json.dump(estado, f, ensure_ascii=False, indent=1)
 
 
+def turno(ahora: datetime) -> str:
+    """El turno horario del envío: «AAAA-MM-DD HH»."""
+    return ahora.strftime("%Y-%m-%d %H")
+
+
 def toca_ahora(cfg: dict, ahora: datetime, estado: dict) -> bool:
-    """Activo, día permitido, entre hora y hora_limite, y hoy aún no salió ni se agotaron los intentos."""
+    """Activo, día permitido, hora entre hora y hora_limite, ya pasó el minuto, y este turno aún
+    no salió ni se agotaron sus intentos."""
     if not cfg["activo"] or ahora.weekday() not in cfg["dias"]:
         return False
-    if not (cfg["hora"] <= ahora.hour < cfg["hora_limite"]):
+    if not (cfg["hora"] <= ahora.hour < cfg["hora_limite"]) or ahora.minute < cfg["minuto"]:
         return False
-    if estado.get("dia") == ahora.date().isoformat():
+    if estado.get("turno") == turno(ahora):
         return not estado.get("enviado") and int(estado.get("intentos") or 0) < INTENTOS_DIA
     return True
 
@@ -109,7 +118,16 @@ def consultar(client, dia: date) -> pd.DataFrame:
     with open(CONSULTA, encoding="utf-8") as f:
         sql = f.read()
     cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("dia", "DATE", dia)])
-    return client.query(sql, job_config=cfg).to_dataframe(create_bqstorage_client=False)
+    df = client.query(sql, job_config=cfg).to_dataframe(create_bqstorage_client=False)
+    return quitar_excluidos(df)
+
+
+def quitar_excluidos(df: pd.DataFrame) -> pd.DataFrame:
+    """Quita los operadores que no van en el reporte (correo, resumen del mes y Excel)."""
+    if COL_OPERADOR not in df.columns:
+        return df
+    op = df[COL_OPERADOR].astype("string").str.strip().str.upper()
+    return df[~op.isin(OPERADORES_EXCLUIDOS).fillna(False)].reset_index(drop=True)
 
 
 def corregir_cuota_inicial(df: pd.DataFrame) -> pd.Series:
@@ -160,7 +178,8 @@ def resumen_correo(df: pd.DataFrame, dia: date) -> list:
     return filas
 
 
-def calcular(client, dia: date) -> dict:
+def calcular(client, dia: date, corte: str = None) -> dict:
+    """corte = «HH:MM» cuando `dia` es hoy (día en curso, parcial)."""
     df = consultar(client, dia)
     cambiadas = corregir_cuota_inicial(df)
     hoy = del_dia(df, dia)
@@ -169,7 +188,7 @@ def calcular(client, dia: date) -> dict:
     otros_dias = fechas[(fechas < dia.isoformat())]
     correo = resumen_correo(df, dia)
     return {
-        "dia": dia, "df": df, "filas": filas, "filas_correo": correo,
+        "dia": dia, "corte": corte, "df": df, "filas": filas, "filas_correo": correo,
         "total_acuerdos": sum(f["acuerdos"] for f in filas),
         "total_cuota": sum(f["cuota"] for f in filas),
         "mes_acuerdos": sum(f["acuerdos_mes"] for f in correo),
@@ -351,8 +370,14 @@ def _fecha_larga(dia: date) -> str:
     return f"{DIAS_SEMANA[dia.weekday()]} {dia.strftime('%d/%m/%Y')}"
 
 
+def _titulo(d: dict) -> str:
+    if d.get("corte"):
+        return f"Acuerdos de hoy {_fecha_larga(d['dia'])} hasta las {d['corte']} por operador"
+    return f"Acuerdos del {_fecha_larga(d['dia'])} por operador"
+
+
 def asunto(d: dict) -> str:
-    base = f"Acuerdos del {_fecha_larga(d['dia'])} por operador"
+    base = _titulo(d)
     if not d["filas"]:
         return f"{base}: no hubo acuerdos"
     return f"{base}: {_acuerdos(d['total_acuerdos'])} · {_pesos(d['total_cuota'])} de cuota inicial"
@@ -368,7 +393,7 @@ def _nota_cuota(d: dict) -> str:
 def _comparacion(d: dict) -> str:
     """«34 % más que el promedio de los demás días del mes con acuerdos (48)»; vacío el día 1."""
     prom = d.get("promedio_otros_dias")
-    if not prom or not d["filas"]:
+    if d.get("corte") or not prom or not d["filas"]:
         return ""
     dif = d["total_acuerdos"] / prom - 1
     if abs(dif) < 0.05:
@@ -386,7 +411,8 @@ def _lineas_resumen(d: dict) -> list:
             ayer += f"; {_comparacion(d)}"
     else:
         ayer = "no hubo acuerdos"
-    lineas = [f"El {_fecha_larga(d['dia'])}: {ayer}."]
+    cuando = f"Hoy {_fecha_larga(d['dia'])} hasta las {d['corte']}" if d.get("corte") else f"El {_fecha_larga(d['dia'])}"
+    lineas = [f"{cuando}: {ayer}."]
     if d["mes_acuerdos"]:
         lineas.append(f"En {mes} hasta ese día: {_acuerdos(d['mes_acuerdos'])} · "
                       f"{_pesos(d['mes_cuota'])} de cuota inicial.")
@@ -434,7 +460,7 @@ def documento_html(d: dict) -> str:
     resumen = "".join(f"<div>{escape(x)}</div>" for x in _lineas_resumen(d))
     nota = f"<div style='color:#5b6577;margin-top:8px'>{escape(_nota_cuota(d))}</div>" if _nota_cuota(d) else ""
     return f"""<!DOCTYPE html><html><body style="font-family:Segoe UI,Arial,sans-serif;color:#1d2433;font-size:13px">
-<div style="font-size:16px;font-weight:700">Acuerdos del {escape(_fecha_larga(d['dia']))} por operador</div>
+<div style="font-size:16px;font-weight:700">{escape(_titulo(d))}</div>
 <div style="margin:4px 0 12px">{resumen}</div>
 {tabla}
 {nota}
@@ -445,7 +471,7 @@ reemplaza por el valor total del acuerdo. Generado por Omnic el {escape(d['gener
 </body></html>"""
 
 
-def enviar(client, cfg: dict, dia: date, sufijo_asunto: str = "", para: list = None) -> dict:
+def enviar(client, cfg: dict, dia: date, sufijo_asunto: str = "", para: list = None, corte: str = None) -> dict:
     """Calcula, arma el Excel y lo envía. `para` reemplaza a cfg["para"] (pruebas). Lanza
     ValueError si falta la cuenta de Gmail o los destinatarios."""
     import informe_marcador as im
@@ -454,7 +480,7 @@ def enviar(client, cfg: dict, dia: date, sufijo_asunto: str = "", para: list = N
         raise ValueError("Falta usuario/clave_app de Gmail en config.json (reporte_acuerdos o gmail)")
     if not destino:
         raise ValueError("Sin destinatarios (reporte_acuerdos.para en config.json)")
-    d = calcular(client, dia)
+    d = calcular(client, dia, corte)
     excel = armar_excel(d)
     cco = [] if para is not None else cfg["cc"]
     msg_para = destino + cco   # _enviar no tiene CC: van en Para con los demás
@@ -471,18 +497,21 @@ def corrida_programada(obtener_cliente, config: dict, ahora: datetime, ruta_esta
     estado = leer_estado(ruta_estado)
     if not toca_ahora(cfg, ahora, estado):
         return None
-    hoy = ahora.date().isoformat()
-    if estado.get("dia") != hoy:
-        estado = {"dia": hoy, "enviado": False, "intentos": 0}
+    t = turno(ahora)
+    if estado.get("turno") != t:
+        estado = {"turno": t, "dia": ahora.date().isoformat(), "enviado": False, "intentos": 0}
     estado["intentos"] = int(estado.get("intentos") or 0) + 1
     guardar_estado(estado, ruta_estado)
     try:
-        hecho = enviar(obtener_cliente(), cfg, dia_del_reporte(ahora.date()))
+        if ahora.hour == cfg["hora"]:   # el primero del día: cierre de ayer
+            hecho = enviar(obtener_cliente(), cfg, dia_del_reporte(ahora.date()))
+        else:                            # los demás: hoy hasta esta hora
+            hecho = enviar(obtener_cliente(), cfg, ahora.date(), corte=ahora.strftime("%H:%M"))
     except Exception as e:
         estado["ultimo_error"] = str(e)[:300]
         guardar_estado(estado, ruta_estado)
         raise
-    # "dia" del estado = el día del ENVÍO (lo que mira toca_ahora); el del reporte va aparte.
+    # "turno" del estado = la hora del ENVÍO (lo que mira toca_ahora); el día del reporte va aparte.
     estado.update(enviado=True, hora=ahora.strftime("%H:%M:%S"), ultimo_error=None,
                   dia_reporte=hecho["dia"], acuerdos=hecho["acuerdos"], cuota=hecho["cuota"],
                   destinatarios=hecho["destinatarios"])
@@ -522,7 +551,7 @@ def _main(argv=None) -> int:
         ahora = datetime.now(TZ)
         if dia == dia_del_reporte(ahora.date()):
             # El de hoy ya salió a mano: el job de Omnic no lo repite (misma marca que corrida_programada).
-            guardar_estado({"dia": ahora.date().isoformat(), "enviado": True, "intentos": 1, "manual": True,
+            guardar_estado({"turno": turno(ahora), "dia": ahora.date().isoformat(), "enviado": True, "intentos": 1, "manual": True,
                             "hora": ahora.strftime("%H:%M:%S"), "dia_reporte": hecho["dia"],
                             "acuerdos": hecho["acuerdos"], "cuota": hecho["cuota"],
                             "destinatarios": hecho["destinatarios"]})

@@ -40,6 +40,57 @@ WEB = "('PAGINA WEB','FACEBOOK','INSTAGRAM')"
 # Catálogo: clave -> archivo, palabras clave, definición en español, orden de la base. Una entrada nueva = un .sql + una línea aquí
 # + una fila en README.md.
 CATALOGO = {
+    "contacto_am": {
+        "archivo": "contacto_am.sql", "titulo": "Contacto_AM",
+        "palabras": ("contacto am", "franja am", "contacto de la mañana", "contacto de la manana", "contacto_am"),
+        "definicion": "contacto efectivo por llamada en la mañana 07:00–11:59 entre @desde y @hasta, sin acuerdo no anulado ni pago "
+                      "desde @desde; teléfono = último contacto en la mañana que se pueda marcar (sin tutela, lista negra, "
+                      "equivocado, desconectado, ajeno ni fuera de familia)",
+        "orden": [("Dias_contacto_am", False), ("Fecha_ultimo_contacto_am", False)],
+        "telefono": "propio",
+        "decidido": "18/12/2026",
+    },
+    "escainet": {
+        "archivo": "escainet.sql", "titulo": "Escainet",
+        "palabras": ("escainet", "ultima semana y negociacion", "última semana y negociación"),
+        "definicion": "contacto efectivo en la última semana (últimos 8 días) de alguno de los 6 meses anteriores, intercalado 1 a 1 "
+                      "con gestión «Otras Prioridades - Negociación» desde @desde; sin acuerdo no anulado ni pago desde @desde",
+        "orden": [("Orden_intercalado", True)],
+        "decidido": "16/12/2026",
+    },
+    "inbound_sin_acuerdo": {
+        "archivo": "inbound_sin_acuerdo.sql", "titulo": "Inbound_sin_acuerdo",
+        "palabras": ("inbound", "llamaron", "inbound sin acuerdo", "llamadas entrantes"),
+        "definicion": "llamada entrante (inbound_qnt) entre @desde y @hasta sin acuerdo no anulado ni pago desde @desde",
+        "orden": [("Fecha_llamada", False)],
+        "decidido": "16/12/2026",
+    },
+    "contacto_ventana": {
+        "archivo": "contacto_ventana.sql", "titulo": "Contacto_ventana",
+        "palabras": ("contacto del", "todo el contacto", "contacto entre", "contacto sin acuerdo", "contacto ventana"),
+        "definicion": "gestión CLIENTE CONTACTADO (cualquier canal con teléfono) entre @desde y @hasta, sin contacto después de "
+                      "@hasta, sin acuerdo no anulado ni pago este mes; hora del último contacto en la ventana",
+        "orden": [("Fecha_ultimo_contacto", False)],
+        "decidido": "17/12/2026",
+    },
+    "contacto_franja_pm": {
+        "archivo": "contacto_franja_pm.sql", "titulo": "Contacto_franja_PM",
+        "palabras": ("contacto franja pm", "contacto pm de 4 a 6", "contacto de 4 a 6", "franja pm 16 18", "contacto_franja_pm"),
+        "definicion": "contacto efectivo por llamada entre @desde y @hasta de 16:00 a 17:59; sin acuerdo no anulado ni pago desde "
+                      "@desde; teléfono y hora = último contacto PM que se pueda marcar",
+        "orden": [("Dias_con_contacto_pm", False), ("Fecha_contacto_pm", False)],
+        "telefono": "propio",
+        "decidido": "17/12/2026",
+    },
+    "contacto_franja_11": {
+        "archivo": "contacto_franja_11.sql", "titulo": "Contacto_franja_11_12",
+        "palabras": ("franja 11 a 12", "contacto de 11 a 12", "franja 10:30 a 12", "contacto de 10:30 a 12", "contacto_franja_11"),
+        "definicion": "contacto efectivo por llamada entre @desde y @hasta de 11:00 a 11:59; sin acuerdo no anulado ni pago desde "
+                      "@desde; teléfono y hora = último contacto en la franja que se pueda marcar",
+        "orden": [("Dias_con_contacto_franja", False), ("Fecha_contacto_franja", False)],
+        "telefono": "propio",
+        "decidido": "18/12/2026",
+    },
     "caidos": {
         "archivo": "caidos.sql", "titulo": "Caidos",
         "palabras": ("caidos", "caídos", "acuerdos caidos", "acuerdos caídos", "incumplidos"),
@@ -114,6 +165,25 @@ CATALOGO = {
         "orden": [("Fecha_llamada", False)],
         "decidido": "11/12/2026",
     },
+    "otras_prioridades_6m": {
+        "archivo": "otras_prioridades_6m.sql", "titulo": "OP_ultimos_meses",
+        "palabras": ("otras prioridades de los ultimos meses", "otras prioridades ultimos 6 meses", "otras_prioridades_6m"),
+        "definicion": "«Otras prioridades» como mejor gestión del mes en algún mes desde el de @desde (cierres mensuales + mes en curso); "
+                      "salen acuerdo o pago de este mes (@desde = 1.º del primer mes de la ventana)",
+        "orden": [("Mes_ultima_OP", False), ("Fecha_ultimo_contacto", False)],
+        "decidido": "15/12/2026",
+    },
+    "op_telefono_observacion": {
+        "archivo": "op_telefono_observacion.sql", "titulo": "OP_tel_observacion",
+        "palabras": ("otras prioridades telefono de la observacion", "otras prioridades teléfono de la observación",
+                     "op con telefono de la observacion", "telefono de la observacion", "teléfono de la observación"),
+        "definicion": "gestión «Otras prioridades» desde @desde (cualquier canal); teléfono = el escrito en la observación de su "
+                      "OP más reciente que lo tenga (sin tutela, lista negra ni bloqueados), con la fecha de esa OP; "
+                      "sin acuerdo ni pago este mes",
+        "orden": [("Fecha_prioridad", False)],
+        "telefono": "propio",
+        "decidido": "17/12/2026",
+    },
     "nuevos_localizados_u_op": {
         "archivo": "nuevos_localizados_u_op.sql", "titulo": "Nuevos_loc_u_OP",
         "palabras": ("nuevos localizados u otras prioridades", "nuevos localizados o otras prioridades",
@@ -123,6 +193,30 @@ CATALOGO = {
                       "pagaron desde @desde (@desde = hoy − 90 días)",
         "orden": [("Fecha_ultimo_contacto", False)],
         "decidido": "02/12/2026",
+    },
+    "carteras_saldo": {
+        "archivo": "carteras_saldo.sql", "titulo": "Carteras_saldo",
+        "palabras": ("carteras por saldo", "carteras con contacto localizado y perdido", "carteras_saldo"),
+        "definicion": "Entidad_principal en ITAU2, BBVA, BANCO DE BOGOTA5/6/7, BANCOLOMBIA3P1/P2, BANCOLOMBIA con saldo capital > 10 M "
+                      "y contacto desde @desde, LOCALIZADO o PERDIDO hoy; sin acuerdo no anulado ni pago desde @desde",
+        "orden": [("Orden_grupo", True), ("Saldo_capital", False)],
+        "decidido": "21/12/2026",
+    },
+    "perdidos_saldo": {
+        "archivo": "perdidos_saldo.sql", "titulo": "Perdidos_saldo",
+        "palabras": ("perdidos por saldo", "perdidos de mayor saldo", "saldos mayores de perdidos", "perdidos_saldo"),
+        "definicion": "estado de contacto de hoy = PERDIDO, sin acuerdo no anulado ni pago desde @desde; orden por saldo capital "
+                      "de mayor a menor (con --limite N, los N de mayor saldo)",
+        "orden": [("Saldo_capital", False)],
+        "decidido": "21/12/2026",
+    },
+    "sin_contacto_mes": {
+        "archivo": "sin_contacto_mes.sql", "titulo": "Sin_contacto_mes",
+        "palabras": ("sin contacto este mes", "sin contacto en el mes", "todo sin contacto", "sin_contacto_mes"),
+        "definicion": "todo cliente del intradía cuyo último contacto efectivo es antes del 1.º del mes en curso o que nunca "
+                      "tuvo contacto; salen los que firmaron acuerdo o pagaron desde @desde (@desde = 1.º del mes)",
+        "orden": [("Fecha_ultimo_contacto", False)],
+        "decidido": "16/12/2026",
     },
     "nuevos_localizados_sin_contacto_mes": {
         "archivo": "nuevos_localizados_sin_contacto_mes.sql", "titulo": "Nuevos_loc_sin_contacto_mes",
@@ -182,6 +276,16 @@ CATALOGO = {
         "orden": [("Fecha_ultimo_contacto_tarde", False)],
         "telefono": "propio",   # la entrada trae su columna Telefono (no se usa la estrategia de Esteban)
         "decidido": "07/12/2026",
+    },
+    "pm_mismo_corte": {
+        "archivo": "pm_mismo_corte.sql", "titulo": "PM_mismo_corte",
+        "palabras": ("pm mismo corte", "franja pm a corte del mismo dia", "franja pm a corte del mismo día", "pm_mismo_corte"),
+        "definicion": "contacto efectivo por llamada en la tarde 12:00–17:59 del día 1 al día de @hasta en el mes anterior o "
+                      "en el de antes, sin contacto desde @desde, sin acuerdo ni pago desde @desde; teléfono = último contacto en la tarde "
+                      "que se pueda marcar (sin tutela, lista negra, equivocado, desconectado, ajeno ni fuera de familia)",
+        "orden": [("Dias_tarde_mes_anterior", False), ("Dias_tarde_mes_antes", False)],
+        "telefono": "propio",
+        "decidido": "15/12/2026",
     },
 }
 

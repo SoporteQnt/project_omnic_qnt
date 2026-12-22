@@ -81,7 +81,8 @@ CAMPANAS = {
               "canales": ("Predictivo", "Audio", "SMS"), "tel": ("uc", "h1", "t1", "t2", "t3", "t4", "t5", "h2", "h3")},
     "contacto": {"nombre": "Contacto", "kpi": "contacto efectivo del mes", "etapa": None,   # sin_contacto o perdidos
                  "quienes": "localizados sin contacto este mes y todos los perdidos",
-                 "canales": ("Predictivo", "Audio", "SMS"), "tel": ("h1", "uc", "t1", "t2", "t3", "t4", "t5", "h2", "h3", "lc")},
+                 # Doble vía también (bcrodriguez 19/12/2026: perdidos de satélites y jurídico por doble vía)
+                 "canales": ("Predictivo", "Audio", "Doble vía", "SMS"), "tel": ("h1", "uc", "t1", "t2", "t3", "t4", "t5", "h2", "h3", "lc")},
     "localizacion": {"nombre": "Localización", "kpi": "nuevo localizado", "etapa": "localizacion",
                      "quienes": "nunca contactados (NO_LOCALIZADO)",
                      "canales": ("Audio", "Predictivo"), "tel": ("lc", "h1", "t1", "t2", "t3", "t4", "t5", "h2", "h3")},

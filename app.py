@@ -10173,8 +10173,8 @@ scheduler.add_job(
 
 # ─── Reporte diario de acuerdos de ayer por operador (reporte_acuerdos.py, bcrodriguez 10/12/2026) ──
 # La consulta de acuerdos del área → Excel con tabla dinámica (operador × cuenta y suma de la cuota
-# inicial, filtro = ayer) → correo a las 7:00. Revisa cada 10 min y envía desde "hora" hasta
-# "hora_limite" si hoy aún no salió (máx. 3 intentos por día). Solo donde config.json tiene
+# inicial) → correo cada hora a las y 15, 7:15–18:15 (7:15 = cierre de ayer; las demás = hoy hasta
+# esa hora; cambio 14/12/2026). Revisa cada 10 min (máx. 3 intentos por turno). Solo donde config.json tiene
 # "reporte_acuerdos" con activo = true (se lee en cada corrida); nunca en la copia de prueba.
 def reporte_acuerdos_programado():
     from modo_prueba import es_copia_prueba
@@ -10194,6 +10194,65 @@ scheduler.add_job(
     reporte_acuerdos_programado,
     trigger=CronTrigger(minute="*/10", timezone=COLOMBIA_TZ),
     id="reporte_acuerdos",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=300,
+)
+
+
+# ─── Recaudo diario membresía (Rebancarización) y GACS (recaudo_rebancarizacion.py, bcrodriguez 14/12/2026) ──
+# Cierre de ayer a las 7:30: consolidado mensual del año arriba y día a día del mes abajo. Revisa cada
+# 10 min (una vez al día, máx. 3 intentos). Solo donde config.json tiene "recaudo_rebancarizacion"
+# con activo = true; nunca en la copia de prueba.
+def recaudo_rebancarizacion_programado():
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import recaudo_rebancarizacion as _rr
+    if es_copia_prueba():
+        return
+    try:
+        msg = _rr.corrida_programada(get_bigquery_client, _be.load_config(), datetime.now(COLOMBIA_TZ))
+        if msg:
+            log_task(msg)
+    except Exception as e:
+        logger.exception(f"Recaudo membresía y GACS: no salió el correo: {e}")
+
+
+scheduler.add_job(
+    recaudo_rebancarizacion_programado,
+    trigger=CronTrigger(minute="*/10", timezone=COLOMBIA_TZ),
+    id="recaudo_rebancarizacion",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=300,
+)
+
+
+# ─── Seguimiento diario QNT (seguimiento_diario.py, bcrodriguez 21/12/2026) ──
+# 7:30 lunes a sábado hábiles: Gacs/Programa e indicadores del mes contra el mes anterior y el
+# mejor mes, con los mismos días hábiles faltantes para el cierre. Revisa cada 10 min (una vez al
+# día, máx. 3 intentos). Solo donde config.json tiene "seguimiento_diario" con activo = true;
+# nunca en la copia de prueba.
+def seguimiento_diario_programado():
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import seguimiento_diario as _sd
+    if es_copia_prueba():
+        return
+    try:
+        msg = _sd.corrida_programada(get_bigquery_client, _be.load_config(), datetime.now(COLOMBIA_TZ))
+        if msg:
+            log_task(msg)
+    except Exception as e:
+        logger.exception(f"Seguimiento diario QNT: no salió el correo: {e}")
+
+
+scheduler.add_job(
+    seguimiento_diario_programado,
+    trigger=CronTrigger(minute="*/10", timezone=COLOMBIA_TZ),
+    id="seguimiento_diario",
     replace_existing=True,
     max_instances=1,
     coalesce=True,
@@ -10575,14 +10634,22 @@ def estaq_agentes_hoy_programado():
     """Cada 2 min (lun-sáb, 6-20 h) relee el informe "Hora de Conexion y
     Desconexion" de hoy en EstaQ (solo lectura, ~10 s) para Performance ›
     Agentes: conectados, llamadas de salida, chats, ocupación y tiempos. En el
-    segundo 25 para no chocar con los avisos (segundo 0); si EstaQ está en uso
-    se salta el turno (estaq_agentes.actualizar_hoy)."""
+    segundo 25 para no chocar con los avisos (segundo 0). Si EstaQ está en uso
+    espera hasta 45 s a que se desocupe (nunca corta una carga, la espera): sin
+    espera, Canales en vivo (cada 60 s desde el arranque, con la sesión ~10 s)
+    caía justo en el segundo 25 y el informe se quedó en las 11:58 toda la tarde
+    del 21/12/2026. Si aun así lleva más de 10 min sin leerse, lo avisa en el log."""
     from modo_prueba import es_copia_prueba
     import estaq_agentes as _ea
     if es_copia_prueba():
         return
+    hoy = datetime.now(COLOMBIA_TZ).date()
     try:
-        _ea.actualizar_hoy(datetime.now(COLOMBIA_TZ).date(), log=logger.info)
+        if _ea.actualizar_hoy(hoy, log=logger.info, espera=45):
+            return
+        leido = str((_ea.guardado(hoy.isoformat()) or {}).get("leido") or "")
+        if not leido or datetime.now(COLOMBIA_TZ).replace(tzinfo=None) - datetime.fromisoformat(leido) > timedelta(minutes=10):
+            logger.warning(f"Agentes: EstaQ ocupado 45 s, el informe de hoy no se relee desde {leido[11:16] or 'el inicio del día'}")
     except Exception as e:
         logger.warning(f"Agentes: no se pudo leer el informe de hoy de EstaQ: {e}")
 
@@ -12622,7 +12689,7 @@ def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
             nombre, campana_id, lineas = plan["partes"][0]["nombre"], "", op["lineas_inicio"]
             if not sim:
                 campos = _am.horario_operacion(preparar_campos_tipo("predictivo", _am.campos_predictivo(nombre, hoy, op), {}), op)
-                filas_e, senuelos = _ivr_con_senuelos(filas_e, destinos)
+                filas_e, senuelos = _ivr_con_senuelos(filas_e, destinos, campos.get("Nombre"), registros)
                 try:
                     campana_id, nombre = _ivr_crear_campana_estaq(estaq, campos, {})
                     cargue = estaq.subir_registros(campana_id, filas_e, destinos)
@@ -14273,14 +14340,30 @@ def _ivr_voces_con_variables(voces):
     return any(voz_ivr.variables(cfg["texto"]) for cfg in voces.values())
 
 
-def _ivr_con_senuelos(filas, destinos):
+def _ivr_operaciones_base(registros):
+    """Operaciones (DIGITAL, RBK, RECAUDO…) de los clientes de una base: la elegida para
+    cada Excel o la de Operado_Por__c. Vacío si la base no la trae."""
+    import informe_marcador as _imo
+    from ivr_validacion import COLUMNA_OPERACION_ARCHIVO, columna_operador
+    if not registros:
+        return set()
+    if COLUMNA_OPERACION_ARCHIVO in registros[0]:
+        return {r.get(COLUMNA_OPERACION_ARCHIVO) for r in registros if r.get(COLUMNA_OPERACION_ARCHIVO)}
+    col = columna_operador(registros[0].keys())
+    return {_imo.operacion(str(r.get(col) or "")) for r in registros if str(r.get(col) or "").strip()} if col else set()
+
+
+def _ivr_con_senuelos(filas, destinos, nombre="", registros=None, operaciones=None):
     """
     (filas, cuántos señuelos): agrega a la base de una campaña que se monta los
-    señuelos de mensajería (estaq_service.senuelos_estaq; config.json se lee en
-    cada cargue, así un cambio de señuelos no necesita reiniciar).
+    señuelos (estaq_service.senuelos_estaq; config.json se lee en cada cargue, así
+    un cambio de señuelos no necesita reiniciar). Los señuelos con "operaciones"
+    solo van si la campaña es de una de ellas: operaciones dadas, si no las de los
+    clientes de registros, y si la base no las trae, el nombre de la campaña.
     """
     from services.estaq_service import agregar_senuelos, senuelos_estaq
-    return agregar_senuelos(filas, destinos, senuelos_estaq(load_config()))
+    ops = set(operaciones or ()) or _ivr_operaciones_base(registros)
+    return agregar_senuelos(filas, destinos, senuelos_estaq(load_config(), ops, nombre or ""))
 
 
 def _ivr_campana_sin_cargues(campana_id):
@@ -14695,7 +14778,8 @@ def ivr_cargar():
             else:
                 for g in grupos:
                     g["filas"], g["destinos"] = construir_filas_estaq(g["registros"], mapeo, exigir_contacto=not archivo)
-                    g["filas"], g["senuelos"] = _ivr_con_senuelos(g["filas"], g["destinos"])  # cada campaña nueva
+                    g["filas"], g["senuelos"] = _ivr_con_senuelos(g["filas"], g["destinos"], campos.get("Nombre"),
+                                                                  g["registros"])  # cada campaña nueva
                 return _ivr_cargar_grupos_voz(grupos, tipo_marcado, campos, audios, voces, query, v, usuario)
     except ErrorTutelas as exc:
         return jsonify({"success": False, "message": f"Cargue cancelado: no se pudo cargar la lista negra de tutelas ({exc})."}), 500
@@ -14714,7 +14798,7 @@ def ivr_cargar():
     # una creada sin registros. Sumar registros a una campaña ya cargada no los repite.
     senuelos = 0
     if creada or reemplazar or _ivr_campana_sin_cargues(campana_existente):
-        filas, senuelos = _ivr_con_senuelos(filas, destinos)
+        filas, senuelos = _ivr_con_senuelos(filas, destinos, campana_nombre or campos.get("Nombre"), registros)
     try:
         # 3. Campaña
         cliente = EstaqClient()
@@ -14932,7 +15016,8 @@ def ivr_cargar_por_operacion():
             return jsonify({"success": False, "message": "Ninguna operación con skill tiene registros para cargar."}), 400
         for g in grupos:
             g["filas"], g["destinos"] = construir_filas_estaq(g["registros"], mapeo, exigir_contacto=not archivo)
-            g["filas"], g["senuelos"] = _ivr_con_senuelos(g["filas"], g["destinos"])  # cada campaña nueva
+            g["filas"], g["senuelos"] = _ivr_con_senuelos(g["filas"], g["destinos"], "", g["registros"],
+                                                          [g["operacion"]])  # cada campaña nueva
     except ErrorTutelas as exc:
         return jsonify({"success": False, "message": f"Cargue cancelado: no se pudo cargar la lista negra de tutelas ({exc})."}), 500
     except (EstaqError, ValueError) as exc:
@@ -15783,7 +15868,7 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             # alcanzó a cargar. Sumar clientes a una campaña ya cargada no los repite.
             existente = bool(prog.campana_id)
             if not existente or _ivr_campana_sin_cargues(prog.campana_id):
-                filas, senuelos_prog = _ivr_con_senuelos(filas, destinos)
+                filas, senuelos_prog = _ivr_con_senuelos(filas, destinos, nombre, registros)
             if existente:
                 # Los códigos de cliente siguen después de los que la campaña ya tiene: EstaQ no
                 # suma un registro cuyo código ya está (la 2.ª vuelta perdía a sus nuevos).
@@ -19239,6 +19324,230 @@ def ivr_estaq_campana_fechas(campana_id):
     log_task(f"{'⚠️' if r['otros_cambios'] else '📞'} EstaQ cambiar fechas: {mensaje} "
              f"(responsable: {usuario or 'sin nombre'})", "WARNING" if r["otros_cambios"] else "INFO")
     return jsonify({"success": True, "message": mensaje, **r})
+
+
+# ─── Remarcar en la misma campaña (bcrodriguez 17/12/2026, remarcar_marcador.py) ─────────────
+# Reciclar por estado (Solati_MarcadorReciclar) y volver a subir los transferidos de ≤ 10 s
+# (Solati_MarcadorAdd). Las dos por la API oficial: no toman SESION_UNICA.
+_REMARCAR_EN_CURSO = set()
+_REMARCAR_LOCK = _threading.Lock()
+
+
+def _remarcar_bloqueo(campana_id):
+    """Motivo para no tocar la campaña ahora (copia de prueba, horario, API, campaña cerrada), o
+    (None, estado de la campaña)."""
+    from modo_prueba import es_copia_prueba
+    from horario_contacto import motivo_fuera_de_horario
+    from services import estaq_api
+    import remarcar_marcador as rm
+    if es_copia_prueba():
+        return "Copia de prueba (WOLKVOX_COPIA_PRUEBA=1): no se cambian campañas de EstaQ.", None
+    fuera = motivo_fuera_de_horario(datetime.now(COLOMBIA_TZ))
+    if fuera:
+        return fuera, None
+    if not estaq_api.configurada():
+        return "Falta la API de EstaQ en config.json (estaq → api).", None
+    estado = estaq_api.estado_campana(campana_id)
+    if not estado:
+        return f"EstaQ no encuentra la campaña #{campana_id}.", None
+    return rm.motivo_campana_cerrada(estado["estado"]), estado["estado"]
+
+
+def _remarcar_cortos_calcular(campana_id, hoy):
+    """Transferidos de ≤ 10 s de la campaña que se pueden volver a subir (remarcar_marcador.seleccionar)."""
+    from services import estaq_api
+    from database import RemarcadoCorto
+    import filtro_cartera
+    import remarcar_marcador as rm
+    if not _ivr_init_bq():
+        raise RuntimeError("No se pudo inicializar BigQuery.")
+    registros = estaq_api.telefonos(campana_id, status=rm.ESTADO_AGENTE)
+    cortos = rm.leer_cortos(bq_client, campana_id, hoy) if registros else []
+    contactos = {str(f["contacto"]).strip() for f in cortos if f.get("seg") is not None and f["seg"] <= rm.SEGUNDOS_CORTO}
+    cartera = filtro_cartera.cargar_excluidos(bq_client, hoy) if contactos else {}
+    acuerdos = filtro_cartera.acuerdos_mes(bq_client, contactos, hoy) if contactos else set()
+    blacklist = get_blacklist_phones() if contactos else set()
+    ya = {x.clave for x in RemarcadoCorto.query.filter_by(campana=str(campana_id), dia=hoy).all()}
+    bloqueado = lambda t: telefono_bloqueado(t, blacklist)
+    sel = rm.seleccionar(registros, cortos, campana_id, cartera=cartera, acuerdos=acuerdos,
+                         bloqueado=bloqueado, ya=ya)
+    sel["bloqueado"] = bloqueado
+    return sel
+
+
+@app.route("/api/ivr/estaq/campanas/<campana_id>/reciclar", methods=["POST"])
+def ivr_estaq_campana_reciclar(campana_id):
+    """JSON: estado (código EstaQ, remarcar_marcador.ESTADOS_RECICLAR), nro_veces (opcional: solo
+    los que llevan menos marcaciones). Devuelve cuántos registros volvieron a «No Marcado»."""
+    from services import estaq_api
+    import remarcar_marcador as rm
+    datos = request.get_json(silent=True) or {}
+    usuario = registro_logs.usuario_sesion() or ""
+    campana_id = re.sub(r"\D", "", campana_id or "")
+    try:
+        estado = int(datos.get("estado"))
+        nro_veces = int(datos["nro_veces"]) if str(datos.get("nro_veces") or "").strip() else None
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "message": "Estado o número de marcaciones no válido."}), 400
+    if not campana_id:
+        return jsonify({"success": False, "message": "Campaña no válida."}), 400
+    if nro_veces is not None and not 1 <= nro_veces <= 50:
+        return jsonify({"success": False, "message": "El máximo de marcaciones va de 1 a 50."}), 400
+    motivo = rm.motivo_no_reciclar(estado)
+    if motivo:
+        return jsonify({"success": False, "message": motivo}), 400
+    try:
+        motivo, estado_camp = _remarcar_bloqueo(campana_id)
+        if motivo:
+            return jsonify({"success": False, "message": motivo}), 409
+        n = estaq_api.reciclar(campana_id, estado, nro_veces)
+    except estaq_api.EstaqApiError as exc:
+        log_task(f"⚠️ EstaQ reciclar #{campana_id} ({rm.ESTADOS_RECICLAR[estado]}): {exc} "
+                 f"(responsable: {usuario or 'sin nombre'})", "WARNING")
+        return jsonify({"success": False, "message": str(exc)}), 502
+    texto = rm.ESTADOS_RECICLAR[estado]
+    mensaje = (f"Campaña #{campana_id}: {n:,} registro(s) en «{texto}» volvieron a la cola".replace(",", ".")
+               + (f" (solo los de menos de {nro_veces} marcaciones)" if nro_veces else "") + ".")
+    if estado_camp == "Pausada":
+        mensaje += " Ojo: la campaña está pausada; reanúdala para que los marque."
+    log_task(f"🔁 EstaQ reciclar: {mensaje} (responsable: {usuario or 'sin nombre'})")
+    registro_logs.registrar_envio(
+        "IVR", "ENVIADO", usuario=usuario, campana=f"#{campana_id}",
+        clientes={"registros reciclados": n},
+        datos={"Acción": "Reciclar por estado", "Estado": texto,
+               "Menos de N marcaciones": nro_veces or "sin límite"}, origen="Campañas EstaQ › Remarcar")
+    return jsonify({"success": True, "message": mensaje, "registros": n})
+
+
+def reciclaje_auto_programado():
+    """
+    Cada 10 min con config.json reciclaje_auto.activo (UNA copia): en las campañas de cobro En
+    ejecución de hoy (remarcar_marcador.campanas_auto) recicla Contestada sin Procesar e Ingreso Cola
+    de los registros con menos de 5 marcaciones. Nunca en copia de prueba ni fuera de la ventana de
+    contacto. Sin reintentos: un error en una campaña se anota y sigue con la siguiente.
+    """
+    import backend as _be
+    import remarcar_marcador as rm
+    from modo_prueba import es_copia_prueba
+    from horario_contacto import motivo_fuera_de_horario
+    from services import estaq_api
+    if not (_be.load_config().get("reciclaje_auto") or {}).get("activo"):
+        return
+    ahora = datetime.now(COLOMBIA_TZ)
+    if es_copia_prueba() or motivo_fuera_de_horario(ahora) or not estaq_api.configurada():
+        return
+    try:
+        campanas = rm.campanas_auto(estaq_api.listado(), ahora.date().isoformat())
+    except Exception as exc:
+        log_task(f"⚠️ Reciclaje automático de cobro: no se pudo leer el listado de EstaQ ({exc})", "WARNING")
+        return
+    total = 0
+    for c in campanas:
+        por_estado = {}
+        for estado in rm.ESTADOS_AUTO:
+            try:
+                n = estaq_api.reciclar(c["id"], estado, rm.NRO_VECES_AUTO)
+            except Exception as exc:
+                log_task(f"⚠️ Reciclaje automático #{c['id']} ({rm.ESTADOS_RECICLAR[estado]}): {exc}", "WARNING")
+                continue
+            if n:
+                por_estado[rm.ESTADOS_RECICLAR[estado]] = n
+        if not por_estado:
+            continue
+        total += sum(por_estado.values())
+        registro_logs.registrar_envio(
+            "IVR", "ENVIADO", usuario="automático", campana=f"#{c['id']} {c['nombre']}",
+            clientes={"registros reciclados": sum(por_estado.values())},
+            datos={"Acción": "Reciclaje automático de cobro", **por_estado,
+                   "Menos de N marcaciones": rm.NRO_VECES_AUTO}, origen="Campañas EstaQ › Reciclaje automático")
+    if total:
+        log_task(f"🔁 Reciclaje automático de cobro: {total:,} registro(s) volvieron a la cola en "
+                 f"{len(campanas)} campaña(s).".replace(",", "."))
+
+
+scheduler.add_job(reciclaje_auto_programado, "interval", minutes=10, id="reciclaje_auto_cobro",
+                  replace_existing=True, max_instances=1, coalesce=True)
+
+
+@app.route("/api/ivr/estaq/campanas/<campana_id>/remarcar-cortos", methods=["GET", "POST"])
+def ivr_estaq_campana_remarcar_cortos(campana_id):
+    """
+    GET: cuántos transferidos de ≤ 10 s de hoy se volverían a subir y cuántos se quitan (y por qué).
+    POST: los vuelve a subir a la misma campaña (Solati_MarcadorAdd, un POST por lote, nunca
+    repetido) y los anota en RemarcadoCorto para no subirlos otra vez hoy.
+    """
+    from services import estaq_api
+    from database import RemarcadoCorto
+    from filtro_cartera import ErrorFiltroCartera
+    from puente_ivr import respuesta_ok, lotes
+    import remarcar_marcador as rm
+    campana_id = re.sub(r"\D", "", campana_id or "")
+    if not campana_id:
+        return jsonify({"success": False, "message": "Campaña no válida."}), 400
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    enviar = request.method == "POST"
+    usuario = registro_logs.usuario_sesion() or ""
+    with _REMARCAR_LOCK:
+        if campana_id in _REMARCAR_EN_CURSO:
+            return jsonify({"success": False, "message": "Ya se está remarcando esta campaña; espera."}), 409
+        _REMARCAR_EN_CURSO.add(campana_id)
+    inicio = datetime.now(COLOMBIA_TZ)
+    try:
+        if enviar:
+            motivo, _estado = _remarcar_bloqueo(campana_id)
+            if motivo:
+                return jsonify({"success": False, "message": motivo}), 409
+        sel = _remarcar_cortos_calcular(campana_id, hoy)
+        resumen = {"transferidos": sel["transferidos"], "sin_tiempo": sel["sin_tiempo"],
+                   "a_remarcar": len(sel["registros"]), "quitados": sel["quitados"],
+                   "segundos": rm.SEGUNDOS_CORTO}
+        if not enviar:
+            return jsonify({"success": True, **resumen})
+        if not sel["registros"]:
+            return jsonify({"success": True, "enviados": 0, **resumen,
+                            "message": f"Campaña #{campana_id}: no hay transferidos de {rm.SEGUNDOS_CORTO} s o "
+                                       f"menos por remarcar (quitados: {rm.texto_quitados(sel['quitados'])})."})
+        consecutivo = int(datetime.now(COLOMBIA_TZ).strftime("%H%M%S")) * 1000 + 500
+        enviados, error = 0, None
+        for lote in lotes(sel["registros"]):
+            try:
+                r = estaq_api.agregar_registros(campana_id, rm.armar_data(lote, consecutivo + enviados, sel["bloqueado"]))
+            except estaq_api.EstaqApiError as exc:
+                error = str(exc)
+                break
+            if not respuesta_ok(r["status"], r["texto"]):
+                error = f"La API respondió HTTP {r['status']}: {r['texto'][:300]}"
+                break
+            for x in lote:
+                db.session.add(RemarcadoCorto(campana=campana_id, dia=hoy, usuario=usuario[:80] or None,
+                                              clave=rm.clave(campana_id, x.get("Info 1"), x.get("Teléfono"))))
+            db.session.commit()
+            enviados += len(lote)
+    except (ErrorFiltroCartera, ErrorTutelas) as exc:
+        return jsonify({"success": False, "message": f"No se remarca: {exc}"}), 502
+    except estaq_api.EstaqApiError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 502
+    except Exception as exc:
+        db.session.rollback()
+        logger.exception(f"Error remarcando transferidos cortos de la campaña EstaQ {campana_id}")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    finally:
+        with _REMARCAR_LOCK:
+            _REMARCAR_EN_CURSO.discard(campana_id)
+    faltan = len(sel["registros"]) - enviados
+    estado_envio = "ENVIADO" if not error else ("PARCIAL" if enviados else "ERROR")
+    mensaje = (f"Campaña #{campana_id}: {enviados} transferido(s) de {rm.SEGUNDOS_CORTO} s o menos vuelven a marcarse"
+               + (f"; {faltan} no se subieron: {error}" if error else ".")
+               + f" Quitados: {rm.texto_quitados(sel['quitados'])}.")
+    log_task(f"{'🔁' if not error else '⚠️'} EstaQ remarcar transferidos cortos: {mensaje} "
+             f"(responsable: {usuario or 'sin nombre'})", "INFO" if not error else "WARNING")
+    registro_logs.registrar_envio(
+        "IVR", estado_envio, usuario=usuario, campana=f"#{campana_id}",
+        clientes={"transferidos": sel["transferidos"], "sin tiempo hablado": sel["sin_tiempo"],
+                  "enviados": enviados, "con error": faltan, **sel["quitados"]},
+        datos={"Acción": f"Remarcar transferidos ≤ {rm.SEGUNDOS_CORTO} s"}, error=error,
+        duracion=(datetime.now(COLOMBIA_TZ) - inicio).total_seconds(), origen="Campañas EstaQ › Remarcar")
+    return jsonify({"success": not error, "message": mensaje, "enviados": enviados, **resumen}), (200 if not error else 502)
 
 
 cargar_programaciones_ivr_al_iniciar()

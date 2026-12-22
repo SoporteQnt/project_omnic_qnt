@@ -466,7 +466,7 @@ def _guardar_bloque(trabajo_id, client, hechos, campaign, usuario, plantilla, fl
     for grupo, resultado in ((salieron, RESULTADO_OK), (no_salieron, RESULTADO_FALLIDO)):
         if grupo:
             r = guardar_sms_log(client, grupo, campaign=campaign, usuario=usuario, bulk_ids=[],
-                                reenvios=set(), status=resultado, plantilla=plantilla)
+                                reenvios=set(), status=resultado, plantilla=plantilla, flash=flash)
             guardadas_log += r["guardados"]
             errores += [f"SmsLog: {x}" for x in r["errores"]]
     with _candado_trabajos:

@@ -6,7 +6,11 @@
 {% block filtros %}
 <div class="filter"><label for="f-ref">Aprender de</label><select id="f-ref"></select></div>
 <div class="filter"><label for="f-grupo">Operación</label><select id="f-grupo"></select></div>
-<div class="filter"><label for="f-op">Operador</label><select id="f-op"></select></div>
+<div class="filter"><label>Operador</label>
+  <details id="f-op" class="multi-op" style="position:relative">
+    <summary class="form-select form-select-sm" style="min-width:12rem;cursor:pointer;list-style:none">Todos</summary>
+    <div class="lista" style="position:absolute;z-index:20;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.4rem .6rem;max-height:20rem;overflow:auto;min-width:16rem"></div>
+  </details></div>
 {% endblock %}
 {% block acciones %}
 <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-excel-todos"><i class="fas fa-file-excel"></i> Excel (todos)</button>
@@ -19,7 +23,17 @@ const { nf, pct, esc, nombreMes } = CT;
 const $ref = document.getElementById('f-ref'), $g = document.getElementById('f-grupo'), $o = document.getElementById('f-op');
 let D = null;
 
-const params = () => ({ ref: $ref.value, grupo: $g.value, operador: $o.value });
+let opsSel = [];
+const params = () => ({ ref: $ref.value, grupo: $g.value, operador: opsSel.join(',') });
+
+function pintarOperadores(lista) {
+  opsSel = opsSel.filter(o => lista.includes(o));
+  $o.querySelector('summary').textContent = !opsSel.length ? 'Todos' : opsSel.length === 1 ? opsSel[0] : `${opsSel.length} operadores`;
+  $o.querySelector('.lista').innerHTML =
+    `<label style="display:block;white-space:nowrap"><input type="checkbox" data-todos ${opsSel.length ? '' : 'checked'}> Todos</label>` +
+    lista.map(o => `<label style="display:block;white-space:nowrap"><input type="checkbox" value="${esc(o)}" ${opsSel.includes(o) ? 'checked' : ''}> ${esc(o)}</label>`).join('') +
+    `<button type="button" class="btn btn-primary btn-sm mt-2" data-aplicar>Aplicar</button>`;
+}
 
 async function cargar(refrescar = false) {
   const btn = document.getElementById('btn-refrescar');
@@ -30,7 +44,8 @@ async function cargar(refrescar = false) {
     CT.opciones($ref, D.refs.map(m => [m, nombreMes(m)]).reverse(), D.ref, null);
     const grupos = [...new Set(D.operadores.map(x => x.grupo))].sort();
     CT.opciones($g, grupos, D.grupo, 'Todas');
-    CT.opciones($o, D.operadores.filter(x => !D.grupo || x.grupo === D.grupo).map(x => x.operador), D.operador, 'Todos');
+    opsSel = (D.operador || '').split(',').filter(Boolean);
+    pintarOperadores(D.operadores.filter(x => !D.grupo || x.grupo === D.grupo).map(x => x.operador));
     pintar();
     CT.actualizado(D.actualizado, 'consultado');
   } catch (e) { CT.error(e); }
@@ -43,7 +58,7 @@ function descargar(q) {
 }
 
 function pintar() {
-  const R = D.resumen, filtro = D.operador || D.grupo || 'todas las operaciones';
+  const R = D.resumen, filtro = (D.operador || '').split(',').join(', ') || D.grupo || 'todas las operaciones';
   if (!R.cuartiles.length) {
     document.getElementById('app').innerHTML = `<div class="page"><p class="estado">Sin acuerdos en ${nombreMes(D.ref)} para ${esc(filtro)}.</p></div>`;
     return;
@@ -90,12 +105,14 @@ function pintar() {
   h += `</tbody></table></div></div>`;
 
   // Por operador.
-  if (!D.operador && D.por_operador.length) {
+  const elegidos = (D.operador || '').split(',').filter(Boolean);
+  const filasOp = D.por_operador.filter(o => !elegidos.length || elegidos.includes(o.operador));
+  if (elegidos.length !== 1 && filasOp.length) {
     h += `<div class="panel"><div class="panel-head"><h3><i class="fas fa-users"></i> Por operador${D.grupo ? ' · ' + esc(D.grupo) : ''}</h3>
       <p class="sub">Cada operador con su propia meta · ordenado por acuerdos esperados · clic para filtrar</p></div>
       <div class="tbl-wrap"><table><thead><tr><th>Operador</th><th>Operación</th><th>Contactados ${nombreMes(D.ref)}</th><th>% acuerdo ${nombreMes(D.ref)}</th>
         <th>Meta</th><th>Contactados ${nombreMes(D.mes)}</th><th>% acuerdo ${nombreMes(D.mes)}</th><th>Por debajo de la meta</th><th>Acuerdos esperados</th></tr></thead><tbody>`;
-    for (const o of D.por_operador) {
+    for (const o of filasOp) {
       h += `<tr class="oper" data-op="${esc(o.operador)}" data-g="${esc(o.grupo)}" style="cursor:pointer"><td>${esc(o.operador)}</td><td>${esc(o.grupo)}</td>
         <td>${nf(o.ref_contactados)}</td><td>${pct(o.ref_tasa)}</td><td>${o.meta ?? '–'}</td>
         <td>${nf(o.act_contactados)}</td><td>${pct(o.act_tasa)}</td><td>${nf(o.debajo_meta)}</td><td>${nf(o.esperados, 1)}</td></tr>`;
@@ -107,13 +124,22 @@ function pintar() {
   document.getElementById('app').innerHTML = h;
   document.querySelectorAll('[data-q]').forEach(b => b.addEventListener('click', () => descargar(b.dataset.q)));
   document.querySelectorAll('tr[data-op]').forEach(tr => tr.addEventListener('click', () => {
-    $g.value = tr.dataset.g; CT.opciones($o, [tr.dataset.op], tr.dataset.op, 'Todos'); cargar();
+    $g.value = tr.dataset.g; opsSel = [tr.dataset.op]; cargar();
   }));
 }
 
 $ref.addEventListener('change', () => cargar());
-$g.addEventListener('change', () => { $o.value = ''; cargar(); });
-$o.addEventListener('change', () => cargar());
+$g.addEventListener('change', () => { opsSel = []; cargar(); });
+$o.addEventListener('change', e => {
+  const t = e.target;
+  if (t.matches('[data-todos]')) { $o.querySelectorAll('input[value]').forEach(c => c.checked = false); t.checked = true; }
+  else { const algun = [...$o.querySelectorAll('input[value]')].some(c => c.checked); $o.querySelector('[data-todos]').checked = !algun; }
+});
+$o.addEventListener('click', e => {
+  if (!e.target.matches('[data-aplicar]')) return;
+  opsSel = [...$o.querySelectorAll('input[value]:checked')].map(c => c.value);
+  $o.open = false; cargar();
+});
 document.getElementById('btn-refrescar').addEventListener('click', () => cargar(true));
 document.getElementById('btn-excel-todos').addEventListener('click', () => descargar(''));
 cargar();
