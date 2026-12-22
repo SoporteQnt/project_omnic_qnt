@@ -9,6 +9,8 @@ token.json
 credentials.json
 
 config/google_key.json
+config/google_usuario.json
+config/google_usuario.tmp
 config/credentials.json
 
 downloads/

@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 from google.cloud import bigquery
 from google.oauth2 import service_account
+import credenciales_google
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SUPRIMIR WARNING
@@ -63,6 +64,10 @@ RETRY_BASE_SEC = 5
 # ─────────────────────────────────────────────────────────────────────────────
 
 def obtener_credenciales():
+    creds = credenciales_google.credenciales_usuario()
+    if creds is not None:
+        logger.info(f"✅ Credenciales de usuario cargadas desde: {credenciales_google.ARCHIVO_USUARIO}")
+        return creds
     if os.path.exists(CREDENTIALS_PATH):
         try:
             creds = service_account.Credentials.from_service_account_file(
