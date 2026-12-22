@@ -100,6 +100,25 @@ FECHAS = {
     "voluntad_pago_2026": ("periodo", "Meses entre «desde» y «hasta» en que el último contacto quedó «con voluntad de pago»."),
     "mant_especial_localizados": ("desde", "Mantenimiento especial localizados. Salen acuerdos o pagos desde «desde»."),
     "mant_especial_perdidos": ("desde", "Mantenimiento especial perdidos. Salen acuerdos o pagos desde «desde»."),
+    # estrategias que bcrodriguez agregó a /bases el 15–21/12/2026
+    "contacto_am": ("periodo", "Contacto efectivo por llamada de 7:00 a 11:59 entre «desde» y «hasta». Salen acuerdos o pagos desde «desde»."),
+    "escainet": ("desde", "Contacto en la última semana de alguno de los 6 meses anteriores, intercalado con «Otras Prioridades - "
+                          "Negociación» desde «desde». Salen acuerdos o pagos desde «desde»."),
+    "inbound_sin_acuerdo": ("periodo", "Llamaron (inbound) entre «desde» y «hasta». Salen acuerdos o pagos desde «desde»."),
+    "contacto_ventana": ("periodo", "Contactados entre «desde» y «hasta» y sin contacto después de «hasta». Salen los que firmaron "
+                                    "acuerdo o pagaron este mes."),
+    "contacto_franja_pm": ("periodo", "Contacto efectivo por llamada de 16:00 a 17:59 entre «desde» y «hasta». Salen acuerdos o pagos desde «desde»."),
+    "contacto_franja_11": ("periodo", "Contacto efectivo por llamada de 11:00 a 11:59 entre «desde» y «hasta». Salen acuerdos o pagos desde «desde»."),
+    "otras_prioridades_6m": ("desde", "«Otras prioridades» como mejor gestión de algún mes desde el de «desde» (1.º del mes). "
+                                      "Salen los que firmaron acuerdo o pagaron este mes."),
+    "op_telefono_observacion": ("desde", "«Otras prioridades» desde «desde», con el teléfono escrito en la observación. Salen los que "
+                                         "firmaron acuerdo o pagaron este mes."),
+    "carteras_saldo": ("desde", "Carteras de saldo capital > 10 M con contacto desde «desde», localizados o perdidos hoy. Salen "
+                                "acuerdos o pagos desde «desde»."),
+    "perdidos_saldo": ("desde", "Perdidos de hoy, mayor saldo primero. Salen acuerdos o pagos desde «desde»."),
+    "sin_contacto_mes": ("desde", "Sin contacto efectivo este mes (o nunca). Salen acuerdos o pagos desde «desde» (1.º del mes)."),
+    "pm_mismo_corte": ("periodo", "Contacto en la tarde del día 1 al día de «hasta» del mes anterior o el de antes, sin contacto "
+                                  "desde «desde». Salen acuerdos o pagos desde «desde»."),
 }
 
 
