@@ -54,16 +54,18 @@ CONFIG = {}
 
 
 def load_config():
-    global CONFIG
     try:
         with CONFIG_FILE.open("r", encoding="utf-8") as f:
-            CONFIG = json.load(f)
+            nuevo = json.load(f)
+            if isinstance(nuevo, dict):
+                CONFIG.clear()
+                CONFIG.update(nuevo)
             logger.debug(f"Configuración cargada desde {CONFIG_FILE}")
     except FileNotFoundError:
-        CONFIG = {}
+        CONFIG.clear()
         logger.warning(f"No se encontró {CONFIG_FILE}. Usando configuración vacía.")
     except Exception as e:
-        CONFIG = {}
+        CONFIG.clear()
         logger.error(f"Error cargando {CONFIG_FILE}: {e}")
     return CONFIG
 
@@ -299,8 +301,19 @@ def _clave_sesiones():
     if not clave:
         import secrets
         clave = secrets.token_hex(32)
-        logger.warning("⚠️ Sin secret_key en config.json ni SECRET_KEY: se usa una clave al azar "
-                       "y las sesiones se cierran en cada reinicio.")
+        try:
+            datos = {}
+            if CONFIG_FILE.exists():
+                with CONFIG_FILE.open("r", encoding="utf-8") as f:
+                    datos = json.load(f)
+            if isinstance(datos, dict) and not datos.get("secret_key"):
+                datos["secret_key"] = clave
+                with CONFIG_FILE.open("w", encoding="utf-8") as f:
+                    json.dump(datos, f, indent=2, ensure_ascii=False)
+                logger.info("🔐 Se generó y guardó secret_key en config.json para conservar sesiones.")
+        except Exception:
+            logger.warning("⚠️ Sin secret_key en config.json ni SECRET_KEY: se usa una clave al azar "
+                           "y las sesiones se cierran en cada reinicio.")
     return clave
 
 
@@ -309,6 +322,7 @@ app.config["JSON_SORT_KEYS"] = False
 app.config["SECRET_KEY"] = _clave_sesiones()
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = os.environ.get("HTTPS", "").strip() == "1"
 # Sin tiempo de sesión en la práctica (bcrodriguez 23/11/2026: «me toca estar iniciando sesión»):
 # la cookie se renueva en cada petición, así que solo se cierra con Salir, un año sin entrar, un
 # cambio de secret_key o si el usuario queda inactivo.

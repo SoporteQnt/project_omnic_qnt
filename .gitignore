@@ -57,3 +57,6 @@ config_backup_*.json
 ~$*
 # Repositorio de terceros: archivos de proveedores con datos de clientes (terceros_carga.py)
 datos/terceros/
+
+# pruebas de ambiente.
+test/

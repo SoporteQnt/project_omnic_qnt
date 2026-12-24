@@ -81,6 +81,24 @@ if client is None:
     except Exception as e:
         print(f"[WARN] Error de autenticación gcloud: {e}")
 
+
+def _ampliar_pool_http(bq_client, tamano: int = 32) -> None:
+    """Amplía el pool de conexiones HTTPS para consultas concurrentes a BigQuery."""
+    if bq_client is None:
+        return
+    try:
+        from requests.adapters import HTTPAdapter
+        sesion = getattr(bq_client, "_http", None)
+        if sesion is not None and hasattr(sesion, "mount"):
+            adapter = HTTPAdapter(pool_connections=tamano, pool_maxsize=tamano)
+            sesion.mount("https://", adapter)
+            sesion.mount("http://", adapter)
+    except Exception as e:
+        print(f"[WARN] No se pudo ampliar el pool HTTP de BigQuery: {e}")
+
+
+_ampliar_pool_http(client)
+
 # 1. Definir Scopes y nombre de archivo de sesión
 SCOPES = [
     'https://www.googleapis.com/auth/spreadsheets',

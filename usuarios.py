@@ -31,8 +31,11 @@ cambiarla. Si ya existe no se toca. De respaldo, por línea de comandos:
     python usuarios.py crear <usuario> "<Nombre>" <admin|analitica|comercial>
     python usuarios.py clave <usuario>
 """
+import hmac
 import json
 import re
+import secrets
+import threading
 import time
 
 # ══════════════════════════════════════════════════════════════════════
@@ -337,6 +340,107 @@ from database import db, Usuario, RegistroAccion, _ahora_colombia
 import registro_logs
 
 FILAS_POR_PAGINA = 100
+_LOGIN_MAX_INTENTOS = 10
+_LOGIN_MAX_IP = 25
+_LOGIN_VENTANA_SEG = 300
+_login_lock = threading.Lock()
+_intentos_login = {}
+_RUTAS_SIN_CSRF = {"/api/registro/aviso-pantalla"}
+
+
+def obtener_csrf_token():
+    """Devuelve o crea el token CSRF de la sesión actual."""
+    tok = session.get("_csrf_token")
+    if not tok:
+        tok = secrets.token_urlsafe(32)
+        session["_csrf_token"] = tok
+    return tok
+
+
+def _mismo_origen():
+    """Si el navegador envía Origin o Referer, exige que coincida con el host actual."""
+    from urllib.parse import urlparse
+    host = (request.host or "").lower()
+    for hdr in ("Origin", "Referer"):
+        val = request.headers.get(hdr)
+        if val:
+            parsed = urlparse(val)
+            if parsed.netloc and parsed.netloc.lower() != host:
+                return False
+    return True
+
+
+def csrf_valido():
+    """Valida origen y token CSRF en peticiones de navegador que modifican estado."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return True
+    if _ruta(request.path) in _RUTAS_SIN_CSRF:
+        return True
+    sec_fetch = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if sec_fetch and sec_fetch not in ("same-origin", "none"):
+        return False
+    if not _mismo_origen():
+        return False
+    es_navegador = bool(
+        request.headers.get("Origin")
+        or request.headers.get("Referer")
+        or sec_fetch
+    )
+    esperado = session.get("_csrf_token")
+    if not esperado or not es_navegador:
+        # Petición programática (p. ej. test_client) sin cabeceras de navegador ni origen cruzado.
+        return True
+    recibido = (
+        request.headers.get("X-CSRFToken")
+        or request.headers.get("X-CSRF-Token")
+        or request.form.get("csrf_token")
+    )
+    if not recibido and request.is_json:
+        datos = request.get_json(silent=True)
+        if isinstance(datos, dict):
+            recibido = datos.get("csrf_token")
+    return bool(recibido and hmac.compare_digest(str(esperado), str(recibido)))
+
+
+def _ip_cliente():
+    return (request.remote_addr or "desconocida").strip()[:64]
+
+
+def _limpiar_ventana(lista, ahora):
+    corte = ahora - _LOGIN_VENTANA_SEG
+    return [t for t in lista if t >= corte]
+
+
+def _login_bloqueado(ip, nombre_usuario):
+    ahora = time.monotonic()
+    clave_user = f"u:{ip}|{nombre_usuario}"
+    clave_ip = f"ip:{ip}"
+    with _login_lock:
+        u_lista = _limpiar_ventana(_intentos_login.get(clave_user, []), ahora)
+        ip_lista = _limpiar_ventana(_intentos_login.get(clave_ip, []), ahora)
+        if u_lista:
+            _intentos_login[clave_user] = u_lista
+        else:
+            _intentos_login.pop(clave_user, None)
+        if ip_lista:
+            _intentos_login[clave_ip] = ip_lista
+        else:
+            _intentos_login.pop(clave_ip, None)
+        return len(u_lista) >= _LOGIN_MAX_INTENTOS or len(ip_lista) >= _LOGIN_MAX_IP
+
+
+def _registrar_fallo_login(ip, nombre_usuario):
+    ahora = time.monotonic()
+    with _login_lock:
+        for clave in (f"u:{ip}|{nombre_usuario}", f"ip:{ip}"):
+            lista = _limpiar_ventana(_intentos_login.get(clave, []), ahora)
+            lista.append(ahora)
+            _intentos_login[clave] = lista
+
+
+def _limpiar_fallos_login(ip, nombre_usuario):
+    with _login_lock:
+        _intentos_login.pop(f"u:{ip}|{nombre_usuario}", None)
 
 
 def _quiere_json():
@@ -349,9 +453,13 @@ def _quiere_json():
 
 
 def guardia():
-    """before_request: exige sesión y revisa el perfil."""
+    """before_request: exige sesión, CSRF y revisa el perfil."""
     for clave in ("usuario", "registro_accion", "registro_campana", "registro_resultado", "registro_inicio"):
         g.pop(clave, None)  # por si el contexto de la app se reutiliza
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not csrf_valido():
+        if _quiere_json():
+            return jsonify({"success": False, "message": "Token CSRF inválido o expirado. Recarga la página."}), 403
+        return "Solicitud inválida (token CSRF). Recarga la página e intenta de nuevo.", 403
     if es_ruta_libre(request.path):
         return None
     uid = session.get("usuario_id")
@@ -394,7 +502,10 @@ def _archivo_descargado(response):
 
 
 def registrar(response):
-    """after_request: guarda lo que no es GET y las descargas. Nunca rompe la petición."""
+    """after_request: cabeceras de seguridad y registro de acciones. Nunca rompe la petición."""
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     try:
         usuario = g.get("usuario")
         metodo = request.method
@@ -446,6 +557,7 @@ def contexto():
         "usuario_actual": usuario,
         "perfil_actual": PERFILES.get(perfil, ""),
         "puede_ver": lambda url: puede(perfil, url, "GET"),
+        "csrf_token": obtener_csrf_token,
     }
 
 
@@ -459,6 +571,11 @@ def login():
     if request.method == "POST":
         nombre_usuario = (request.form.get("usuario") or "").strip().lower()[:80]
         clave = request.form.get("clave") or ""
+        ip = _ip_cliente()
+        if _login_bloqueado(ip, nombre_usuario):
+            return render_template("login.html", error="Demasiados intentos fallidos. Espera 5 minutos.",
+                                   siguiente=siguiente, sin_usuarios=sin_usuarios,
+                                   nombre_usuario=nombre_usuario), 429
 
         def buscar():
             u = (Usuario.query.filter(func.lower(Usuario.usuario) == nombre_usuario).first()
@@ -487,12 +604,17 @@ def login():
         except Exception as e:
             current_app.logger.error(f"❌ Registro de acciones: no se pudo guardar el ingreso: {e}")
         if valido:
+            _limpiar_fallos_login(ip, nombre_usuario)
+            csrf_actual = session.get("_csrf_token")
             session.clear()
+            if csrf_actual:
+                session["_csrf_token"] = csrf_actual
             session.permanent = True
             session["usuario_id"] = usuario.id
             usuario.ultimo_ingreso = _ahora_colombia()
             db.session.commit()
             return redirect(RUTA_CAMBIAR_CLAVE if usuario.debe_cambiar_clave else siguiente)
+        _registrar_fallo_login(ip, nombre_usuario)
         error = "Usuario o clave incorrectos."
     return render_template("login.html", error=error, siguiente=siguiente,
                            sin_usuarios=sin_usuarios, nombre_usuario=nombre_usuario), (401 if error else 200)

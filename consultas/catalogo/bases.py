@@ -381,7 +381,8 @@ def sql_grupo(col: str) -> str:
 
 def sql_base(clave: str) -> str:
     from filtro_cartera import TABLA_FALLECIDOS
-    q = open(os.path.join(AQUI, CATALOGO[clave]["archivo"]), encoding="utf-8").read()
+    with open(os.path.join(AQUI, CATALOGO[clave]["archivo"]), encoding="utf-8") as f:
+        q = f.read()
     q = "\n".join(l for l in q.splitlines() if not l.lstrip().startswith("--")).strip().rstrip(";")
     return f"""
 WITH q AS (

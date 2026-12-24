@@ -114,6 +114,7 @@
             <div class="alert alert-danger" role="alert"><i class="fas fa-circle-exclamation"></i><div>{{ error }}</div></div>
             {% endif %}
             <form method="post" action="/login" autocomplete="on">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="next" value="{{ siguiente }}">
                 <div class="form-group">
                     <label for="usuario">Usuario</label>

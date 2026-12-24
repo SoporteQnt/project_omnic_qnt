@@ -3,6 +3,57 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script>
+    (function () {
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        var token = meta ? meta.getAttribute('content') : '';
+        if (!token) return;
+        function mismoOrigen(url) {
+            if (!url) return true;
+            try { return new URL(String(url), window.location.href).origin === window.location.origin; }
+            catch (_) { return false; }
+        }
+        var fetchOrig = window.fetch;
+        if (fetchOrig) {
+            window.fetch = function (input, init) {
+                var opts = init ? Object.assign({}, init) : {};
+                var metodo = (opts.method || (input && input.method) || 'GET').toUpperCase();
+                var url = (typeof input === 'string') ? input : (input && input.url);
+                if (metodo !== 'GET' && metodo !== 'HEAD' && metodo !== 'OPTIONS' && mismoOrigen(url)) {
+                    var hdrs = new Headers(opts.headers || (input && input.headers) || undefined);
+                    if (!hdrs.has('X-CSRFToken')) hdrs.set('X-CSRFToken', token);
+                    opts.headers = hdrs;
+                }
+                return fetchOrig.call(this, input, opts);
+            };
+        }
+        var openOrig = XMLHttpRequest.prototype.open;
+        var sendOrig = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.open = function (metodo, url) {
+            this._omnicMetodo = (metodo || 'GET').toUpperCase();
+            this._omnicMismoOrigen = mismoOrigen(url);
+            return openOrig.apply(this, arguments);
+        };
+        XMLHttpRequest.prototype.send = function () {
+            if (this._omnicMismoOrigen && this._omnicMetodo &&
+                this._omnicMetodo !== 'GET' && this._omnicMetodo !== 'HEAD' && this._omnicMetodo !== 'OPTIONS') {
+                try { this.setRequestHeader('X-CSRFToken', token); } catch (_) {}
+            }
+            return sendOrig.apply(this, arguments);
+        };
+        document.addEventListener('submit', function (ev) {
+            var form = ev.target;
+            if (!form || !form.tagName || form.tagName !== 'FORM') return;
+            if ((form.method || 'GET').toUpperCase() === 'GET') return;
+            if (!form.querySelector('input[name="csrf_token"]')) {
+                var inp = document.createElement('input');
+                inp.type = 'hidden'; inp.name = 'csrf_token'; inp.value = token;
+                form.appendChild(inp);
+            }
+        }, true);
+    })();
+    </script>
     <title>{% block title %}Omnic{% endblock %} | Omnic</title>
     <link rel="icon" href="{{ url_for('static', filename='omnic/logos/favicon-halloween.svg' if tema_temporada == 'halloween' else 'omnic/logos/favicon.svg') }}" type="image/svg+xml">
     <link rel="icon" href="{{ url_for('static', filename='omnic/logos/omnic-app-icon-32.png') }}" sizes="32x32" type="image/png">

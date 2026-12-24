@@ -1,4 +1,4 @@
-﻿from datetime import datetime, date, timezone,timedelta
+from datetime import datetime, date, timezone,timedelta
 from flask import jsonify, render_template, request, send_from_directory, send_file
 from uuid import uuid4
 import io
@@ -890,6 +890,9 @@ def config_servers_get():
     server = get_server(name)
     if not server:
         return jsonify({'success': False, 'message': 'No se encontró el servidor.'}), 404
+    tok = (server.get('token') or '').strip()
+    if tok:
+        server['token'] = ('••••' + tok[-4:]) if len(tok) > 4 else '••••'
     server['deletable'] = not has_pending_campaigns_for_server(name)
     return jsonify({'success': True, 'server': server})
 

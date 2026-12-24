@@ -112,7 +112,8 @@ def save_server(name: str, url: str, token: str, original_name: str = None) -> d
                 entry = servers[existing_idx]
                 entry["name"] = name
                 entry["url"] = url
-                entry["token"] = token
+                if not token.startswith("••••"):
+                    entry["token"] = token
                 entry["updated_at"] = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
 
                 if name != original_name:
